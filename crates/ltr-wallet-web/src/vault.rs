@@ -74,6 +74,8 @@ impl Code {
     pub const TESTNET_RESET: i64 = -62;
     /// A wallet file sealed below the least key-derivation cost.
     pub const WEAK_FILE: i64 = -63;
+    /// A main-network wallet's service is on another network (a misconfigured site).
+    pub const WRONG_SERVICE: i64 = -70;
     /// Not a wallet file, or another network's.
     pub const BAD_FILE: i64 = -65;
     /// Not 24 words of the list with a matching checksum.
@@ -214,7 +216,7 @@ impl VaultCore {
         }
     }
 
-    /// The network's name (`devnet`, or `regtest` in a test build).
+    /// The network's name (`main` or `devnet`, or `regtest` in a test build).
     pub fn network(&self) -> &'static str {
         self.network.name()
     }
@@ -603,7 +605,12 @@ impl VaultCore {
     pub fn set_tip(&mut self, v: &Value) -> Result<()> {
         let tip = Tip::from_json(v).map_err(|e| CoreError::new(INVALID_PARAMETER, e))?;
         if tip.genesis != ltr_wallet::genesis_hash(self.network) {
-            return Err(CoreError::new(Code::TESTNET_RESET, "testnet_reset"));
+            // A test network is reset by starting a new chain; main never is.
+            return Err(if self.network == Network::Main {
+                CoreError::new(Code::WRONG_SERVICE, "service_network")
+            } else {
+                CoreError::new(Code::TESTNET_RESET, "testnet_reset")
+            });
         }
         let height = tip.height;
         self.host.service().set_tip(tip);

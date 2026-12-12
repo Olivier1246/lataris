@@ -906,6 +906,7 @@ mod tests {
             attention: vec![],
             log: vec![],
             version: 0,
+            ltr_fees: ltr_swap::lataris::bump::LtrFees::default(),
         }
     }
 
@@ -942,8 +943,8 @@ mod tests {
     }
 
     #[test]
-    fn swap_info_on_main_is_refused() {
-        // covers: swaps design §1 (the legal gate: main is refused in code)
+    fn swap_info_on_main_is_not_refused_for_the_network() {
+        // Owner decision 2026-12-12: swaps are live on main, as on the testnet (docs/SWAPS.md).
         let tmp = tempfile::tempdir().unwrap();
         let node = NodeClient::new(Client::with_user(
             "http://127.0.0.1:9/",
@@ -966,8 +967,10 @@ mod tests {
             ..SwapConfig::none()
         });
         let v = methods::call(&svc, "getswapinfo", &json!([])).unwrap();
-        assert_eq!(v["available"], false);
-        assert_eq!(v["reason"], "main_network");
+        assert_eq!(v["network"], "main");
+        assert_eq!(v["btc_hrp"], "bc");
+        // Not open yet only because this service has no wallet: nothing refuses main itself.
+        assert_eq!(v["reason"], "no_wallet");
     }
 
     #[test]

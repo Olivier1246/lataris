@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { Script } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { buildNumber, pinFiles, pinnedServiceWorker, readSigners } from "../../vite/pinned-sw";
-import { refuseTestCore } from "../../vite/vault-integrity";
+import { refuseTestCore, requireCoreNetwork } from "../../vite/vault-integrity";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 const keyOf = (pub: string) => pub.trim().split(" ").slice(0, 2).join(" ");
@@ -52,6 +52,17 @@ describe("pinFiles", () => {
     expect(Object.keys(pin.files)).toEqual(["/assets/a%20b.js", "/index.html"]);
     const lines = `/assets/a%20b.js ${b64sha384("js")}\n/index.html ${b64sha384("<html>")}\n`;
     expect(pin.hash).toBe(createHash("sha384").update(lines).digest("hex"));
+  });
+});
+
+describe("requireCoreNetwork", () => {
+  const testnet = new TextEncoder().encode("\0asm ltr_wallet_new ltr_wallet_open");
+  const main = new TextEncoder().encode("\0asm ltr_wallet_new ltr_main_build");
+  it("takes each network's own core and refuses the other's", () => {
+    expect(() => requireCoreNetwork(main, "main")).not.toThrow();
+    expect(() => requireCoreNetwork(testnet, "testnet")).not.toThrow();
+    expect(() => requireCoreNetwork(testnet, "main")).toThrow(/main's wallet core/);
+    expect(() => requireCoreNetwork(main, "testnet")).toThrow(/main's wallet core/);
   });
 });
 

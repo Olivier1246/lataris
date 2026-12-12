@@ -325,3 +325,11 @@ impl Default for Core {
 pub fn ltr_test_net_build() -> bool {
     true
 }
+
+/// Present only in the main network's build (`main`): the release check requires this export's
+/// name in main's wasm and refuses it in the testnet's.
+#[cfg(feature = "main")]
+#[wasm_bindgen]
+pub fn ltr_main_build() -> bool {
+    true
+}

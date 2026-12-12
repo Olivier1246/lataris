@@ -11,6 +11,7 @@ import {
   assetName,
   attentionText,
   bitcoinUri,
+  bumpText,
   chainName,
   chainOf,
   confirmationsText,
@@ -104,6 +105,7 @@ function SwapRun({ s, readAt }: { s: SwapStatus; readAt: number }) {
   const btcUnits = s.pay_asset === "LTR" ? s.get_units : s.pay_units;
   const rateAsset = s.pay_asset === "LTR" ? s.get_asset : s.pay_asset;
   const evm = isEvm(s.direction);
+  const bumps = s.ltr_fees ?? [];
   return (
     <div className="swap-page">
       <div className="page-head swap-head">
@@ -195,6 +197,20 @@ function SwapRun({ s, readAt }: { s: SwapStatus; readAt: number }) {
               <dt>{t("swap.started")}</dt>
               <dd>{s.created !== null ? formatDate(s.created) : "—"}</dd>
             </div>
+            {bumps.length > 0 && (
+              <div className="ledger-row">
+                <dt>{t("swap.fees_raised")}</dt>
+                <dd className="ledger-text">
+                  <ul className="fee-bumps">
+                    {bumps.map((b, i) => (
+                      <li key={`${b.txid}${i}`}>
+                        {bumpText(b)} <Hash value={b.txid} />
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            )}
             {s.restored && (
               <div className="ledger-row">
                 <dt>{t("swap.found")}</dt>

@@ -50,10 +50,10 @@ export const STATUS = {
     section: "### Installers (Linux: `.deb` and AppImage)",
     quote: "The installers are part of every release",
   },
-  desktopTestnet: {
+  desktopNetworks: {
     status: "done",
     doc: "docs/DESKTOP.md",
-    quote: "the app offers Testnet and, for developers, regtest",
+    quote: "The app offers main, Testnet and, for developers, regtest. A new install starts on main",
   },
   cpuMiner: {
     status: "done",
@@ -102,7 +102,7 @@ export const STATUS = {
   publicServices: {
     status: "done",
     doc: "docs/TESTNET.md",
-    quote: "runs the explorer at explorer.lataris.com, the faucet at faucet.lataris.com, the web wallet at wallet.lataris.com, a mining pool at pool.lataris.com",
+    quote: "runs the explorer at explorer.lataris.com, the faucet at faucet.lataris.com, the web wallet at testnet-wallet.lataris.com, a mining pool at pool.lataris.com",
   },
   joinScript: {
     status: "done",
@@ -158,6 +158,63 @@ export const STATUS = {
     status: "done",
     doc: "docs/GENESIS.md",
     quote: "The ceremony sets main's launch time and the exact wording of its message; they give main's genesis hash.",
+  },
+  programsDefaultMain: {
+    // The pages say that the programs start on main: the command lines on Run a node, Mining and Wallets add no
+    // --network flag.
+    status: "done",
+    doc: "docs/LAUNCH.md",
+    quote: "run main unless given `--network testnet` or `--network regtest`",
+  },
+  faucetTestnetOnly: {
+    status: "done",
+    doc: "docs/LAUNCH.md",
+    quote: "`ltr-faucet` runs the testnet and refuses main.",
+  },
+  mainSeeds: {
+    status: "done",
+    doc: "docs/LAUNCH.md",
+    quote: "DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com`, the same servers as the testnet's, on main's port 47333",
+  },
+  swapsApps: {
+    status: "done",
+    doc: "docs/SWAPS.md",
+    quote: "Swaps run in the desktop and Android apps (the browser wallet only links to them), on main as on the testnet.",
+  },
+  desktopSwapsMain: {
+    status: "done",
+    doc: "docs/DESKTOP.md",
+    quote: "On main the app starts with two Bitcoin main-network servers",
+  },
+  swapEngineNoCustody: {
+    status: "done",
+    doc: "docs/SWAPS.md",
+    quote: "without anyone holding both sides. Both coins are locked to one SHA-256 hash; revealing the secret to take one coin lets the other side take the other; if anything stops, each side takes its own coins back after a timeout.",
+  },
+  swapQuote: {
+    status: "done",
+    doc: "docs/SWAPS.md",
+    quote: "The app asks a maker for a quote (valid 60 s)",
+  },
+  swapRestore: {
+    status: "done",
+    doc: "docs/SWAPS.md",
+    quote: "`Engine::restore` rebuilds every swap from the words and the chains",
+  },
+  swapPairsNotOpen: {
+    status: "done",
+    doc: "docs/DESKTOP.md",
+    quote: "the Swap tab shows ETH and USDC as not open on this network",
+  },
+  mainFairLaunch: {
+    status: "done",
+    doc: "docs/LAUNCH.md",
+    quote: "No premine, no founder reward, no token sale, no allocation of any kind. Every coin is mined",
+  },
+  mainBlockGate: {
+    status: "done",
+    doc: "docs/GENESIS.md",
+    quote: "no node accepts a main block before 2026-12-14T22:00:01Z",
   },
   signerChange: {
     status: "done",
@@ -308,6 +365,18 @@ export const WORST_CASE: readonly WorstCase[] = [
 export const RAW_VERIFY = {
   mlDsa: { sha: "221.6", soft: "221.0" },
   slhDsa: { sha: "185.0", soft: "502.1" },
+} as const;
+
+/** What the swaps guide states about a swap (docs/SWAPS.md, "A swap, step by step"). */
+export const SWAP = { quoteSeconds: 60 } as const;
+
+/** The main network's genesis block (docs/GENESIS.md, docs/LAUNCH.md "The launch block"; params.rs pins the hash). */
+export const MAIN_GENESIS = {
+  hash: "83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06",
+  time: 1_797_292_800,
+  message: "Lataris genesis 2026-12-15: post-quantum sound money, every coin mined",
+  /** The command that prints it on a running node of main (the default network). */
+  command: "lataris-cli getblockhash 0",
 } as const;
 
 /** The testnet (the devnet network, shared): what docs/TESTNET.md gives beyond SPEC §6.1. */

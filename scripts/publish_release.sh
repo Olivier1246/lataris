@@ -6,9 +6,10 @@
 #
 #   VERSION   default: the workspace's version in Cargo.toml; the tag is vVERSION
 #   --dist    the release directory (default dist/): what scripts/release.sh --in-image wrote, with the macOS
-#             installers and SHA256SUMS.macos from release-desktop.yml added beside them, and the .sig files
-#             of the maintainers who signed (SHA256SUMS.<name>.sig, SHA256SUMS.macos.<name>.sig,
-#             latest.json.<name>.sig)
+#             installers and SHA256SUMS.macos from release-desktop.yml, and the Android APKs and
+#             SHA256SUMS.android from release-android.yml, added beside them, and the .sig files of the
+#             maintainers who signed (SHA256SUMS.<name>.sig, SHA256SUMS.macos.<name>.sig,
+#             SHA256SUMS.android.<name>.sig, latest.json.<name>.sig)
 #   --notes   the release notes (default docs/release-notes/VERSION.md)
 #   --repo    default lataris-network/lataris
 #   --signers the allowed-signers file the signatures are checked against (default contrib/release-signers;
@@ -17,10 +18,11 @@
 #             published until a maintainer opens the draft and publishes it
 #
 # Before anything it checks, and stops on any failure: the notes exist; the directory holds this version's
-# Linux tarball; every file matches SHA256SUMS (and SHA256SUMS.macos); the directory holds nothing those
+# Linux tarball and both Android APKs (lataris-VERSION-arm64.apk and -x86_64.apk, with SHA256SUMS.android);
+# every file matches SHA256SUMS (and SHA256SUMS.macos, SHA256SUMS.android); the directory holds nothing those
 # files do not name besides them and their signatures; `scripts/release.sh --verify` passes on it (two valid
 # signatures by distinct keys of the signers file): a release nobody signed, or one key alone, is never put
-# on GitHub, not even as a draft. With --create, it stops if the tag has a release already. Exit status:
+# on GitHub, not even as a draft (that includes SHA256SUMS.android: two valid signatures of it too). With --create, it stops if the tag has a release already. Exit status:
 # 0 done (or dry run passed), 1 a check failed, 2 a usage error.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -66,7 +68,15 @@ notes="${notes:-$ROOT/docs/release-notes/$version.md}"
 [ -f "$dist/SHA256SUMS" ] || fail "no SHA256SUMS in $dist"
 
 # The files against their sums, and nothing unnamed (the same rules as release.sh --verify).
-sums=(SHA256SUMS)
+# The Android APKs are part of every release: their sums file, and both files it names, are required.
+[ -f "$dist/SHA256SUMS.android" ] ||
+  fail "no SHA256SUMS.android in $dist: add release-android.yml's artifact (lataris-android) and have it signed (docs/RELEASE.md, \"Signing\")"
+for abi in arm64 x86_64; do
+  apk="lataris-$version-$abi.apk"
+  [ -f "$dist/$apk" ] || fail "no $apk in $dist (release-android.yml's artifact)"
+  grep -qE "^[0-9a-fA-F]{64} [ *](\./)?$apk\$" "$dist/SHA256SUMS.android" || fail "SHA256SUMS.android does not name $apk"
+done
+sums=(SHA256SUMS SHA256SUMS.android)
 [ ! -e "$dist/SHA256SUMS.macos" ] || sums+=(SHA256SUMS.macos)
 listed=""
 for s in "${sums[@]}"; do
@@ -77,13 +87,13 @@ files=() extra=()
 while IFS= read -r name; do
   case "$name" in
     */*) extra+=("$name"); continue ;;
-    SHA256SUMS | SHA256SUMS.macos | SHA256SUMS.*.sig | latest.json.*.sig) files+=("$name"); continue ;;
+    SHA256SUMS | SHA256SUMS.macos | SHA256SUMS.android | SHA256SUMS.*.sig | latest.json.*.sig) files+=("$name"); continue ;;
   esac
   if grep -qxF -- "$name" <<<"$listed"; then files+=("$name"); else extra+=("$name"); fi
 done < <(cd "$dist" && find . -mindepth 1 ! -type d -printf '%P\n' | LC_ALL=C sort)
 if [ ${#extra[@]} -gt 0 ]; then
   printf '  %s\n' "${extra[@]}" >&2
-  fail "files that SHA256SUMS (or SHA256SUMS.macos) does not name are in $dist: remove them"
+  fail "files that SHA256SUMS (or SHA256SUMS.macos, SHA256SUMS.android) does not name are in $dist: remove them"
 fi
 [ -e "$dist/SHA256SUMS.macos" ] || echo "publish_release.sh: note: no SHA256SUMS.macos: the draft has no macOS installers (release-desktop.yml makes them)"
 

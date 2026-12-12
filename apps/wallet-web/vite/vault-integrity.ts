@@ -25,6 +25,16 @@ export const TEST_CORE_MARKER = "ltr_test_net_build";
 /** Set to 1 to build with the regtest core on purpose: the end-to-end tests (playwright.browser.config.ts). */
 const ALLOW_TEST_CORE = "LTR_WALLET_TEST_CORE";
 
+/** The export only the main network's core (`build-wallet-wasm.sh --network main`) has. */
+export const MAIN_CORE_MARKER = "ltr_main_build";
+
+/** Throws when `wasm` is not `network`'s core: main's must export {@link MAIN_CORE_MARKER}, the testnet's must not. */
+export function requireCoreNetwork(wasm: Uint8Array, network: "main" | "testnet"): void {
+  const main = Buffer.from(wasm).includes(MAIN_CORE_MARKER);
+  if (network === "main" && !main) throw new Error("the main network's build needs main's wallet core: scripts/build-wallet-wasm.sh --network main");
+  if (network === "testnet" && main) throw new Error("the testnet's build has main's wallet core: build it with scripts/build-wallet-wasm.sh");
+}
+
 /** Throws when `wasm` is the regtest core and the build did not ask for it. */
 export function refuseTestCore(wasm: Uint8Array, env: Record<string, string | undefined> = process.env): void {
   if (env[ALLOW_TEST_CORE] === "1") return;
@@ -41,6 +51,8 @@ export interface VaultWorkerOptions {
   wasmDir: string | null;
   /** apps/wallet-web. */
   root: string;
+  /** The browser build's network (VITE_WALLET_NETWORK); its core must be that network's. */
+  network?: "main" | "testnet";
 }
 
 export function vaultWorker(opts: VaultWorkerOptions): Plugin {
@@ -57,6 +69,7 @@ export function vaultWorker(opts: VaultWorkerOptions): Plugin {
       const wasm = readFileSync(wasmPath);
       try {
         refuseTestCore(wasm);
+        if (opts.network) requireCoreNetwork(wasm, opts.network);
       } catch (e) {
         this.error((e as Error).message);
       }

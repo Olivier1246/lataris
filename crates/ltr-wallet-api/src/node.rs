@@ -18,6 +18,11 @@ pub trait NodeApi: ChainSource + Send + Sync {
     fn network(&self) -> Result<Network, String>;
     /// Submit `tx`. The node's refusals (policy, conflicts) come back with its code.
     fn broadcast(&self, tx: &Transaction) -> Result<Txid, ClientError>;
+    /// Submit `tx` again, to as many peers as the node reaches: a swap's stuck claim or refund. A
+    /// full node relays what it accepts itself; the light client sends it to every peer.
+    fn rebroadcast(&self, tx: &Transaction) -> Result<Txid, ClientError> {
+        self.broadcast(tx)
+    }
     /// A mempool transaction's fee (units), virtual size, and whether it has unconfirmed
     /// parents; `None` if the node does not hold it.
     fn mempool_entry(&self, txid: &Txid) -> Option<(u64, u64, bool)>;

@@ -17,6 +17,7 @@ use crate::eth::terms::{
     EvmDirection, EvmQuote, EvmTakerExpectation, EvmTerms, check_evm_terms_for_taker,
 };
 use crate::eth::{Address, ZERO_ADDRESS};
+use crate::lataris::bump::LtrTxKind;
 use crate::memo::random_nonce;
 use crate::record::{Role, State};
 use crate::terms::Signed;
@@ -121,6 +122,7 @@ impl EvmEngine {
             attention: Vec::new(),
             log: Vec::new(),
             version: 0,
+            ltr_fees: crate::lataris::bump::LtrFees::default(),
             sweep_to: None,
             swept: false,
             eth_from_block: None,
@@ -294,6 +296,15 @@ impl EvmEngine {
                     Some(&memo),
                 )?;
                 rec.ltr_lock = Some(raw.clone());
+                // The maker needs it confirmed before `lock_by`.
+                self.follow_ltr(
+                    rec,
+                    LtrTxKind::Lock,
+                    &raw,
+                    None,
+                    terms.ltr_amount()?,
+                    terms.lock_by,
+                );
                 self.set_state(rec, State::Locked, "funded the Lataris lock");
                 self.send_ltr(rec, &raw, "Lataris lock")
             }
@@ -381,10 +392,12 @@ impl EvmEngine {
                     .find(|o| o.outpoint.txid == raw.txid)
                     .map(|o| o.outpoint);
             }
+            self.ltr_fee_step(rec, LtrTxKind::Lock, &raw, None)?;
         }
         if let Some(op) = rec.ltr_outpoint
             && let Some(spend) = self.ltr.find_spend(&op)?
             && Some(spend.txid) != rec.ltr_refund.as_ref().map(|r| r.txid)
+            && !rec.ltr_fees.is_ours(&spend.txid)
         {
             if spend.preimage.is_some() {
                 self.set_state(
@@ -546,7 +559,9 @@ impl EvmEngine {
         }
         let x = *self.keys.preimage(rec.n)?;
         let leaf = self.taker_leaf(rec, terms)?;
-        let raw = self.ltr_leaf_spend(rec, op, amount, &leaf, Some(x), 0)?;
+        let (raw, plan) = self.ltr_leaf_spend(rec, op, amount, &leaf, Some(x), 0)?;
+        // After T2 the maker's refund competes with it.
+        self.follow_ltr(rec, LtrTxKind::Claim, &raw, Some(&plan), amount, terms.t2);
         rec.ltr_claim = Some(raw.clone());
         self.set_state(
             rec,

@@ -3,8 +3,10 @@
 #   lataris-VERSION-TARGET.tar.gz    bin/ (RELEASE_BINS of scripts/release-env.sh: latarisd, lataris-cli,
 #                                    ltr-miner, ltr-walletd, ltr-wallet-cli, ltr-explorer, ltr-faucet, ltr-pool);
 #                                    web/walletd, web/explorer, web/faucet (the pages those programs serve
-#                                    with --web-dir); web/wallet (the web wallet's browser build, served as
-#                                    wallet.<domain>, once apps/wallet-web has one: RELEASE_BROWSER_WALLET);
+#                                    with --web-dir); web/wallet and web/wallet-testnet (the web wallet's
+#                                    browser builds, main's served as wallet.<domain> and the testnet's as
+#                                    testnet-wallet.<domain>, once apps/wallet-web has them:
+#                                    RELEASE_BROWSER_WALLETS);
 #                                    web/website (the website's static build, base "/", its
 #                                    addresses from contrib/deploy/site.env or the defaults in release-env.sh;
 #                                    its documentation links point into the public repository);
@@ -27,17 +29,21 @@
 #                                    installer's NSIS parts, the JS apps and their npm packages)
 #   latest.json                      the desktop app's update notice: {"date", "version"} and, when
 #                                    contrib/release-signers-next lists keys, "signers_next"
-#   SHA256SUMS.wallet                the browser wallet's own sums: the SHA-256 of every file of web/wallet in the
-#                                    Linux tarball (a copy of its release/SHA256SUMS, which, with
-#                                    release/current.json, the wallet's service worker checks a new build
+#   SHA256SUMS.wallet                the main network's browser wallet's own sums: the SHA-256 of every file of
+#                                    web/wallet in the Linux tarball (a copy of its release/SHA256SUMS, which,
+#                                    with release/current.json, the wallet's service worker checks a new build
 #                                    against; docs/RELEASE.md, "The browser wallet"). Left out while
 #                                    apps/wallet-web has no browser build
+#   SHA256SUMS.wallet-testnet        the same for the testnet's browser wallet, web/wallet-testnet
 #   SHA256SUMS                       the SHA-256 of every file above
 #   SHA256SUMS.<name>.sig            with --sign KEY: an SSH signature of SHA256SUMS (namespace lataris-release)
 #   SHA256SUMS.wallet.<name>.sig     with --sign KEY: the same of SHA256SUMS.wallet (namespace lataris-release)
+#   SHA256SUMS.wallet-testnet.<name>.sig  and of SHA256SUMS.wallet-testnet
 #   latest.json.<name>.sig           with --sign KEY: an SSH signature of latest.json (namespace lataris-update)
 # The macOS installers come from .github/workflows/release-desktop.yml with their own SHA256SUMS.macos
-# (signed as SHA256SUMS.macos.<name>.sig); --verify checks them when they are in the directory.
+# (signed as SHA256SUMS.macos.<name>.sig); --verify checks them when they are in the directory. The Android
+# APKs come from .github/workflows/release-android.yml the same way, with SHA256SUMS.android
+# (SHA256SUMS.android.<name>.sig).
 #
 # Usage: scripts/release.sh [--in-image] [--no-desktop] [--no-windows] [--sign KEY --signer NAME]
 #                           [--dist DIR] [--work DIR] [COMMIT]
@@ -60,16 +66,18 @@
 # lataris-release); scripts/repro_release.sh changes the last two between its two builds.
 # --dist and --work name the output and work directories (default dist/ and target/release-build/; both
 # are emptied first).
-# --wallet-only builds the browser wallet and nothing else: dist/ gets wallet/ (what the tarball carries as
-# web/wallet, release/ included) and SHA256SUMS.wallet. It is the quick way to compare that part of a release
+# --wallet-only builds the browser wallets and nothing else: dist/ gets wallet/ and wallet-testnet/ (what the
+# tarball carries as web/wallet and web/wallet-testnet, release/ included), SHA256SUMS.wallet and
+# SHA256SUMS.wallet-testnet. It is the quick way to compare that part of a release
 # built twice (docs/RELEASE.md, "Same bytes"); it is not a release.
 #
-# --verify checks a downloaded release directory: every file of SHA256SUMS (and of SHA256SUMS.macos, when
-# there is one) is present with its hash, no other file is there (besides the sums files and the .sig
+# --verify checks a downloaded release directory: every file of SHA256SUMS (and of SHA256SUMS.macos and
+# SHA256SUMS.android, when there are any) is present with its hash, no other file is there (besides the sums files and the .sig
 # files), and SHA256SUMS carries valid signatures (ssh-keygen -Y verify, namespace lataris-release) from at
 # least N DISTINCT keys of the allowed-signers file (default contrib/release-signers, N = 2), as does
-# SHA256SUMS.macos (SHA256SUMS.macos.*.sig) when present, and as SHA256SUMS.wallet (SHA256SUMS.wallet.*.sig),
-# which must also be the release/SHA256SUMS of the tarball's web/wallet, whose files must match it.
+# SHA256SUMS.macos (SHA256SUMS.macos.*.sig) and SHA256SUMS.android (SHA256SUMS.android.*.sig) when present, and as
+# SHA256SUMS.wallet (SHA256SUMS.wallet.*.sig) and SHA256SUMS.wallet-testnet (SHA256SUMS.wallet-testnet.*.sig), each of
+# which must also be the release/SHA256SUMS of the tarball's web/wallet or web/wallet-testnet, whose files must match it.
 # latest.json.*.sig, when present, must hold N valid signatures of latest.json in namespace lataris-update. Each signature is tried against each listed
 # key on its own, so a key listed under two names, or one key signing twice, counts once. It fails while
 # the signers file lists no key. Use a signers file from a copy of the repository you already trust, not
@@ -115,23 +123,23 @@ release_signatures() {
   signed_by=("${good_keys[@]}")
 }
 
-# release_wallet_check TREE [VERSION]: TREE is the browser wallet's web/wallet. Its release/SHA256SUMS lists
-# every file of TREE but itself and the signatures, each as wallet/<path> with its hash, wallet/sw.js,
-# wallet/index.html and wallet/release/current.json among them (the service worker accepts exactly the first
-# and the last), and no file it does not list is in TREE; release/current.json names the build's own number
+# release_wallet_check TREE [VERSION] [NAME]: TREE is a browser wallet's web/NAME (NAME wallet, the default, or
+# wallet-testnet). Its release/SHA256SUMS lists every file of TREE but itself and the signatures, each as
+# NAME/<path> with its hash, NAME/sw.js, NAME/index.html and NAME/release/current.json among them (the service
+# worker accepts exactly the first and the last), and no file it does not list is in TREE; release/current.json names the build's own number
 # (build.json) and, as VERSION when given, the version; the regtest core is not there; release/ holds only
 # SHA256SUMS, current.json and signatures. Prints the first thing wrong, and returns 1.
 release_wallet_check() {
-  local tree="$1" version="${2:-}" listed have f number sums
+  local tree="$1" version="${2:-}" name="${3:-wallet}" listed have f number sums
   [ -s "$tree/release/SHA256SUMS" ] || { echo "the browser wallet has no release/SHA256SUMS" >&2; return 1; }
   listed="$(sed -E 's/^[0-9a-fA-F]{64} [ *]//' "$tree/release/SHA256SUMS" | LC_ALL=C sort)"
-  if grep -qv '^wallet/' <<<"$listed"; then
-    echo "the browser wallet's release/SHA256SUMS names a file outside wallet/: the service worker takes wallet/sw.js only" >&2
+  if grep -qv "^$name/" <<<"$listed"; then
+    echo "the browser wallet's release/SHA256SUMS names a file outside $name/: the service worker takes $name/sw.js only" >&2
     return 1
   fi
-  listed="$(sed 's#^wallet/##' <<<"$listed")"
+  listed="$(sed "s#^$name/##" <<<"$listed")"
   sums="$(mktemp)"
-  sed -E 's#^([0-9a-fA-F]{64} [ *])wallet/#\1#' "$tree/release/SHA256SUMS" >"$sums"
+  sed -E "s#^([0-9a-fA-F]{64} [ *])$name/#\\1#" "$tree/release/SHA256SUMS" >"$sums"
   (cd "$tree" && sha256sum --strict --quiet -c "$sums" >/dev/null 2>&1) || {
     rm -f "$sums"
     echo "the browser wallet's files do not match its release/SHA256SUMS" >&2
@@ -145,7 +153,7 @@ release_wallet_check() {
     return 1
   }
   for f in sw.js index.html release/current.json; do
-    grep -qxF -- "$f" <<<"$listed" || { echo "the browser wallet's release/SHA256SUMS does not list wallet/$f" >&2; return 1; }
+    grep -qxF -- "$f" <<<"$listed" || { echo "the browser wallet's release/SHA256SUMS does not list $name/$f" >&2; return 1; }
   done
   number="$(release_wallet_number "$tree")" || return 1
   release_wallet_marker "$tree" || return 1
@@ -170,7 +178,7 @@ EOF
 # release_verify DIR SIGNERS MIN: exit 0 only if DIR passes every check above.
 release_verify() {
   local dir="$1" signers="$2" min="$3" tmp name sig keys=() signed_by=() sums=(SHA256SUMS) s
-  local sigs_main=() sigs_mac=() sigs_wallet=() sigs_latest=() listed="" extra=() report=""
+  local sigs_main=() sigs_mac=() sigs_android=() sigs_wallet=() sigs_wallet_testnet=() sigs_latest=() listed="" extra=() report="" wname
   command -v ssh-keygen >/dev/null || { echo "release.sh --verify: ssh-keygen is needed" >&2; return 1; }
   [ -f "$dir/SHA256SUMS" ] || { echo "release.sh --verify: no SHA256SUMS in $dir" >&2; return 1; }
   [ -f "$signers" ] || { echo "release.sh --verify: no signers file $signers" >&2; return 1; }
@@ -183,6 +191,8 @@ release_verify() {
   fi
   # SHA256SUMS, and SHA256SUMS.macos when the macOS installers are here (built on GitHub's macOS runners).
   [ ! -e "$dir/SHA256SUMS.macos" ] || sums+=(SHA256SUMS.macos)
+  # SHA256SUMS.android when the Android APKs are here (built by release-android.yml).
+  [ ! -e "$dir/SHA256SUMS.android" ] || sums+=(SHA256SUMS.android)
   for s in "${sums[@]}"; do
     if [ ! -s "$dir/$s" ] || ! (cd "$dir" && sha256sum --strict -c "$s"); then
       echo "release.sh --verify: FAILED: the files do not match $s" >&2
@@ -194,23 +204,26 @@ release_verify() {
   # covered by any signature, and an OK for the directory would vouch for it.
   while IFS= read -r name; do
     case "$name" in
-      SHA256SUMS | SHA256SUMS.macos | SHA256SUMS.*.sig | latest.json.*.sig) continue ;;
+      SHA256SUMS | SHA256SUMS.macos | SHA256SUMS.android | SHA256SUMS.*.sig | latest.json.*.sig) continue ;;
     esac
     grep -qxF -- "$name" <<<"$listed" || extra+=("$name")
   done < <(cd "$dir" && find . -mindepth 1 ! -type d -printf '%P\n' | LC_ALL=C sort)
   if [ ${#extra[@]} -gt 0 ]; then
-    echo "release.sh --verify: FAILED: files that SHA256SUMS (or SHA256SUMS.macos) does not name (not covered by any signature):" >&2
+    echo "release.sh --verify: FAILED: files that SHA256SUMS (or SHA256SUMS.macos, SHA256SUMS.android) does not name (not covered by any signature):" >&2
     printf '  %s\n' "${extra[@]}" >&2
     echo "  (remove them, or verify a directory holding only the release's files)" >&2
     return 1
   fi
   # SHA256SUMS.<name>.sig signs SHA256SUMS, SHA256SUMS.macos.<name>.sig signs SHA256SUMS.macos (no signer is
-  # called macos), latest.json.<name>.sig signs latest.json for the update notice (namespace lataris-update).
+  # called macos), SHA256SUMS.android.<name>.sig signs SHA256SUMS.android (no signer is called android),
+  # latest.json.<name>.sig signs latest.json for the update notice (namespace lataris-update).
   for sig in "$dir"/SHA256SUMS.*.sig; do
     [ -e "$sig" ] || continue
     case "$(basename "$sig")" in
       SHA256SUMS.macos.*.sig) sigs_mac+=("$sig") ;;
+      SHA256SUMS.android.*.sig) sigs_android+=("$sig") ;;
       SHA256SUMS.wallet.*.sig) sigs_wallet+=("$sig") ;;
+      SHA256SUMS.wallet-testnet.*.sig) sigs_wallet_testnet+=("$sig") ;;
       *) sigs_main+=("$sig") ;;
     esac
   done
@@ -235,36 +248,52 @@ release_verify() {
     echo "release.sh --verify: FAILED: SHA256SUMS.macos signatures without a SHA256SUMS.macos" >&2
     return 1
   fi
-  # SHA256SUMS.wallet (a file of the release, so SHA256SUMS holds its hash) is signed on its own: it is the
-  # release/SHA256SUMS the browser wallet's service worker reads, and it must be the tarball's.
-  if [ -e "$dir/SHA256SUMS.wallet" ]; then
-    release_signatures "$dir/SHA256SUMS.wallet" lataris-release "$tmp" ${sigs_wallet[@]+"${sigs_wallet[@]}"}
+  if [ -e "$dir/SHA256SUMS.android" ]; then
+    release_signatures "$dir/SHA256SUMS.android" lataris-release "$tmp" ${sigs_android[@]+"${sigs_android[@]}"}
     if [ ${#signed_by[@]} -lt "$min" ]; then
-      echo "release.sh --verify: FAILED: SHA256SUMS.wallet: valid signatures from ${#signed_by[@]} distinct key(s); $min required" >&2
+      echo "release.sh --verify: FAILED: SHA256SUMS.android: valid signatures from ${#signed_by[@]} distinct key(s); $min required" >&2
       return 1
     fi
-    report+="; SHA256SUMS.wallet (the browser wallet's files): signed by ${#signed_by[@]} distinct keys (${signed_by[*]})"
-    local tars=() top
-    mapfile -t tars < <(cd "$dir" && ls -1 lataris-*-unknown-linux-gnu.tar.gz 2>/dev/null || true)
-    if [ ${#tars[@]} -ne 1 ]; then
-      echo "release.sh --verify: FAILED: SHA256SUMS.wallet without exactly one lataris-*-unknown-linux-gnu.tar.gz to hold it (found ${#tars[@]})" >&2
-      return 1
-    fi
-    top="${tars[0]%.tar.gz}"
-    mkdir "$tmp/wallet"
-    tar -xzf "$dir/${tars[0]}" -C "$tmp/wallet" --strip-components=3 --wildcards "$top/web/wallet/*" 2>/dev/null || true
-    [ -f "$tmp/wallet/release/SHA256SUMS" ] || { echo "release.sh --verify: FAILED: ${tars[0]} has no web/wallet/release/SHA256SUMS" >&2; return 1; }
-    cmp -s "$tmp/wallet/release/SHA256SUMS" "$dir/SHA256SUMS.wallet" || {
-      echo "release.sh --verify: FAILED: SHA256SUMS.wallet is not the tarball's web/wallet/release/SHA256SUMS" >&2
-      return 1
-    }
-    release_wallet_check "$tmp/wallet" "$(sed -E 's/^lataris-(.*)-[^-]+-unknown-linux-gnu\.tar\.gz$/\1/' <<<"${tars[0]}")" ||
-      { echo "release.sh --verify: FAILED: ${tars[0]}'s web/wallet" >&2; return 1; }
-    report+="; its tarball's web/wallet matches it"
-  elif [ ${#sigs_wallet[@]} -gt 0 ]; then
-    echo "release.sh --verify: FAILED: SHA256SUMS.wallet signatures without a SHA256SUMS.wallet" >&2
+    report+="; files match SHA256SUMS.android, signed by ${#signed_by[@]} distinct keys (${signed_by[*]})"
+  elif [ ${#sigs_android[@]} -gt 0 ]; then
+    echo "release.sh --verify: FAILED: SHA256SUMS.android signatures without a SHA256SUMS.android" >&2
     return 1
   fi
+  # SHA256SUMS.wallet and SHA256SUMS.wallet-testnet (files of the release, so SHA256SUMS holds their hashes) are
+  # signed on their own: each is the release/SHA256SUMS a browser wallet's service worker reads (main's, the
+  # testnet's), and each must be the tarball's.
+  for wname in wallet wallet-testnet; do
+    local wsigs=()
+    if [ "$wname" = wallet ]; then wsigs=(${sigs_wallet[@]+"${sigs_wallet[@]}"}); else wsigs=(${sigs_wallet_testnet[@]+"${sigs_wallet_testnet[@]}"}); fi
+    if [ -e "$dir/SHA256SUMS.$wname" ]; then
+      release_signatures "$dir/SHA256SUMS.$wname" lataris-release "$tmp" ${wsigs[@]+"${wsigs[@]}"}
+      if [ ${#signed_by[@]} -lt "$min" ]; then
+        echo "release.sh --verify: FAILED: SHA256SUMS.$wname: valid signatures from ${#signed_by[@]} distinct key(s); $min required" >&2
+        return 1
+      fi
+      report+="; SHA256SUMS.$wname (the browser wallet's files): signed by ${#signed_by[@]} distinct keys (${signed_by[*]})"
+      local tars=() top
+      mapfile -t tars < <(cd "$dir" && ls -1 lataris-*-unknown-linux-gnu.tar.gz 2>/dev/null || true)
+      if [ ${#tars[@]} -ne 1 ]; then
+        echo "release.sh --verify: FAILED: SHA256SUMS.$wname without exactly one lataris-*-unknown-linux-gnu.tar.gz to hold it (found ${#tars[@]})" >&2
+        return 1
+      fi
+      top="${tars[0]%.tar.gz}"
+      mkdir "$tmp/$wname"
+      tar -xzf "$dir/${tars[0]}" -C "$tmp/$wname" --strip-components=3 --wildcards "$top/web/$wname/*" 2>/dev/null || true
+      [ -f "$tmp/$wname/release/SHA256SUMS" ] || { echo "release.sh --verify: FAILED: ${tars[0]} has no web/$wname/release/SHA256SUMS" >&2; return 1; }
+      cmp -s "$tmp/$wname/release/SHA256SUMS" "$dir/SHA256SUMS.$wname" || {
+        echo "release.sh --verify: FAILED: SHA256SUMS.$wname is not the tarball's web/$wname/release/SHA256SUMS" >&2
+        return 1
+      }
+      release_wallet_check "$tmp/$wname" "$(sed -E 's/^lataris-(.*)-[^-]+-unknown-linux-gnu\.tar\.gz$/\1/' <<<"${tars[0]}")" "$wname" ||
+        { echo "release.sh --verify: FAILED: ${tars[0]}'s web/$wname" >&2; return 1; }
+      report+="; its tarball's web/$wname matches it"
+    elif [ ${#wsigs[@]} -gt 0 ]; then
+      echo "release.sh --verify: FAILED: SHA256SUMS.$wname signatures without a SHA256SUMS.$wname" >&2
+      return 1
+    fi
+  done
   if [ ${#sigs_latest[@]} -gt 0 ]; then
     [ -f "$dir/latest.json" ] || { echo "release.sh --verify: FAILED: latest.json signatures without a latest.json" >&2; return 1; }
     release_signatures "$dir/latest.json" lataris-update "$tmp" "${sigs_latest[@]}"
@@ -308,34 +337,64 @@ run_heavy() {
   fi
 }
 
-# wallet_stage DIR VERSION SUMS: write the release files of the browser build staged in DIR
+# wallet_stage DIR VERSION SUMS NAME: write the release files of the browser build staged in DIR as web/NAME
 # (release_wallet_files), check them (release_wallet_check), and copy its release/SHA256SUMS to SUMS.
 wallet_stage() {
-  release_wallet_files "$1" "$2"
-  release_wallet_check "$1" "$2"
+  release_wallet_files "$1" "$2" "$4"
+  release_wallet_check "$1" "$2" "$4"
   cp "$1/release/SHA256SUMS" "$3"
-  sed 's/^/    /' "$1/release/SHA256SUMS" | grep -E ' wallet/(sw\.js|index\.html|release/current\.json)$' || true
+  sed 's/^/    /' "$1/release/SHA256SUMS" | grep -E " $4/(sw\.js|index\.html|release/current\.json)\$" || true
 }
 
-# build_wallet_only SRC WORK DIST EPOCH VERSION: --wallet-only: the browser wallet of the tree SRC, built as
-# build_all builds it, into DIST/wallet (with its release/) and DIST/SHA256SUMS.wallet.
+# build_browser_wallets SRC WORK: the browser wallets of the tree SRC, one per RELEASE_BROWSER_WALLETS entry: that
+# network's wallet core (release_build_wasm, its own target and output directories), then apps/wallet-web built
+# with VITE_WALLET_BACKEND=browser and VITE_WALLET_NETWORK into its own dist folder. The workspace's packages must be
+# installed and built first.
+build_browser_wallets() {
+  local src="$1" work="$2" entry wnet
+  for entry in "${RELEASE_BROWSER_WALLETS[@]}"; do
+    wnet="$(cut -d: -f2 <<<"$entry")"
+    echo "==> the browser wallet's core for $wnet (wasm32): scripts/build-wallet-wasm.sh --network $wnet"
+    run_heavy release-wasm bash -c "$(declare -f release_remap_check release_build_wasm); release_build_wasm '$src' '$work/target-wasm-$wnet' '$work/wallet-wasm-$wnet/pkg' '$wnet'"
+    echo "==> the browser wallet for $wnet (VITE_WALLET_BACKEND=browser VITE_WALLET_NETWORK=$wnet)"
+    run_heavy release-web bash -c "set -euo pipefail; cd '$src/apps/wallet-web'
+      env -u LTR_WALLET_TEST_CORE VITE_WALLET_BACKEND=browser VITE_WALLET_NETWORK='$wnet' LTR_WALLET_WASM_DIR='$work/wallet-wasm-$wnet/pkg' pnpm run build"
+  done
+}
+
+# stage_browser_wallets SRC DEST VERSION SUMS_DIR: copy each browser build into DEST/NAME and stage its release
+# files, with SUMS_DIR/SHA256SUMS.NAME.
+stage_browser_wallets() {
+  local src="$1" dest="$2" version="$3" sums="$4" entry wname wdir
+  for entry in "${RELEASE_BROWSER_WALLETS[@]}"; do
+    wname="$(cut -d: -f1 <<<"$entry")"
+    wdir="$(cut -d: -f3 <<<"$entry")"
+    [ -f "$src/$wdir/index.html" ] || {
+      echo "release.sh: the web wallet's browser build is missing: apps/wallet-web reads VITE_WALLET_BACKEND, but" >&2
+      echo "  its build wrote no $wdir/index.html (web/$wname, which contrib/deploy/provision.sh serves)" >&2
+      return 1
+    }
+    cp -R "$src/$wdir" "$dest/$wname"
+    echo "==> SHA256SUMS.$wname: web/$wname/release/ (current.json, SHA256SUMS)"
+    wallet_stage "$dest/$wname" "$version" "$sums/SHA256SUMS.$wname" "$wname"
+  done
+}
+
+# build_wallet_only SRC WORK DIST EPOCH VERSION: --wallet-only: the browser wallets of the tree SRC, built as
+# build_all builds them, into DIST/wallet and DIST/wallet-testnet (with their release/) and DIST/SHA256SUMS.wallet
+# and DIST/SHA256SUMS.wallet-testnet.
 build_wallet_only() {
   local src="$1" work="$2" dist="$3" epoch="$4" version="$5"
-  local pnpm_opts=(--frozen-lockfile --offline) wasm_pkg="$work/wallet-wasm/pkg"
+  local pnpm_opts=(--frozen-lockfile --offline)
   export SOURCE_DATE_EPOCH="$epoch"
   [ -z "${RELEASE_PNPM_STORE:-}" ] || pnpm_opts+=(--store-dir "$RELEASE_PNPM_STORE")
   release_browser_wallet_wanted "$src" || { echo "release.sh --wallet-only: apps/wallet-web has no browser build in this commit" >&2; return 1; }
   mkdir -p "$dist"
-  echo "==> the browser wallet's core (wasm32): scripts/build-wallet-wasm.sh"
-  run_heavy release-wasm bash -c "$(declare -f release_remap_check release_build_wasm); release_build_wasm '$src' '$work/target-wasm' '$wasm_pkg'"
-  echo "==> the browser wallet (VITE_WALLET_BACKEND=browser)"
   run_heavy release-web bash -c "set -euo pipefail; cd '$src'
     pnpm install ${pnpm_opts[*]}
-    pnpm -r --filter '@ltr/wallet-web^...' --if-present run build
-    (cd apps/wallet-web && env -u LTR_WALLET_TEST_CORE VITE_WALLET_BACKEND=browser LTR_WALLET_WASM_DIR='$wasm_pkg' pnpm run build)"
-  [ -f "$src/${RELEASE_BROWSER_WALLET#*:}/index.html" ] || { echo "release.sh: ${RELEASE_BROWSER_WALLET#*:}/index.html was not built" >&2; return 1; }
-  cp -R "$src/${RELEASE_BROWSER_WALLET#*:}" "$dist/${RELEASE_BROWSER_WALLET%%:*}"
-  wallet_stage "$dist/${RELEASE_BROWSER_WALLET%%:*}" "$version" "$dist/SHA256SUMS.wallet"
+    pnpm -r --filter '@ltr/wallet-web^...' --if-present run build"
+  build_browser_wallets "$src" "$work"
+  stage_browser_wallets "$src" "$dist" "$version" "$dist"
 }
 
 # build_all SRC WORK DIST REV EPOCH VERSION DESKTOP WINDOWS: build every file of a release of the tree SRC
@@ -359,22 +418,18 @@ build_all() {
   echo "==> binaries: ${RELEASE_BINS[*]}"
   run_heavy release-bins bash -c "$(declare -f release_remap_check release_build); release_build '$src' '$work/target'"
 
-  local browser=0 wasm_pkg="$work/wallet-wasm/pkg"
+  local browser=0
   if release_browser_wallet_wanted "$src"; then browser=1; fi
-  if [ "$browser" = 1 ]; then
-    echo "==> the browser wallet's core (wasm32): scripts/build-wallet-wasm.sh"
-    run_heavy release-wasm bash -c "$(declare -f release_remap_check release_build_wasm); release_build_wasm '$src' '$work/target-wasm' '$wasm_pkg'"
-  fi
-  echo "==> web apps, website, point of sale$([ "$browser" = 0 ] || echo ", the web wallet's browser build")"
+  echo "==> web apps, website, point of sale"
   # The SDK first: the point-of-sale server and the apps import its dist. The website on its own, with
-  # its base and links. The web wallet's browser build after its ltr-walletd build, into dist-browser/, with
-  # the wallet core built above.
+  # its base and links. The web wallet's browser builds after its ltr-walletd build, one per network, each
+  # with its own wallet core (build_browser_wallets).
   run_heavy release-web bash -c "set -euo pipefail; cd '$src'
     pnpm install ${pnpm_opts[*]}
     pnpm -r --filter './packages/*' --if-present run build
     pnpm -r --filter './apps/*' --filter '!./apps/website' --if-present run build
-    (cd apps/website && env $site_args pnpm run build)
-    if [ '$browser' = 1 ]; then (cd apps/wallet-web && env -u LTR_WALLET_TEST_CORE VITE_WALLET_BACKEND=browser LTR_WALLET_WASM_DIR='$wasm_pkg' pnpm run build); fi"
+    (cd apps/website && env $site_args pnpm run build)"
+  if [ "$browser" = 1 ]; then build_browser_wallets "$src" "$work"; fi
 
   echo "==> $name.tar.gz"
   mkdir -p "$stage/$name/bin" "$stage/$name/web"
@@ -384,18 +439,10 @@ build_all() {
     cp -R "$src/${w#*:}/dist" "$stage/$name/web/${w%%:*}"
   done
   if [ "$browser" = 1 ]; then
-    [ -f "$src/${RELEASE_BROWSER_WALLET#*:}/index.html" ] || {
-      echo "release.sh: the web wallet's browser build is missing: apps/wallet-web reads VITE_WALLET_BACKEND, but" >&2
-      echo "  VITE_WALLET_BACKEND=browser pnpm run build wrote no ${RELEASE_BROWSER_WALLET#*:}/index.html (web/${RELEASE_BROWSER_WALLET%%:*}," >&2
-      echo "  which contrib/deploy/provision.sh serves as wallet.<domain>)" >&2
-      return 1
-    }
-    cp -R "$src/${RELEASE_BROWSER_WALLET#*:}" "$stage/$name/web/${RELEASE_BROWSER_WALLET%%:*}"
-    echo "==> SHA256SUMS.wallet: web/${RELEASE_BROWSER_WALLET%%:*}/release/ (current.json, SHA256SUMS)"
-    wallet_stage "$stage/$name/web/${RELEASE_BROWSER_WALLET%%:*}" "$version" "$dist/SHA256SUMS.wallet"
+    stage_browser_wallets "$src" "$stage/$name/web" "$version" "$dist"
   else
     echo "release.sh: warning: apps/wallet-web has no browser build yet (nothing in it reads VITE_WALLET_BACKEND):" \
-      "$name.tar.gz is released without web/${RELEASE_BROWSER_WALLET%%:*}" >&2
+      "$name.tar.gz is released without web/wallet and web/wallet-testnet" >&2
   fi
   cp "$src/README.md" "$src/SECURITY.md" "$stage/$name/"
   for f in "$src"/LICENSE*; do
@@ -559,9 +606,12 @@ done
 [ -z "$key" ] || [ -n "$signer" ] || { echo "release.sh: --sign needs --signer NAME" >&2; exit 2; }
 case "$signer" in *[!A-Za-z0-9._-]*) echo "release.sh: --signer may hold letters, digits, '.', '_' and '-' only" >&2; exit 2 ;; esac
 # SHA256SUMS.macos.<name>.sig signs the macOS sums: a signer called macos would make SHA256SUMS.macos.sig
-# names ambiguous; the same for SHA256SUMS.wallet (the browser wallet's sums).
+# names ambiguous; the same for SHA256SUMS.wallet and SHA256SUMS.wallet-testnet (the browser wallets' sums).
 [ "$signer" != macos ] || { echo "release.sh: a signer may not be called macos (SHA256SUMS.macos is the macOS sums file)" >&2; exit 2; }
-[ "$signer" != wallet ] || { echo "release.sh: a signer may not be called wallet (SHA256SUMS.wallet is the browser wallet's sums file)" >&2; exit 2; }
+case "$signer" in
+  android) echo "release.sh: a signer may not be called android (SHA256SUMS.android is the Android APKs' sums file)" >&2; exit 2 ;;
+  wallet | wallet-testnet) echo "release.sh: a signer may not be called $signer (SHA256SUMS.$signer is a browser wallet's sums file)" >&2; exit 2 ;;
+esac
 [ -z "$key" ] || [ "$wallet_only" = 0 ] || { echo "release.sh: --wallet-only is not a release: nothing to sign" >&2; exit 2; }
 for d in "$dist" "$work"; do
   case "$(realpath -m "$d")" in
@@ -678,12 +728,14 @@ fi
 if [ -n "$key" ]; then
   ssh-keygen -Y sign -q -f "$key" -n lataris-release "$dist/SHA256SUMS"
   mv "$dist/SHA256SUMS.sig" "$dist/SHA256SUMS.$signer.sig"
-  if [ -e "$dist/SHA256SUMS.wallet" ]; then
-    ssh-keygen -Y sign -q -f "$key" -n lataris-release "$dist/SHA256SUMS.wallet"
-    mv "$dist/SHA256SUMS.wallet.sig" "$dist/SHA256SUMS.wallet.$signer.sig"
-  fi
+  for wsums in SHA256SUMS.wallet SHA256SUMS.wallet-testnet; do
+    if [ -e "$dist/$wsums" ]; then
+      ssh-keygen -Y sign -q -f "$key" -n lataris-release "$dist/$wsums"
+      mv "$dist/$wsums.sig" "$dist/$wsums.$signer.sig"
+    fi
+  done
   ssh-keygen -Y sign -q -f "$key" -n lataris-update "$dist/latest.json"
   mv "$dist/latest.json.sig" "$dist/latest.json.$signer.sig"
 fi
 echo "==> $dist"
-if [ "$wallet_only" = 1 ]; then (cd "$dist" && cat SHA256SUMS.wallet && ls -la); else (cd "$dist" && cat SHA256SUMS && ls -la); fi
+if [ "$wallet_only" = 1 ]; then (cd "$dist" && cat SHA256SUMS.wallet SHA256SUMS.wallet-testnet && ls -la); else (cd "$dist" && cat SHA256SUMS && ls -la); fi

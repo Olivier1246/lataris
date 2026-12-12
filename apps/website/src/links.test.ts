@@ -5,8 +5,8 @@
 import { existsSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { PAGES } from "./App";
-import { COMMUNITY_URL, RELEASES_URL, REPO_URL, REPORT_VULNERABILITY_URL, TESTNET_SERVICES, WEB_WALLET_URL } from "./links";
-import { DOWNLOAD_BASE, downloadUrl, FILES, RELEASE_PAGE_URL, SHA256SUMS_URL } from "./release";
+import { COMMUNITY_URL, MAIN_EXPLORER_URL, RELEASES_URL, REPO_URL, REPORT_VULNERABILITY_URL, TESTNET_SERVICES, WEB_WALLET_URL } from "./links";
+import { ANDROID_SUMS_URL, DOWNLOAD_BASE, downloadUrl, FILES, RELEASE_PAGE_URL, SHA256SUMS_URL } from "./release";
 import { siteHtml } from "./render.test-helpers";
 import { REPO, siteSources } from "./repo.test-helpers";
 import { DOCS, type DocKey, docUrl } from "./sources";
@@ -66,7 +66,7 @@ describe("every GitHub link the site renders resolves", () => {
       // A file of the release the desktop app's version names, or its SHA256SUMS (the files are attached by
       // the release, so no path in this repository stands for them).
       if (href.startsWith(DOWNLOAD_BASE)) {
-        expect([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL], href).toContain(href);
+        expect([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, ANDROID_SUMS_URL], href).toContain(href);
         return;
       }
       const m = /^https:\/\/github\.com\/lataris-network\/lataris\/(blob|tree)\/main\/([^?#]+)$/.exec(href);
@@ -86,15 +86,17 @@ describe("every GitHub link the site renders resolves", () => {
         (["windowsInstaller", "macArm", "macIntel", "linuxDeb", "linuxAppImage"] as const).map((id) => downloadUrl(id)),
       );
     }
-    expect(new Set(of("/download"))).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL]));
+    expect(new Set(of("/download"))).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, ANDROID_SUMS_URL]));
   });
 });
 
 describe("no link leads anywhere unintended", () => {
-  it("every absolute address is the repository's, the testnet's services' or a public status page", () => {
+  it("every absolute address is the repository's, the main network's wallet and explorer, the testnet's services' or a public status page", () => {
     const allowed = [
       "https://github.com/lataris-network/lataris",
+      MAIN_EXPLORER_URL,
       TESTNET_SERVICES.explorer,
+      TESTNET_SERVICES.wallet,
       TESTNET_SERVICES.faucet,
       WEB_WALLET_URL,
       "https://db-ip.com",

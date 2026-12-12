@@ -752,6 +752,39 @@ fn with_three_peers_two_are_sent_and_the_third_confirms() {
     assert_eq!(sim.engine.unmined(), vec![tx]);
 }
 
+/// A swap's stuck claim or refund is sent again to every connected peer, not only the two a first
+/// send reaches (docs/SWAPS.md, "Fees of the Lataris side").
+#[test]
+fn a_rebroadcast_goes_to_every_peer_at_once() {
+    let c = chain(10, &Spec::default());
+    let mut sim = Sim::new(|_| {});
+    for id in 1..=4 {
+        sim.add(id, SimPeer::honest(&c));
+    }
+    let tx = some_tx(6);
+    sim.feed(Input::Broadcast(Box::new(tx.clone())));
+    assert_eq!(sim.engine.broadcast_state(&tx.wtxid()).unwrap().sent_to, 2);
+    for id in 1..=4 {
+        sim.peers.get_mut(&id).unwrap().sent.clear();
+    }
+    sim.feed(Input::Rebroadcast(Box::new(tx.clone())));
+    for id in 1..=4 {
+        assert!(sent_tx(&sim, id), "peer {id}");
+    }
+    assert_eq!(sim.engine.broadcast_state(&tx.wtxid()).unwrap().sent_to, 4);
+    // One never sent before is sent to every peer as well.
+    let fresh = some_tx(7);
+    for id in 1..=4 {
+        sim.peers.get_mut(&id).unwrap().sent.clear();
+    }
+    sim.feed(Input::Rebroadcast(Box::new(fresh.clone())));
+    assert!((1..=4).all(|id| sent_tx(&sim, id)));
+    assert_eq!(
+        sim.engine.broadcast_state(&fresh.wtxid()).unwrap().sent_to,
+        4
+    );
+}
+
 #[test]
 fn without_announcements_a_probe_of_another_peer_confirms() {
     let c = chain(10, &Spec::default());

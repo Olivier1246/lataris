@@ -49,7 +49,7 @@
       "created": "2026-12-11",
       "created_note": null,
       "activation": null,
-      "deployment": "Wallet software only. It runs where the policy tree is active: every network, from genesis. On main the swap engine also needs a legal-opinion reference recorded in the build (LTR_SWAP_LEGAL_OPINION_REF, docs/SWAPS.md)."
+      "deployment": "Wallet software only. It runs where the policy tree is active: every network, main included, from genesis."
     },
     {
       "path": "docs/lips/lip-0002-policy-tree.md",

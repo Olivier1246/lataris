@@ -6,15 +6,20 @@ SHA-256 hash; revealing the secret to take one coin lets the other side take the
 each side takes its own coins back after a timeout. The protocol is `docs/lips/draft-swaps.md`; this page is
 how the code is laid out, how to run it, and what is tested.
 
-Swaps run in the desktop and Android apps (the browser wallet only links to them). Main networks are refused
-in code until a legal opinion is recorded in the build (`LTR_SWAP_LEGAL_OPINION_REF`).
+Swaps run in the desktop and Android apps (the browser wallet only links to them), on main as on the testnet.
+The build-time gate that refused main until a legal opinion was recorded (`LTR_SWAP_LEGAL_OPINION_REF`) is
+removed: the owner decided on 2026-12-12 that everything goes live. Main pairs with Bitcoin's and Ethereum's main
+networks; the desktop app starts there with two Bitcoin Esplora APIs (mempool.space and Blockstream) and three
+Ethereum JSON-RPC operators (Allnodes' PublicNode, Tenderly and dRPC), and the Ethereum pairs stay closed until a
+`SwapLock` deployment exists for main (`crates/ltr-swap/src/eth/release.rs` has no main pin yet), exactly as on the
+testnet (docs/DESKTOP.md, "Swaps").
 
 ## Pieces
 | Where | What |
 |---|---|
 | `crates/ltr-swap/src/keys.rs`, `bip32.rs` | Swap keys from the 24 words: Bitcoin BIP84 account 7', Lataris `m/204'/coin'/4'/0'/n'`, secrets `m/206'/coin'/n'/j'` |
 | `crates/ltr-swap/src/btc/` | Bitcoin: transactions, BIP143, low-S ECDSA (`k256`), the HTLC script, funding/claim/refund/CPFP, fee ladder, Esplora and `bitcoind` clients, the quorum and its proofs |
-| `crates/ltr-swap/src/lataris/` | Lataris: the three-leaf tree, the [`LatarisChain`] trait, `node.rs` (the index of tree outputs over a `LatarisNode`, funds from a `LatarisWallet`: the apps' wallet, or the maker kit's one key; leaf spends finished as PSLTs), `sim.rs` (an in-memory double for unit tests) |
+| `crates/ltr-swap/src/lataris/` | Lataris: the three-leaf tree, the [`LatarisChain`] trait, `node.rs` (the index of tree outputs over a `LatarisNode`, funds from a `LatarisWallet`: the apps' wallet, or the maker kit's one key; leaf spends finished as PSLTs), `bump.rs` (fee bumping of the Lataris side, below), `sim.rs` (an in-memory double for unit tests, with a relay floor, a miners' floor, replacement by fee and a lock's child) |
 | `crates/ltr-swap/src/terms.rs`, `protocol.rs`, `client.rs` | Quotes and terms (canonical bytes, ML-DSA-65 signatures), the maker API, the HTTPS client |
 | `crates/ltr-swap/src/timeouts.rs` | D1/M/D2/R, freshness, confirmations, the checks I1–I3 |
 | `crates/ltr-swap/src/engine/` | The state machine for both roles, the refund watchdog, restore |
@@ -49,6 +54,7 @@ sent again after a restart, never rebuilt differently.
 | A chain stalls or a tip is stale | I1–I3 refuse; nothing is revealed; a stalled chain opens no refund |
 | Sources disagree | No reveal, no lock; the swap shows "needs attention" |
 | A Bitcoin refund is stuck | RBF to twice the fee every 2 blocks up to 20 % of the value, then a CPFP child; a locked wallet sends the top pre-signed rung |
+| A Lataris lock, claim or refund is stuck | Sent again, then replaced at twice the fee (a lock: a fee-paying payment from its change) on a schedule set by the time left to its timeout; locked or not; every step is in the swap's record ("Fees of the Lataris side") |
 | The device is wiped | `Engine::restore` rebuilds every swap from the words and the chains |
 
 ## In the apps
@@ -81,7 +87,7 @@ bounded by the relay floor and the wallet's cap (docs/LIGHT.md, "Fee rates"; doc
   waiting on a maker gives up at the lock (`SwapRuntime::revoke_keys`), so the engine holding the seed never
   outlives it by more than a moment.
 - The swap screens (New swap, Your swaps, one swap) read `getswap`; the Swap tab shows where
-  `getswapinfo.available` (the testnet and regtest; on main, once a legal opinion is recorded in the build).
+  `getswapinfo.available` (on every network).
 - **Ethereum pairs** (ETH and USDC, desktop and Android): `--swap-eth-rpc` (two or more JSON-RPC operators) and
   `--swap-eth-deployment` (the pinned `SwapLock`: chain id, address, code hash, USDC, first block). The runtime builds
   the engine of Ethereum pairs once the operators answer (chain id and code hash checked) and tries again every
@@ -93,6 +99,45 @@ bounded by the relay floor and the wallet's cap (docs/LIGHT.md, "Fee rates"; doc
   keeps the two lists the same). The release pins each network's `SwapLock` (`ltr_swap::eth::release`: the runtime
   code hash, and the address once deployed); a `--swap-eth-deployment` file must run the pinned code. No address is
   pinned yet, so the pairs show as not open until the owner deploys `SwapLock` (`contracts/evm/README.md`, "Deploying").
+
+## Fees of the Lataris side
+A swap's Lataris transactions are priced once, when built: at the node's estimate, or on Android at the wallet
+service's rate (docs/LIGHT.md, "Fee rates"). One left unconfirmed past its timeout lets the counterparty's competing
+spend in: the maker's refund at T2 against the taker's claim of its LTR (the maker would end with both), the taker's
+refund at T1 against the maker's claim. So both engines (`Engine`, `EvmEngine`) follow every Lataris transaction the
+wallet can sign again until it has a confirmation (`crates/ltr-swap/src/lataris/bump.rs`):
+
+| Transaction | Deadline (Lataris median time past) | How its fee is raised |
+|---|---|---|
+| A claim of the counterparty's lock | that lock's refund time (T2 for the taker, T1 for the maker) | signed again with the swap's key at a higher fee (RBF) |
+| A refund of its own lock at T | T + R | the same |
+| The taker's lock | `lock_by` | a fee-paying payment from the lock's change (CPFP) |
+| The maker's lock | T2 − R | the same |
+
+- **Schedule.** Unconfirmed after 2 blocks, it is sent again (the light client sends it to every peer it is connected
+  to, not only the two a first send reaches). Once half the margin left at its last send has passed, it is replaced;
+  the next replacement comes at half of what is left then, and so on, at least 3 blocks apart, and every 3 blocks
+  once the deadline has passed. A claim or refund the node does not hold (refused for its fee, or dropped) is replaced
+  at once.
+- **Replacement.** The Lataris mempool replaces any conflicting transaction that pays more, with no signalling
+  (SPEC [POL-6]), so a claim or refund is replaced rather than given a child: each replacement pays twice the fee
+  before, at least the current rate and [POL-6]'s minimum (the fee it evicts plus 1 unit/vB), out of the swap's own
+  output. Every version sent stays the swap's own: an earlier one that is mined instead ends the swap the same way.
+- **Caps.** A replacement never pays more than the wallet's fee cap (100 units/vB, 0.01 LTR) or 10 % of the amount it
+  moves; at the cap it is noted once ("the fee is at the cap") and only sent again.
+- **The user's other coins.** A lock's fee-paying payment spends the lock's change, so it is the only fee taken from
+  the user's other coins: one per lock, at most 1 % of the swap amount and never more than the wallet's fee cap. It
+  is made only while the wallet is unlocked (it needs the wallet's keys), and its fee is in the swap's record and its
+  details. A lock without change of the wallet's is only sent again.
+- **Locked wallet.** Claims and refunds are signed with the swap's own key, which the engine keeps for open swaps
+  while the wallet is locked (`SwapKeys::retain`), so they are sent again and replaced then too. After a restart the
+  engine has no key until the first unlock; until then they are only sent again.
+- **Record.** Each swap record holds `ltr_fees`: what is followed (its deadline, every version sent, the plan to sign
+  it again, without the preimage) and every action, with the fee before and after and what the wallet's other coins
+  paid. `getswap` lists them as `ltr_fees`; the swap screen shows them under "Fees raised" (in all thirteen
+  languages).
+- The joint early abort needs the maker's signature as well: it is sent again, never signed again. The maker kit
+  follows its own claims, refunds and lock the same way (its lock's child spends the kit key's change).
 
 ## Ethereum pairs
 The Ethereum leg is a lock in `SwapLock` (`contracts/evm/README.md`): a hashed-timelock vault with an
@@ -112,8 +157,7 @@ credited and withdrawn later, so a revealed `x` never strands a claim.
 - The maker's API for these pairs is `/v1/evm/info`, `/v1/evm/quote`, `/v1/evm/accept` and
   `/v1/evm/swap/{id}`; quotes and terms have their own type bytes (`q`, `t`) and the same signatures.
 - The swap index `n` is shared with the Bitcoin pairs (one counter for every chain).
-- Main-network Ethereum swaps are refused without the recorded legal opinion; USDT exists only on the
-  main network's list; the testnet's USDC is Circle's Sepolia token.
+- USDT exists only on the main network's list; the testnet's USDC is Circle's Sepolia token.
 - The same protections as the Bitcoin pairs: one writer per swap (versioned records, a lock per swap); the taker
   refuses terms whose refund times lie more than D + 1 h past each chain's time, whose confirmations are not the
   networks' K, or whose `fund_by`/`lock_by` are late; fees are the median of the operators' base fee and tip, at most
@@ -143,7 +187,7 @@ pending for 3 blocks is replaced at 1.25× its fees.
 ```
 scripts/heavy.sh cargo test -p ltr-swap --features sim   # unit tests and the engine against in-memory chains
 scripts/heavy.sh cargo test -p ltr-maker                  # the kit
-scripts/swap-e2e.sh                                       # end to end: bitcoind 32.1 regtest + latarisd regtest
+scripts/swap-e2e.sh                                       # end to end: bitcoind 32.1 regtest + latarisd regtest (with a claim the node refuses at its fee, replaced)
 scripts/swap-e2e.sh walletd_                              # the same through ltr-walletd's API (the apps' path)
 apps/mobile/scripts/swap-e2e.sh                           # the same through the Android app's own wiring, on the host
 scripts/swap-e2e-eth.sh                                   # end to end: anvil (Foundry 1.10.1) + latarisd regtest

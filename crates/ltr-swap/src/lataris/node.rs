@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use crate::chain::ChainTip;
 use crate::error::{Result, SwapError};
 use crate::http::JsonRpc;
+use crate::lataris::bump::LockChild;
 use crate::lataris::{
     CarrierTx, LatarisChain, LeafSpendPlan, LtrOutPoint, LtrOutput, LtrSpend, MEMO_LEN,
     PreparedSpend, RawLtrTx,
@@ -52,6 +53,10 @@ pub trait LatarisNode: Send + Sync {
     fn mempool_tx(&self, txid: &[u8; 32]) -> Result<Option<Transaction>>;
     /// Send `tx` (one already known is not an error).
     fn broadcast(&self, tx: &RawLtrTx) -> Result<()>;
+    /// Send `tx` again, to as many peers as the node reaches (a light client: every peer).
+    fn rebroadcast(&self, tx: &RawLtrTx) -> Result<()> {
+        self.broadcast(tx)
+    }
 }
 
 /// The wallet that funds a swap's lock and receives its claims and refunds.
@@ -70,6 +75,13 @@ pub trait LatarisWallet: Send + Sync {
     fn transactions(&self) -> Result<Vec<Transaction>>;
     /// The fee rate of leaf spends, units per virtual byte.
     fn fee_rate(&self) -> u64;
+    /// A child of the wallet's pending lock `lock` (its change, back to the wallet) bringing both
+    /// to `rate` for at most `budget` units: signed, recorded as sent, not broadcast. `None` when
+    /// the lock pays no change of the wallet's or the budget buys no child; refused while locked.
+    fn lock_child(&self, lock: &RawLtrTx, rate: u64, budget: u64) -> Result<Option<LockChild>> {
+        let _ = (lock, rate, budget);
+        Ok(None)
+    }
 }
 
 /// `latarisd` over JSON-RPC.
@@ -213,6 +225,20 @@ fn err(e: impl std::fmt::Display) -> SwapError {
         source_name: "latarisd".into(),
         detail: e.to_string(),
     }
+}
+
+/// The virtual size of a one-key transaction of `inputs` P2PQH inputs and `outputs` outputs.
+fn estimate_vsize(inputs: usize, outputs: usize) -> Result<u64> {
+    // Each input's witness: a 1,952-byte key and a 3,309-byte signature.
+    let witness = inputs
+        .checked_mul(ltr_crypto::PUBLIC_KEY_LEN + ltr_crypto::SIGNATURE_LEN + 8)
+        .ok_or_else(|| SwapError::overflow("fee"))?;
+    let base = inputs
+        .saturating_mul(41)
+        .saturating_add(outputs.saturating_mul(120))
+        .saturating_add(16);
+    let weight = base.saturating_mul(4).saturating_add(witness);
+    u64::try_from(weight.div_ceil(4)).map_err(|_| SwapError::overflow("fee"))
 }
 
 fn op(o: &OutPoint) -> LtrOutPoint {
@@ -529,18 +555,76 @@ impl NodeLataris {
     }
 
     fn estimate_fee(&self, inputs: usize, outputs: usize) -> Result<u64> {
-        let witness = inputs
-            .checked_mul(ltr_crypto::PUBLIC_KEY_LEN + ltr_crypto::SIGNATURE_LEN + 8)
-            .ok_or_else(|| SwapError::overflow("fee"))?;
-        let base = inputs
-            .saturating_mul(41)
-            .saturating_add(outputs.saturating_mul(120))
-            .saturating_add(16);
-        let weight = base.saturating_mul(4).saturating_add(witness);
-        u64::try_from(weight.div_ceil(4))
-            .ok()
-            .and_then(|v| v.checked_mul(self.fee_rate()))
+        estimate_vsize(inputs, outputs)?
+            .checked_mul(self.fee_rate())
             .ok_or_else(|| SwapError::overflow("fee"))
+    }
+
+    /// The one-key wallet's child of its pending lock `lock`: its change back to the key, paying
+    /// so that both reach `rate`, at most `budget`.
+    fn one_key_child(&self, lock: &RawLtrTx, rate: u64, budget: u64) -> Result<Option<LockChild>> {
+        let (_, own) = self.one_key()?;
+        let own = own.clone();
+        let parent: Transaction = decode(&lock.bytes).map_err(err)?;
+        let (change, parent_fee) = {
+            let ix = self.sync()?;
+            let change = parent
+                .outputs
+                .iter()
+                .enumerate()
+                .find(|(_, o)| o.lock == own)
+                .and_then(|(v, o)| u32::try_from(v).ok().map(|v| (v, o.value.units())));
+            // The lock's inputs are the key's own coins: their values are in the index.
+            let spent = parent.inputs.iter().try_fold(0u64, |s, i| {
+                ix.txs
+                    .get(i.prevout.txid.as_bytes())
+                    .and_then(|seen| seen.tx.outputs.get(usize::try_from(i.prevout.vout).ok()?))
+                    .map(|o| s.saturating_add(o.value.units()))
+            });
+            let paid = parent
+                .outputs
+                .iter()
+                .fold(0u64, |s, o| s.saturating_add(o.value.units()));
+            (change, spent.map(|s| s.saturating_sub(paid)))
+        };
+        let (Some((vout, value)), Some(parent_fee)) = (change, parent_fee) else {
+            return Ok(None);
+        };
+        let child_vsize = estimate_vsize(1, 1)?;
+        let fee = rate
+            .saturating_mul(parent.vsize().saturating_add(child_vsize))
+            .saturating_sub(parent_fee)
+            .max(child_vsize)
+            .min(budget);
+        if fee < child_vsize || value < fee.saturating_add(5_000) {
+            return Ok(None);
+        }
+        let mut tx = Transaction {
+            version: 2,
+            inputs: vec![TxIn {
+                prevout: OutPoint::new(parent.txid(), vout),
+                sequence: SEQUENCE_FINAL,
+                witness: Witness(Vec::new()),
+            }],
+            outputs: vec![TxOut {
+                value: Amount::from_units(value - fee),
+                lock: own.clone(),
+            }],
+            lock_time: 0,
+        };
+        let spent = [TxOut {
+            value: Amount::from_units(value),
+            lock: own,
+        }];
+        self.sign_wallet_inputs(&mut tx, &spent)?;
+        Ok(Some(LockChild {
+            tx: RawLtrTx {
+                txid: *tx.txid().as_bytes(),
+                bytes: tx.encode(),
+            },
+            fee,
+            parent_fee,
+        }))
     }
 
     /// The PSLT of a leaf spend: the transaction, the tree output it spends and the branch
@@ -769,6 +853,25 @@ impl LatarisChain for NodeLataris {
         match &self.funds {
             Funds::OneKey { .. } => self.address(),
             Funds::Wallet(w) => w.payout_address(),
+        }
+    }
+
+    fn fee_rate_now(&self) -> u64 {
+        self.fee_rate()
+    }
+
+    fn vsize(&self, tx: &RawLtrTx) -> Result<u64> {
+        Ok(decode::<Transaction>(&tx.bytes).map_err(err)?.vsize())
+    }
+
+    fn rebroadcast(&self, tx: &RawLtrTx) -> Result<()> {
+        self.node.rebroadcast(tx)
+    }
+
+    fn lock_child(&self, lock: &RawLtrTx, rate: u64, budget: u64) -> Result<Option<LockChild>> {
+        match &self.funds {
+            Funds::OneKey { .. } => self.one_key_child(lock, rate, budget),
+            Funds::Wallet(w) => w.lock_child(lock, rate, budget),
         }
     }
 }

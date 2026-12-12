@@ -49,7 +49,7 @@ use ltr_swap::eth::contract::u128_string;
 use ltr_swap::eth::keys::parse_address;
 use ltr_swap::eth::terms::{EvmDirection, EvmPair};
 use ltr_swap::eth::{Asset, Deployment, EvmNetwork};
-use ltr_swap::net::{BtcNetwork, LEGAL_OPINION_REF, SwapNetworks};
+use ltr_swap::net::{BtcNetwork, SwapNetworks};
 use ltr_swap::terms::Direction;
 use ltr_swap::{Result, SwapError};
 
@@ -335,7 +335,7 @@ impl Config {
         self.pair.get(direction_key(direction))
     }
 
-    /// The pinned `SwapLock` deployment of `[ethereum]`, checked (pairing, legal gate, tokens).
+    /// The pinned `SwapLock` deployment of `[ethereum]`, checked (pairing, tokens).
     pub fn deployment(&self) -> Result<Option<Deployment>> {
         let Some(e) = &self.ethereum else {
             return Ok(None);
@@ -369,7 +369,7 @@ impl Config {
             code_hash,
             tokens,
         };
-        d.check_allowed(self.networks()?.lataris, LEGAL_OPINION_REF)?;
+        d.check_allowed(self.networks()?.lataris)?;
         Ok(Some(d))
     }
 
@@ -623,6 +623,15 @@ mod tests {
     }
 
     #[test]
+    fn a_main_network_maker_is_accepted() {
+        // Owner decision 2026-12-12: swaps are live on main; main pairs with Bitcoin's main network.
+        let c = Config::from_toml(&EXAMPLE.replace("network = \"regtest\"", "network = \"main\""))
+            .unwrap();
+        let n = c.networks().unwrap();
+        assert_eq!((n.lataris, n.bitcoin), (Network::Main, BtcNetwork::Main));
+    }
+
+    #[test]
     fn rejects_bad_limits() {
         for (from, to) in [
             ("quote_ttl = 60", "quote_ttl = 61"),
@@ -633,7 +642,7 @@ mod tests {
                 "spread_bps = 10000\nmin = 10000",
             ),
             ("min = 10000\n", "min = 20000000\n"),
-            ("network = \"regtest\"", "network = \"main\""),
+            ("network = \"regtest\"", "network = \"mainnet\""),
             (
                 "rate_source = \"fixed:1000\"\nspread_bps = 100\nmin = 10000",
                 "rate_source = \"magic\"\nspread_bps = 100\nmin = 10000",

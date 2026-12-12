@@ -35,7 +35,7 @@ export const en = {
   "route.wallets.h1": "Wallets",
   "route.wallets.title": "Wallets",
   "route.wallets.label": "Wallets",
-  "route.wallets.description": "The desktop app, the web wallet, payment requests, coin control, recovery words, offline signing and multisig.",
+  "route.wallets.description": "The desktop app, the web wallet, swaps, payment requests, coin control, recovery words, offline signing and multisig.",
   "route.run-a-node.h1": "Run a node",
   "route.run-a-node.title": "Run a node",
   "route.run-a-node.label": "Run a node",
@@ -47,7 +47,7 @@ export const en = {
   "route.testnet.h1": "Testnet",
   "route.testnet.title": "Testnet",
   "route.testnet.label": "Testnet",
-  "route.testnet.description": "The public testnet: its seeds, explorer, faucet and pool, how to join it, and how to run its services.",
+  "route.testnet.description": "Testnet, a separate public network with coins that have no value: its seeds, explorer, wallet, faucet and pool, how to join it, and how to run its services.",
   "route.developers.h1": "Developers",
   "route.developers.title": "Developers",
   "route.developers.label": "Developers",
@@ -59,7 +59,7 @@ export const en = {
   "route.faq.h1": "Frequently asked questions",
   "route.faq.title": "FAQ",
   "route.faq.label": "FAQ",
-  "route.faq.description": "Short answers: what Lataris is, how to get it, whether the main network is live, how to report a security issue.",
+  "route.faq.description": "Short answers: what Lataris is, how to get it and LTR, when the main network starts, how to report a security issue.",
   "route.notfound.h1": "Page not found",
   "route.notfound.title": "Page not found",
   "card.alt": "Lataris. Money that outlasts the machine.",
@@ -102,6 +102,7 @@ export const en = {
   "doc.node": "The node guide",
   "doc.rpc": "Node API",
   "doc.wallet": "Wallet guide",
+  "doc.swaps": "Swaps guide",
   "doc.sdk": "SDK guide",
   "doc.release": "Release guide",
   "doc.testnet": "Testnet guide",
@@ -111,8 +112,8 @@ export const en = {
   "doc.lip": "The LIP process",
 
   // The desktop app's download block (Wallets, Run a node)
-  "dd.intro": "The Lataris desktop app runs a node and a wallet on your computer. It joins the public testnet by default, and your keys never leave your computer.",
-  "dd.first_run": "The first run asks for a data folder and a full or a pruned node, then finds testnet peers by itself.",
+  "dd.intro": "The Lataris desktop app runs a node and a wallet on your computer. It joins the main network by default, with Testnet one setting away, and your keys never leave your computer.",
+  "dd.first_run": "The first run asks for a data folder and a full or a pruned node, then finds peers by itself.",
   "dd.wallet": "The wallet opens in its own window and signs in by itself. Nothing but your computer can reach it.",
   "dd.quit": "Quitting stops the wallet and the node. The Developer menu also starts a private Regtest network.",
   "dd.version": "Version {version}",
@@ -196,9 +197,11 @@ export const en = {
   "home.built.pos.text": "A till for a shop counter: it asks for a payment and shows when it is paid. Built on the [TypeScript SDK](/developers#sdks).",
 
   // Box 1042: the closing call to action
-  "home.join.title": "Join the testnet",
-  "home.join.text": "The public testnet runs the same software. Download the desktop app, get test coins from the faucet, and mine on your own computer.",
-  "home.join.link": "Join the testnet",
+  "home.join.title": "Start on the main network",
+  "home.join.text": "The main network starts at {date}, from a genesis block fixed in the code. Download the desktop app, which joins it by default, or open your wallet in the browser. Every coin is mined.",
+  "home.join.link": "Download the app",
+  // [Testnet](/testnet) is the link to the Testnet page; keep the name Testnet
+  "home.join.testnet": "To try Lataris first, use [Testnet](/testnet): a separate network whose coins have no value.",
 
   // The drawings (shared by several pages). {n} is a number of bytes.
   "draw.bytes": "{n}\u00a0bytes",
@@ -600,14 +603,14 @@ export const en = {
   "security.report.title": "Report a vulnerability",
   "security.report.p1": "Report a vulnerability privately, through GitHub’s private vulnerability reporting. Do not open a public issue, pull request or discussion.",
   "security.report.include": "Include the affected component and its version or commit, the specification rule involved, what an attacker can do, and a reproduction: a test, a vector or a script, preferably on regtest.",
-  "security.report.test": "Test only against nodes and services you run yourself, and never in a way that degrades the testnet.",
+  "security.report.test": "Test only against nodes and services you run yourself, and never in a way that degrades the public networks.",
   // The button that opens GitHub's private reporting form, and the caption under it
   "security.report.button": "Open a private report",
   "security.report.caption": "On GitHub, read only by the maintainers.",
   "security.report.more": "The security policy",
 
   // ==== download
-  "download.lede": "The desktop app runs a Lataris node and wallet on your computer. It joins the testnet by itself, and your keys never leave the machine.",
+  "download.lede": "The desktop app runs a Lataris node and wallet on your computer. It joins the main network by itself, Testnet when you choose it in Settings, and your keys never leave the machine.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Version {version}. [Release notes]({url})",
 
@@ -625,6 +628,13 @@ export const en = {
   "download.mac.arm": "Download for Apple silicon",
   "download.mac.intel": "Download for Intel",
   "download.linux.programs": "Command-line programs (.tar.gz)",
+  // The Android app: an .apk file you install yourself. {version} is the oldest Android version it runs on
+  "download.android.req": "Android {version} or newer, on a phone or tablet with a 64-bit ARM processor (arm64).",
+  "download.android.apk": "Download for Android",
+  // The link under the button: the file for the same app on an Intel or AMD processor (x86_64)
+  "download.android.x86": "For emulators and Chromebooks: the x86_64 file",
+  // The link goes to the wallet in the browser
+  "download.android.browser": "Or use the [wallet in your browser](url:wallet), with nothing to install.",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "Check your download",
@@ -634,6 +644,9 @@ export const en = {
   "download.check.windows": "Windows, in PowerShell",
   "download.check.mac": "macOS, in Terminal",
   "download.check.linux": "Linux",
+  "download.check.android": "Android, on a computer or in a terminal app",
+  // {file} is the Android files' list of hashes, SHA256SUMS.android; the link goes to it
+  "download.check.android.note": "The Android files are listed in [{file}]({url}), which the maintainers sign in the same way. Use it in place of SHA256SUMS for the .apk files.",
   "download.check.caption": "Files of version {version}",
   "download.check.col.file": "File",
   "download.check.col.for": "For",
@@ -647,6 +660,8 @@ export const en = {
   "download.file.linuxDeb": "Debian and Ubuntu",
   "download.file.linuxAppImage": "Other Linux distributions",
   "download.file.linuxPrograms": "Linux command-line programs",
+  "download.file.androidArm64": "Android phones and tablets (arm64)",
+  "download.file.androidX86_64": "Android emulators and Chromebooks (x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -662,21 +677,37 @@ export const en = {
   "download.first.mac.3": "Open **System Settings**, then **Privacy & Security**.",
   "download.first.mac.4": "Next to “Lataris was blocked”, choose **Open Anyway** and confirm.",
   "download.first.linux.intro": "Install the .deb with apt, or make the AppImage executable.",
-  // {amount} is the faucet's amount of test coins; **Get test coins** is the button of the app's wallet
-  "download.first.after": "Then the app asks for a data folder and a full or a pruned node, and finds testnet peers by itself. In its wallet, **Get test coins** sends you {amount} LTR; they arrive in about a minute.",
+  // Android asks before it installs an app that does not come from an app store. The words in **bold** are the ones
+  // Android shows: use the ones of Android in your language
+  "download.first.android.intro": "Android asks once before it installs an app that does not come from an app store. These are the steps.",
+  "download.first.android.1": "Download the file in your browser, and open it from the download notice or from the Files app.",
+  "download.first.android.2": "When Android says it cannot install unknown apps from this source, choose **Settings** and turn on **Allow from this source** for your browser.",
+  "download.first.android.3": "Go back, choose **Install**, then **Open**.",
+  "download.first.android.4": "Afterwards you can turn **Install unknown apps** off for the browser again.",
+  "download.first.after": "Then the app asks for a data folder and a full or a pruned node, and finds peers by itself.",
+  // {amount} is the faucet's amount of test coins; **Get test coins** is the button of the app's wallet, which shows on Testnet only
+  "download.first.testnet": "On [Testnet](/testnet), **Get test coins** sends you {amount} LTR from the faucet; they arrive in about a minute. Testnet coins have no value.",
 
   // ==== wallets
   "wallets.lede": "Your keys stay on your own computer. A wallet service runs there, with a web wallet and a command line on top. Every key comes from 24 recovery words.",
   "wallets.desktop.title": "The desktop app",
 
   "wallets.web.title": "The web wallet: for small amounts",
-  "wallets.web.p1": "The web wallet runs in your browser. [Open it at wallet.lataris.com](url:wallet), or use the one that `ltr-walletd` serves on your own machine, on loopback, and signs you in to with a one-time link. Use it for small, everyday amounts. Keep larger amounts offline or in multisig.",
+  "wallets.web.p1": "The web wallet runs in your browser. [Open it at wallet.lataris.com](url:wallet) for the main network, or [testnet-wallet.lataris.com](url:testnetwallet) for Testnet’s test coins. You can also use the one that `ltr-walletd` serves on your own machine, on loopback, and signs you in to with a one-time link. Use it for small, everyday amounts. Keep larger amounts offline or in multisig.",
   "wallets.web.li1": "Create a wallet. The 24 recovery words are shown once, and three of them are checked.",
   "wallets.web.li2": "Receive (a QR code of a payment link), payment requests with a live status, send with a review of the exact transaction, history, and an address book.",
   "wallets.web.li3": "Speed up a stuck payment. Replace one you sent with a higher fee, or spend from one you received with a fee that pays for both (child pays for parent).",
   "wallets.web.li4": "Choose the coins a payment spends, freeze coins, label anything, print a recovery card, and move a payment to an offline signer as an animated QR code.",
   "wallets.web.li5": "The browser can unlock the wallet for at most five minutes, and never sees the recovery words again after they are created.",
   "wallets.web.li6": "Every change needs the session cookie, a CSRF token and a same-origin request. Pages from other origins, DNS rebinding and framing are refused.",
+
+  // Swaps: Bitcoin, Ether and USDC are coin names and stay exactly as written, in Latin letters, never declined
+  "wallets.swaps.title": "Swaps",
+  "wallets.swaps.p1": "Swap LTR for Bitcoin, Ether or USDC, or the other way, in the desktop app (on the main network and on Testnet) and in the Android app. Both coins are locked to one hash, and nobody holds both sides. Taking one coin reveals the secret that lets the other side take the other, and if anything stops, each side takes its own coins back after a timeout.",
+  "wallets.swaps.li1": "The app asks a maker for a quote, valid for {seconds} seconds, and you accept it.",
+  "wallets.swaps.li2": "The Swap tab lists the pairs. A pair that is not open on your network shows as not open.",
+  "wallets.swaps.li3": "Your swap keys come from your 24 recovery words. If the device is wiped, the app rebuilds your swaps from the words and the chains.",
+  "wallets.swaps.more": "The swaps guide",
 
   "wallets.requests.title": "Payment links and payment requests",
   "wallets.requests.p1": "A payment link is a `lataris:` link: an address, and optionally an amount, a label and a message.",
@@ -741,7 +772,7 @@ export const en = {
   "node.networks.col.use": "What for",
   // The networks' names and what each is for.
   "node.networks.testnet": "Testnet",
-  "node.networks.testnet.use": "The public test network. Mined at real difficulty, with coins for testing",
+  "node.networks.testnet.use": "A separate public network for trying the software, with coins that have no value",
   "node.networks.regtest": "Regtest",
   "node.networks.regtest.use": "Tests and development, with blocks mined by command",
   "node.networks.main": "Main",
@@ -760,7 +791,7 @@ export const en = {
 
   "node.start.title": "Start a node",
   // {seeds} is the list of the seeds' host names.
-  "node.start.p1": "On the testnet a new node finds its first peers through three DNS seeds: {seeds}. The node writes a fresh RPC cookie (mode 0600) at every start and serves its API on loopback only.",
+  "node.start.p1": "With no `--network`, a node runs the main network (`--network testnet` runs Testnet). A new node finds its first peers through three DNS seeds: {seeds}. The node writes a fresh RPC cookie (mode 0600) at every start and serves its API on loopback only.",
   "node.start.p2": "`--addnode <host>` adds a peer of your own, and `--noseeds` leaves the seeds out. On regtest (`--network regtest`) the node needs no peers, and blocks are mined by command.",
   "node.start.p3": "For development, one script starts a private network with the testnet’s rules on one machine: three nodes, the miner, the explorer and two web wallets. It prints the explorer’s address and the wallets’ sign-in links.",
   "node.start.more": "The node guide",
@@ -799,7 +830,7 @@ export const en = {
   "mining.software.cpu": "**`ltr-miner` on the processor.** It long-polls the node for new work, gives each thread its own extra nonce and its own RandomX virtual machine, and rebuilds the dataset when the key changes. `--mode` chooses fast or light (automatic by default); `--large-pages` uses large memory pages where the system allows them.",
   "mining.software.pool": "**The pool protocol, version 2, and the reference pool** `ltr-pool`. Its jobs carry the 120-byte header and the RandomX key, with PPLNS shares and per-connection difficulty (`ltr-miner --pool`).",
   "mining.software.api": "**The node’s mining API:** `getblocktemplate` with long-poll, and `submitblock`.",
-  "mining.software.desktop": "**The desktop app** mines testnet coins in fast mode on a computer with 8 GB of memory or more and 3 GB free, and in light mode otherwise.",
+  "mining.software.desktop": "**The desktop app** mines on main and on the testnet, in fast mode on a computer with 8 GB of memory or more and 3 GB free, and in light mode otherwise.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<a {hrp}1... address>",
@@ -838,13 +869,14 @@ export const en = {
   "mining.launch.schedule": "See [Monetary policy](/monetary-policy) for the full schedule.",
 
   // ==== testnet
-  "testnet.lede": "The public testnet runs the Lataris software with coins for testing. Join it with the desktop app or a node of your own, get coins from the faucet, and mine.",
-  "testnet.warn": "Testnet coins are for testing. The testnet **can be reset at any time**: a change of its parameters or genesis block starts a new chain, and every balance on the old one is gone. Use a password and recovery words that you use nowhere else.",
+  "testnet.lede": "Testnet is a separate public network for trying Lataris, with coins that have no value. Join it with the desktop app or a node of your own, get coins from the faucet, and mine. For the main network, [download the app](/download).",
+  "testnet.warn": "Testnet coins are for testing and have no value. The testnet **can be reset at any time**: a change of its parameters or genesis block starts a new chain, and every balance on the old one is gone. Use a password and recovery words that you use nowhere else.",
 
   "testnet.services.title": "Public services",
   "testnet.services.label": "The testnet’s public services",
   "testnet.services.seeds": "Seed nodes",
   "testnet.services.explorer": "Explorer",
+  "testnet.services.wallet": "Web wallet",
   "testnet.services.faucet": "Faucet",
   "testnet.services.pool": "Mining pool",
   // {pool} is the pool's host:port; ltr-miner --pool is a command, keep it as written
@@ -853,7 +885,7 @@ export const en = {
   "testnet.services.status.value": "[Service status](/status)",
 
   "testnet.join.title": "Join",
-  "testnet.join.p1": "The [desktop app](/download) joins the testnet by default. From the command line, the join script starts a testnet node that finds its peers through the seeds:",
+  "testnet.join.p1": "The [desktop app](/download) joins the testnet when you choose Testnet in its settings. From the command line, the join script starts a testnet node that finds its peers through the seeds:",
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "type the password, Enter, Ctrl-D; 24 words, once",
   "testnet.join.password": "`createwallet -` reads the password from standard input: type a long password of your own (with letters in it: one made only of digits is read as a number), then Enter and Ctrl-D. That keeps it out of your shell history and the process list. It prints the 24 recovery words once. Write them down.",
@@ -1032,10 +1064,22 @@ export const en = {
   "faq.what.a": "Proof-of-work money whose coins are guarded by post-quantum signatures (NIST ML-DSA) from the first block. Its supply is fixed in the rules, every coin is mined, and there is no premine, token sale or admin key. See [How it works](/how-it-works).",
 
   "faq.get.q": "How do I get it?",
-  "faq.get.a": "Download the [desktop app](/download) for Windows, macOS or Linux: it runs a node and a wallet on your computer and joins the public testnet, where the faucet gives test coins. The project sells no LTR: every coin is mined.",
+  "faq.get.a": "Download the [desktop app](/download) for Windows, macOS or Linux: it runs a node and a wallet on your computer and joins the main network by default. You can also open the [wallet in your browser](url:wallet). The project sells no LTR: every coin is mined.",
 
-  "faq.live.q": "Is the main network live?",
-  "faq.live.a": "Not yet. The public [testnet](/testnet) runs today. The main network starts at {date}, from a genesis block already fixed in the code.",
+  "faq.ltr.q": "Where do I get LTR?",
+  // Bitcoin, Ether and USDC are coin names: keep them as written. They name what LTR is swapped with
+  "faq.ltr.a": "By mining it, or by swapping for it. [Mine](/mining) on your computer’s processor, solo or through a pool. Or swap Bitcoin, Ether or USDC for LTR in the desktop app: see [Swaps](/wallets#swaps). The project sells no LTR, and there is no premine, token sale or allocation: every coin is mined.",
+
+  "faq.live.q": "When does the main network start?",
+  "faq.live.a": "The main network starts at {date}. Its genesis block is fixed in the code and carries that time, and nodes accept main blocks only from two hours before it. The first {blocks} blocks pay no subsidy, so there is no reward for racing the difficulty at the start. See [Mining](/mining#launch).",
+
+  "faq.genesis.q": "What is the main network’s genesis block?",
+  // {message} is the message inside the block, quoted as it is, in English; {hash} and {command} are code
+  "faq.genesis.a": "Its first block, fixed in the code and in the specification. Its time is {date}, and it carries the message “{message}”. Its one output is a data carrier that cannot be spent, so nobody holds coins that were not mined. Its hash is `{hash}`. A node on the main network prints it with `{command}`, and anyone can rebuild the block and compare.",
+
+  "faq.networks.q": "What is the difference between the main network and Testnet?",
+  // {main} and {testnet} are the address prefixes, code
+  "faq.networks.a": "The main network is the real one. Testnet is a separate network for trying the software: its coins have no value, a faucet gives them away, and it can be reset at any time. Addresses start with `{main}1` on the main network and `{testnet}1` on Testnet. The desktop app starts on the main network, and its Settings switch between them. See [Testnet](/testnet).",
 
   "faq.quantum.q": "How is it post-quantum?",
   "faq.quantum.a": "Every spend is signed with ML-DSA-65 (FIPS 204), designed to resist known quantum attacks on signatures. Until a coin is spent, only a hash of its public key is on the chain, and peer connections are encrypted with a post-quantum key exchange. See [Why Lataris](/why).",
@@ -1045,7 +1089,7 @@ export const en = {
 
   // “No peers yet” is what the desktop app shows: use the app's own words in your language. {port} is a port number
   "faq.no-peers.q": "The app shows no peers. What now?",
-  "faq.no-peers.a1": "A new node finds its first peers through the testnet’s three DNS seeds, and the app says “No peers yet” until one answers. Check that the computer is online and that its firewall or router lets outgoing connections to port {port} through.",
+  "faq.no-peers.a1": "A new node finds its first peers through the network’s three DNS seeds, and the app says “No peers yet” until one answers. Check that the computer is online and that its firewall or router lets outgoing connections to port {main} (main network) or {testnet} (Testnet) through.",
   "faq.no-peers.a2": "To add a peer of your own, enter its address (`ip` or `ip:port`) in the app’s settings; a node started from the command line takes `--addnode`.",
 
   "faq.slow-sync.q": "Why is syncing slow?",
@@ -1062,7 +1106,7 @@ export const en = {
   "faq.keeps.q": "What do the services keep about me?",
   "faq.keeps.intro": "This website sets no cookies and has no analytics. The services behind it keep this much:",
   "faq.keeps.faucet": "**The faucet** keeps a count of claims for each address and each client network (an IPv4 address or an IPv6 /64) over 24 hours, to apply its limits.",
-  "faq.keeps.wallet": "**The wallet service** behind [wallet.lataris.com](url:wallet) sees the addresses a web wallet asks about, to answer with their coins and history. It keeps no logs of those requests.",
+  "faq.keeps.wallet": "**The wallet service** behind [wallet.lataris.com](url:wallet) and [testnet-wallet.lataris.com](url:testnetwallet) sees the addresses a web wallet asks about, to answer with their coins and history. It keeps no logs of those requests.",
   "faq.keeps.language": "**The language hint** looks up the country of a visitor’s address in a local file and keeps nothing. [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0).",
 
   "faq.updates.q": "Does the desktop app check for updates?",

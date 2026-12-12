@@ -507,6 +507,65 @@ fn forced_refund_sell_ltr() {
     );
 }
 
+/// A claim of the maker's LTR priced below what the node now relays (its relay floor raised after
+/// the claim was priced, as in a fee spike) is held back; the watchdog replaces it at a higher fee
+/// the node takes, it confirms, and the maker reads x from the replacement.
+#[test]
+#[ignore = "needs bitcoind and latarisd: scripts/swap-e2e.sh"]
+fn stuck_ltr_claim_is_replaced_at_a_higher_fee() {
+    use ltr_swap::lataris::bump::{BumpAction, LtrTxKind};
+    let mut w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.deposit(&id, 150_000);
+    assert_eq!(w.taker_step(&id), State::Locked);
+    w.mine_btc(1);
+    assert_eq!(w.maker_step(&id), State::Locked, "the maker locked LTR");
+    w.mine_ltr(1);
+    // The taker's wallet prices at 2 units/vB; the node now relays nothing under 3.
+    w.ltr.stop();
+    w.ltr.restart(&["--minrelayfee=3"]);
+    assert_eq!(w.taker_step(&id), State::Claiming);
+    let rec = w.taker.store().get(&id).unwrap().unwrap();
+    let first = rec.claim.clone().unwrap().txid().unwrap();
+    assert!(
+        rec.attention.iter().any(|a| a.contains("not sent yet")),
+        "the node refused the claim: {:?}",
+        rec.attention
+    );
+    let pool = |w: &World| w.ltr.call("getrawmempool", json!([]));
+    assert_eq!(pool(&w).as_array().unwrap().len(), 0, "nothing held");
+    w.mine_ltr(2);
+    assert_eq!(w.taker_step(&id), State::Claiming);
+    let rec = w.taker.store().get(&id).unwrap().unwrap();
+    let bump = rec.ltr_fees.bumps.last().expect("a fee bump");
+    assert_eq!(
+        (bump.kind, bump.action),
+        (LtrTxKind::Claim, BumpAction::Replaced)
+    );
+    assert_eq!(bump.replaces, Some(first));
+    assert!(bump.fee >= 2 * bump.fee_before, "{bump:?}");
+    assert_eq!(rec.claim.clone().unwrap().txid().unwrap(), bump.txid);
+    // latarisd's RPC names txids in the bytes' own order (as `RpcNode` reads them).
+    let held = hex::encode(bump.txid);
+    assert!(
+        pool(&w)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t.as_str() == Some(held.as_str())),
+        "latarisd took the replacement"
+    );
+    w.mine_ltr(1);
+    assert_eq!(w.taker_step(&id), State::Done);
+    assert_eq!(
+        w.maker_step(&id),
+        State::Claiming,
+        "the maker read x from the replacement and claims BTC"
+    );
+    w.mine_btc(1);
+    assert_eq!(w.maker_step(&id), State::Done);
+}
+
 #[test]
 #[ignore = "needs bitcoind and latarisd: scripts/swap-e2e.sh"]
 fn source_disagreement_blocks_reveal() {

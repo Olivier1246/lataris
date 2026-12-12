@@ -1,0 +1,218 @@
+# The Android app's release APKs (arm64 and x86_64), signed with the project's release key, and their own
+# SHA256SUMS.android (docs/ANDROID.md, "Release signing"; docs/RELEASE.md, "Android").
+# Actions are pinned by commit SHA, the same ones (and the same Node, pnpm, JDK and Android toolchain) as
+# check.yml, which builds the same APKs debug-signed on every push.
+#
+# It runs for a pushed v* tag, or by hand (workflow_dispatch) on a v* tag ("Use workflow from" the tag): the
+# job runs in the GitHub Environment "release", which holds the signing secrets below and admits v* tags
+# only (the same Environment as release-desktop.yml; docs/RELEASE.md, "The desktop installers' signing
+# secrets" lists how it is set up). The secrets are the Environment's, never the repository's, so no other
+# workflow or branch can read them. No cache of target/, of Gradle or of the SDK is restored here: what gets
+# signed is built from scratch, from the tag's own files. The tag must point at a commit on main, and name
+# the version the workspace and the app declare. The tag's own copy of this file runs: the release
+# Environment's reviewers remain the gate for a tag pushed with a changed workflow.
+#
+# Secrets (all four are required: without them the job stops before it builds anything, because a release
+# APK is never signed with the Android debug key):
+#   ANDROID_KEYSTORE_BASE64    the release keystore (lataris-release.jks), base64 on one line
+#   ANDROID_KEYSTORE_PASSWORD  its store password
+#   ANDROID_KEY_ALIAS          the key's alias (lataris)
+#   ANDROID_KEY_PASSWORD       the key's password
+# GitHub does not allow `secrets` in a step's `if:`, so the job turns "is it set" into environment
+# variables (HAS_*) that the first step tests. The secrets reach only the steps that use them, in their own
+# environment: never $GITHUB_ENV, which every later step would read. The keystore and keystore.properties are
+# written after the tools and packages are installed, right before the build, and deleted after it, also
+# when a step fails; nothing prints them.
+#
+# The job writes lataris-<version>-arm64.apk and lataris-<version>-x86_64.apk with SHA256SUMS.android over
+# them, in one artifact, lataris-android. A maintainer downloads it into the release directory beside what
+# scripts/release.sh wrote, signs SHA256SUMS.android offline (docs/RELEASE.md, "Signing"), and
+# scripts/publish_release.sh uploads it with the rest; release.sh --verify checks it.
+name: release-android
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-android-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # scripts/heavy.sh: a runner runs one job at a time, so the lock alone is enough and no memory watchdog runs.
+  HEAVY_NO_MEMGUARD: "1"
+  # The same versions as check.yml (contrib/deploy/check.sh compares them).
+  NODE_VERSION: 26.13.0
+  PNPM_VERSION: 12.21.0
+  ANDROID_JAVA_VERSION: 21.0.13
+  ANDROID_CMDLINE_TOOLS_BUILD: "11076708"
+  ANDROID_CMDLINE_TOOLS_SHA256: 2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258
+  ANDROID_PLATFORM: android-37.0
+  ANDROID_BUILD_TOOLS: 36.0.0
+  ANDROID_NDK_VERSION: 27.1.12297006
+
+jobs:
+  apks:
+    name: signed release APKs (arm64, x86_64) and SHA256SUMS.android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: release
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      HAS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+      HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+      HAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+      GRADLE_ANDROID: apps/mobile/src-tauri/gen/android
+    steps:
+      - name: a v* tag only (the signing key is for releases)
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "not a v* tag: $GITHUB_REF" >&2; exit 1 ;; esac
+      - name: the signing secrets are set (a release APK is never signed with the debug key)
+        run: |
+          missing=""
+          [ "$HAS_KEYSTORE" = true ] || missing+=" ANDROID_KEYSTORE_BASE64"
+          [ "$HAS_KEYSTORE_PASSWORD" = true ] || missing+=" ANDROID_KEYSTORE_PASSWORD"
+          [ "$HAS_KEY_ALIAS" = true ] || missing+=" ANDROID_KEY_ALIAS"
+          [ "$HAS_KEY_PASSWORD" = true ] || missing+=" ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "the release Environment lacks:$missing (docs/ANDROID.md, \"Release signing\"); nothing was built" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: the tagged commit is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF ($GITHUB_SHA) is not on main" >&2; exit 1; }
+      - name: the tag names the version the workspace and the app declare
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          workspace="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          app="$(sed -n 's/^  "version": "\(.*\)",/\1/p' apps/mobile/src-tauri/tauri.conf.json | head -1)"
+          [ "$version" = "$workspace" ] && [ "$version" = "$app" ] ||
+            { echo "tag $GITHUB_REF_NAME, Cargo.toml $workspace, apps/mobile tauri.conf.json $app: they must agree" >&2; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Tauri's Linux build dependencies (the app's host build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+      - name: Rust toolchain from rust-toolchain.toml, and the two Android targets
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustc -vV
+      # The crates' sources only (each checked against Cargo.lock when used); no build output.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: release-android-sources-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/mobile/src-tauri/Cargo.lock') }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.ANDROID_JAVA_VERSION }}
+      - name: Android SDK - command-line tools (SHA-256 checked), platform, build-tools, NDK
+        run: |
+          set -eu
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$HOME/android-sdk/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          ANDROID_HOME="$HOME/android-sdk"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip"
+          echo "$ANDROID_CMDLINE_TOOLS_SHA256  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$RUNNER_TEMP/cmdline-tools"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          mv "$RUNNER_TEMP/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
+          "$sdkmanager" --install "platforms;$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
+          "$sdkmanager" --list_installed
+          test -d "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" && java -version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: pnpm, the version package.json names, and the packages
+        run: |
+          npm install -g "pnpm@$PNPM_VERSION"
+          pnpm --version
+          pnpm install --frozen-lockfile
+          pnpm -r --filter "./packages/*" --if-present run build
+      # The keystore is written here, after every tool and package is installed, and only for the build.
+      - name: the release keystore (ANDROID_KEYSTORE_BASE64) and keystore.properties
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          ks="$RUNNER_TEMP/lataris-release.jks"
+          (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ks")
+          [ -s "$ks" ] || { echo "ANDROID_KEYSTORE_BASE64 is empty after decoding" >&2; exit 1; }
+          # The store opens with that password and holds that alias (keytool reads the password from the environment).
+          keytool -list -keystore "$ks" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD > /dev/null ||
+            { echo "keytool cannot open the keystore with that alias and store password" >&2; exit 1; }
+          # A Java properties file: a backslash is an escape, so it is doubled; a newline cannot be written.
+          prop() {
+            case "$2" in *$'\n'*) echo "$1 holds a newline" >&2; exit 1 ;; esac
+            printf '%s=%s\n' "$1" "$(printf '%s' "$2" | sed 's/\\/\\\\/g')"
+          }
+          (
+            umask 077
+            {
+              prop storeFile "$ks"
+              prop storePassword "$ANDROID_KEYSTORE_PASSWORD"
+              prop keyAlias "$ANDROID_KEY_ALIAS"
+              prop keyPassword "$ANDROID_KEY_PASSWORD"
+            } > "$GRADLE_ANDROID/keystore.properties"
+          )
+      - name: APKs - arm64 and x86_64, signed with the release key (apps/mobile/scripts/build-apk.sh)
+        run: scripts/heavy.sh apps/mobile/scripts/build-apk.sh
+      - name: delete the keystore and keystore.properties
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lataris-release.jks" "$GRADLE_ANDROID/keystore.properties"
+      # Release mode: no --debug-signed, so check-apk.sh fails an APK signed with the Android debug key, a smoke
+      # override, a debuggable build, a permission beyond the app's own, or a library that is not 16 KB aligned.
+      - name: APK checks (apps/mobile/scripts/check-apk.sh, release mode)
+        run: |
+          set -eu
+          . apps/mobile/scripts/env.sh
+          for abi in arm64 x86_64; do
+            echo "::group::lataris-$abi.apk"
+            apps/mobile/scripts/check-apk.sh "apps/mobile/out/lataris-$abi.apk"
+            echo "::endgroup::"
+          done
+      - name: lataris-<version>-<abi>.apk and SHA256SUMS.android
+        run: |
+          set -eu
+          . apps/mobile/scripts/env.sh
+          out="$RUNNER_TEMP/android"
+          mkdir -p "$out"
+          for abi in arm64 x86_64; do
+            cp "apps/mobile/out/lataris-$abi.apk" "$out/lataris-$VERSION-$abi.apk"
+          done
+          cd "$out"
+          sha256sum "lataris-$VERSION-arm64.apk" "lataris-$VERSION-x86_64.apk" > SHA256SUMS.android
+          [ "$(wc -l < SHA256SUMS.android)" = 2 ] || { echo "expected 2 files (arm64 and x86_64)" >&2; exit 1; }
+          {
+            echo '```'
+            cat SHA256SUMS.android
+            echo
+            for f in lataris-*.apk; do echo "$f"; apksigner verify --print-certs "$f" | grep -E 'certificate SHA-256 digest'; done
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lataris-android
+          path: ${{ runner.temp }}/android/
+          if-no-files-found: error

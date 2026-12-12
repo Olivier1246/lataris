@@ -2,6 +2,7 @@
 **/node_modules
 **/dist
 **/dist-browser
+**/dist-browser-main
 /devnet/data
 *.log
 .env

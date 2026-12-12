@@ -9,16 +9,18 @@ import {
   DESKTOP_REQUIREMENTS,
   type DocStatus,
   HASH_RATES,
+  MAIN_GENESIS,
   MINING_MACHINE,
   RAW_VERIFY,
+  SWAP,
   STATUS,
   TESTNET,
   WORST_CASE,
 } from "./facts";
-import { TESTNET_SERVICES } from "./links";
+import { MAIN_EXPLORER_URL, SEEDS, TESTNET_SERVICES, WEB_WALLET_URL } from "./links";
 import { DEVNET, formatInt, formatLtr, MAIN } from "./monetary";
 import { net } from "./networks";
-import { htmlText, pageText } from "./render.test-helpers";
+import { htmlText, pageHtml, pageText } from "./render.test-helpers";
 import { REPO, repoText } from "./repo.test-helpers";
 
 /** Whitespace runs (line breaks included) as one space, so a quote need not follow a document's wrapping. */
@@ -122,13 +124,13 @@ describe("the pages say what the documents say", () => {
     expect(pageText("/mining")).toContain(`a pool at ${host} on port ${port}`);
   });
 
-  it("the testnet: its seeds, explorer, faucet and pool, as docs/TESTNET.md names them", () => {
+  it("the testnet: its seeds, wallet, faucet and pool, as docs/TESTNET.md names them", () => {
     const text = pageText("/testnet");
     for (const seed of TESTNET_SERVICES.seeds) {
       expect(STATUS.testnetSeeds.quote).toContain(seed);
       expect(text).toContain(seed);
     }
-    for (const url of [TESTNET_SERVICES.explorer, TESTNET_SERVICES.faucet]) {
+    for (const url of [TESTNET_SERVICES.wallet, TESTNET_SERVICES.faucet]) {
       const host = new URL(url).host;
       expect(STATUS.publicServices.quote).toContain(host);
       expect(text).toContain(host);
@@ -137,7 +139,18 @@ describe("the pages say what the documents say", () => {
     expect(pageText("/run-a-node")).toContain(TESTNET_SERVICES.seeds.join(", "));
   });
 
-  it("the desktop app: installers for Windows, macOS and Linux, the testnet by default, no promise of other versions", () => {
+  it("the explorers: the main network's is explorer.lataris.com and the testnet's has a host of its own", () => {
+    // The owner's decision of 2026-12-12 (the deploy kit's site.env still names explorer.lataris.com for the
+    // testnet it deploys, and moves when main's services are added to it).
+    expect(new URL(MAIN_EXPLORER_URL).host).toBe("explorer.lataris.com");
+    expect(new URL(TESTNET_SERVICES.explorer).host).toBe("testnet-explorer.lataris.com");
+    expect(new URL(WEB_WALLET_URL).host).toBe("wallet.lataris.com");
+    expect(new URL(TESTNET_SERVICES.wallet).host).toBe("testnet-wallet.lataris.com");
+    expect(pageText("/testnet")).toContain("testnet-explorer.lataris.com");
+    expect(pageText("/testnet")).not.toMatch(/(?<![-\w])explorer\.lataris\.com/);
+  });
+
+  it("the desktop app: installers for Windows, macOS and Linux, main by default, no promise of other versions", () => {
     for (const path of ["/run-a-node", "/wallets", "/download"]) {
       const text = pageText(path);
       expect(text, path).toContain("Download the .deb");
@@ -149,7 +162,7 @@ describe("the pages say what the documents say", () => {
     }
     for (const path of ["/run-a-node", "/wallets"]) {
       const text = pageText(path);
-      expect(text, path).toContain("It joins the public testnet by default, and your keys never leave your computer.");
+      expect(text, path).toContain("It joins the main network by default, with Testnet one setting away, and your keys never leave your computer.");
       expect(text, path).toContain("The Developer menu also starts a private Regtest network.");
       expect(text, path).toContain("All downloads, and how to check them");
     }
@@ -180,10 +193,90 @@ describe("the pages say what the documents say", () => {
 
   it("the main network: starts at its genesis time, from a block fixed in the code", () => {
     expect(STATUS.mainLaunch.status).toBe("done");
-    expect(pageText("/faq")).toContain(
-      htmlText(`The main network starts at ${formatDate(net("main").genesisTime)}, from a genesis block already fixed in the code.`),
-    );
+    const when = formatDate(net("main").genesisTime);
+    expect(pageText("/faq")).toContain(htmlText(`The main network starts at ${when}. Its genesis block is fixed in the code and carries that time`));
+    expect(pageText("/")).toContain(htmlText(`The main network starts at ${when}, from a genesis block fixed in the code.`));
     expect(pageText("/monetary-policy")).toContain("The main network’s genesis block is fixed in the code, not mined");
+    // Nodes accept main blocks from two hours before the time (docs/GENESIS.md): the FAQ says as much.
+    expect(pageText("/faq")).toContain("nodes accept main blocks only from two hours before it");
+    expect(STATUS.mainBlockGate.status).toBe("done");
+  });
+
+  it("the main network's genesis block: the FAQ shows the hash, time and message the documents and the code pin", () => {
+    const genesis = docWords("docs/GENESIS.md");
+    expect(genesis).toContain(MAIN_GENESIS.hash);
+    expect(genesis).toContain(MAIN_GENESIS.message);
+    expect(genesis).toContain(String(MAIN_GENESIS.time));
+    expect(MAIN_GENESIS.time).toBe(net("main").genesisTime);
+    expect(new Date(MAIN_GENESIS.time * 1000).toISOString()).toBe("2026-12-15T00:00:00.000Z");
+    expect(MAIN_GENESIS.message).toContain("2026-12-15");
+    expect(new TextEncoder().encode(MAIN_GENESIS.message).length).toBe(70);
+    expect(docWords("docs/LAUNCH.md")).toContain(MAIN_GENESIS.hash);
+    expect(repoText("crates/ltr-consensus/src/params.rs")).toContain(MAIN_GENESIS.hash);
+    expect(docWords("docs/LAUNCH.md")).toContain(MAIN_GENESIS.command);
+    const text = pageText("/faq");
+    expect(text).toContain(MAIN_GENESIS.hash);
+    expect(text).toContain(`“${MAIN_GENESIS.message}”`);
+    expect(text).toContain(MAIN_GENESIS.command);
+    expect(text).toContain("Its one output is a data carrier that cannot be spent, so nobody holds coins that were not mined.");
+    expect(STATUS.mainFairLaunch.status).toBe("done");
+  });
+
+  it("the programs run main by default: the command lines of Run a node, Mining and Wallets add no network flag", () => {
+    expect(STATUS.programsDefaultMain.status).toBe("done");
+    expect(repoText("bins/latarisd/src/main.rs")).toContain('default_value = "main"');
+    expect(repoText("bins/ltr-miner/src/main.rs")).toContain('default_value = "main"');
+    const code = (path: string) => [...pageHtml(path).matchAll(/<pre\b[\s\S]*?<\/pre>/g)].map((m) => htmlText(m[0])).join("\n");
+    expect(code("/run-a-node")).toContain("target/release/latarisd &");
+    expect(code("/run-a-node")).not.toMatch(/--network testnet/);
+    expect(code("/wallets")).not.toMatch(/--network/);
+    expect(code("/mining")).toContain("target/release/ltr-miner --address <a lt1... address> --threads 6");
+    // The pool is the testnet's: its command says so.
+    expect(code("/mining")).toMatch(/--network testnet --pool pool\.lataris\.com:47450/);
+    expect(pageText("/run-a-node")).toContain("With no --network, a node runs the main network (--network testnet runs Testnet).");
+    // The networks table leads with main.
+    const rows = [...pageHtml("/run-a-node").matchAll(/<th\b[^>]*scope="row"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+    expect(rows).toEqual(["Main", "Testnet", "Regtest"]);
+    expect(SEEDS.join(", ")).toBe(TESTNET_SERVICES.seeds.join(", "));
+    expect(STATUS.mainSeeds.quote).toContain("seed1.lataris.com");
+  });
+
+  it("the faucet is the testnet's alone", () => {
+    expect(STATUS.faucetTestnetOnly.status).toBe("done");
+    expect(pageText("/testnet")).toContain("Testnet coins are for testing and have no value.");
+    // No page outside the testnet's and the app's first-run steps offers test coins as the way to start.
+    for (const path of ["/", "/wallets", "/run-a-node", "/mining"]) expect(pageText(path), path).not.toMatch(/get test coins/i);
+    expect(pageText("/download")).toContain("On Testnet, Get test coins sends you 1 LTR from the faucet");
+  });
+
+  it("swaps: Bitcoin, Ether and USDC, in the desktop app on both networks and in the Android app; no date, no contract", () => {
+    expect(STATUS.swapsApps.status).toBe("done");
+    expect(STATUS.desktopSwapsMain.status).toBe("done");
+    expect(STATUS.swapEngineNoCustody.status).toBe("done");
+    expect(STATUS.swapQuote.status).toBe("done");
+    expect(STATUS.swapQuote.quote).toContain(`valid ${SWAP.quoteSeconds} s`);
+    expect(STATUS.swapRestore.status).toBe("done");
+    expect(STATUS.swapPairsNotOpen.status).toBe("done");
+    const text = pageText("/wallets");
+    expect(text).toContain("Swap LTR for Bitcoin, Ether or USDC, or the other way, in the desktop app (on the main network and on Testnet) and in the Android app.");
+    expect(text).toContain("nobody holds both sides");
+    expect(text).toContain("The app asks a maker for a quote, valid for 60 seconds");
+    expect(text).toContain("A pair that is not open on your network shows as not open.");
+    expect(text).not.toMatch(/contract|deployed|soon|\b20\d\d\b/i);
+    // The FAQ names where LTR comes from: mining, or a swap in the desktop app.
+    const faq = pageText("/faq");
+    expect(faq).toContain("By mining it, or by swapping for it.");
+    expect(faq).toContain("Or swap Bitcoin, Ether or USDC for LTR in the desktop app");
+    expect(faq).toContain("The project sells no LTR");
+  });
+
+  it("the networks FAQ names the prefixes and the desktop app's start on main", () => {
+    expect(STATUS.desktopNetworks.status).toBe("done");
+    const text = pageText("/faq");
+    expect(text).toContain("Addresses start with lt1 on the main network and tlt1 on Testnet.");
+    expect(text).toContain("The desktop app starts on the main network");
+    expect(net("main").hrp).toBe("lt");
+    expect(net("devnet").hrp).toBe("tlt");
   });
 
   it("node operations: pruning, asmap and the transaction proofs", () => {
@@ -345,13 +438,14 @@ describe("the testnet page follows docs/TESTNET.md and the parameters", () => {
     sameWords(doc, "/testnet", "Whoever can read either volume can spend the faucet’s coins");
   });
 
-  it("says what a reader must know first, without no-value wording", () => {
+  it("says what a reader must know first: its coins have no value, and it can be reset", () => {
     const text = pageText("/testnet");
-    expect(text).toContain("Testnet coins are for testing.");
+    expect(text).toContain("Testnet coins are for testing and have no value.");
+    expect(docWords(doc)).toContain("Coins on it have no value");
     expect(text).toContain("can be reset at any time");
     expect(docWords(doc)).toContain("It may be reset at any time.");
     expect(text).toContain("Use a password and recovery words that you use nowhere else.");
-    expect(text).not.toMatch(/no value|worthless/i);
+    expect(text).not.toMatch(/worthless|pre-launch/i);
     expect(text).toContain(dev.p2pPort.toString());
     expect(text).toContain(TESTNET.genesis);
   });

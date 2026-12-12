@@ -1,0 +1,14 @@
+# The demo swap maker (role "maker", testnet only): ltr-maker's API (/v1/…) on loopback. Its limits count the
+# client's address from X-Forwarded-For (behind_proxy in maker.toml). A request is a few hundred bytes;
+# Caddy reads each body whole, up to 16 KB, before passing it on.
+${MAKER_HOST} {
+	import security_headers
+	request_body {
+		max_size 16KB
+	}
+	encode zstd gzip
+	header /v1/* Cache-Control "no-store"
+	reverse_proxy ${MAKER_UPSTREAM} {
+		request_buffers 16KB
+	}
+}

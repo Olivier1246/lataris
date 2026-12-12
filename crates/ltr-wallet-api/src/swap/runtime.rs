@@ -263,9 +263,6 @@ impl SwapRuntime {
 
     /// Why swaps cannot run here now, if they cannot.
     pub fn unavailable(&self) -> Option<&'static str> {
-        if self.networks.check_allowed().is_err() {
-            return Some("main_network");
-        }
         if !self.config.lataris_fee_estimates {
             return Some("no_fee_estimates");
         }

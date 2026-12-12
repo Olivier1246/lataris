@@ -10,6 +10,15 @@ ${WEBSITE_HOST} {
 	# whatever the machine's MIME table says about .txt.
 	@security_txt path /.well-known/security.txt
 	header @security_txt Content-Type "text/plain; charset=utf-8"
+	# The desktop app's update notice (apps/desktop/src-tauri/src/update.rs) and its signatures, one per maintainer
+	# (docs/RELEASE.md, "The update notice"; provision.sh puts them at the site's root with each release): JSON and
+	# plain text by their names, never cached, so a new release's notice reaches every app at its next daily check.
+	@update_notice path /latest.json /latest.json.*.sig
+	header @update_notice Cache-Control "no-cache"
+	@update_notice_json path /latest.json
+	header @update_notice_json Content-Type "application/json; charset=utf-8"
+	@update_notice_sig path /latest.json.*.sig
+	header @update_notice_sig Content-Type "text/plain; charset=utf-8"
 	root * ${WEBSITE_ROOT}
 	# A page's address has no closing slash (/why, its canonical address) and its file is why/index.html:
 	# serve that file at once, rather than file_server's redirect to /why/.

@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 use super::config::evm_network_for;
 use super::quotes::{self, Maker};
 use super::runtime::{Live, SwapRuntime, rpc_err};
-use super::status::{attention_code, step_of};
+use super::status::{attention_code, fees_json, step_of};
 
 /// Decimals of the `_units` the screens get (as LTR and BTC).
 const SHOWN_DECIMALS: u32 = 8;
@@ -487,6 +487,7 @@ pub fn evm_status_json(rec: &EvmSwapRecord, facts: &EvmFacts, ctx: &EvmContext) 
         "can_withdraw": rec.needs_withdraw(),
         "keys_in_memory": ctx.keys_in_memory,
         "read_at": facts.read_at,
+        "ltr_fees": fees_json(&rec.ltr_fees),
     });
     put(&mut v, "pay", terms.amount_c1, pay_d);
     put(&mut v, "get", terms.amount_c2, get_d);
@@ -1124,6 +1125,7 @@ mod tests {
             attention: vec!["send at least 1 wei of ETH for the claim to 0x11".into()],
             log: Vec::new(),
             version: 0,
+            ltr_fees: ltr_swap::lataris::bump::LtrFees::default(),
             sweep_to: Some([0x77; 20]),
             swept: false,
             eth_from_block: None,

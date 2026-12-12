@@ -9,6 +9,7 @@ use crate::btc::tx::OutPoint;
 use crate::chain::{ChainId, ChainTip};
 use crate::engine::{Engine, watchdog};
 use crate::error::{Result, SwapError};
+use crate::lataris::bump::LtrTxKind;
 use crate::lataris::sign_tree;
 use crate::protocol::{AbortRequest, AbortResponse, AcceptRequest, StatusResponse};
 use crate::record::{LockOutPoint, Payout, RawTx, Role, State, SwapRecord};
@@ -165,6 +166,7 @@ impl Engine {
             attention: Vec::new(),
             log: Vec::new(),
             version: 0,
+            ltr_fees: crate::lataris::bump::LtrFees::default(),
         };
         rec.note(now, "terms signed");
         // Created once: of two acceptances of one quote racing, only one stores its terms.
@@ -344,6 +346,16 @@ impl Engine {
                     None,
                 )?);
                 rec.own_lock = Some(raw.clone());
+                // The taker claims only with R left before T2, after K confirmations.
+                let r = Timeouts::for_direction(terms.direction).r;
+                self.follow_ltr(
+                    rec,
+                    LtrTxKind::Lock,
+                    &raw,
+                    None,
+                    terms.amount_c2,
+                    terms.t2.saturating_sub(r),
+                );
                 self.set_state(rec, State::Locked, "locked LTR");
                 self.persist_then_send(rec, &raw, "Lataris lock")
             }
@@ -366,15 +378,7 @@ impl Engine {
     }
 
     fn maker_wait_for_preimage(&self, rec: &mut SwapRecord, terms: &Terms) -> Result<()> {
-        if let Some(raw) = rec.own_lock.clone() {
-            self.resend_if_unknown(rec, &raw)?;
-            if rec.own_outpoint.is_none()
-                && let RawTx::Lataris(t) = &raw
-                && let Some(op) = self.own_ltr_outpoint(terms, &t.txid)?
-            {
-                rec.own_outpoint = Some(LockOutPoint::Lataris { outpoint: op });
-            }
-        }
+        self.follow_own_lock(rec, terms)?;
         if let Some(lock) = rec.own_outpoint
             && let Some(x) = self.find_preimage(terms, &lock)?
         {
@@ -418,7 +422,8 @@ impl Engine {
             }
             LockOutPoint::Lataris { outpoint } => {
                 let tree = terms.lataris_tree(&*self.rules)?;
-                self.ltr_leaf_spend(rec, outpoint, terms.amount_c1, &tree.maker, Some(x), 0)?
+                // After T1 the taker's refund competes with it.
+                self.ltr_claim(rec, outpoint, terms.amount_c1, &tree.maker, x, terms.t1)?
             }
         };
         rec.claim = Some(raw.clone());

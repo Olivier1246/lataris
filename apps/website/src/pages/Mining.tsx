@@ -29,8 +29,9 @@ function nowrap(nodes: ReactNode, ...codes: string[]): ReactNode {
 
 export function MiningPage() {
   const x = useI18n();
-  const hrp = net("devnet").hrp;
-  const address = x.t("mining.cli.address", { hrp });
+  const mainHrp = net("main").hrp;
+  const testHrp = net("devnet").hrp;
+  const address = x.t("mining.cli.address", { hrp: mainHrp });
   const freeDays = Math.round(daysFor(MAIN.launchFreeBlocks));
   const launchDays = Math.round(daysFor(MAIN.launchUntil));
   const maturityHours = hoursFor(MAIN.coinbaseMaturity);
@@ -48,9 +49,9 @@ export function MiningPage() {
           <li>{x.rich("mining.software.api")}</li>
           <li>{x.rich("mining.software.desktop")}</li>
         </ul>
-        <Block wide>{`target/release/ltr-miner --network testnet --address ${address} --threads 6        # ${x.t("mining.cli.solo")}
+        <Block wide>{`target/release/ltr-miner --address ${address} --threads 6        # ${x.t("mining.cli.solo")}
 target/release/ltr-miner --bench 20                         # ${x.t("mining.cli.bench")}
-target/release/ltr-miner --network testnet --pool ${TESTNET_SERVICES.pool.host}:${TESTNET_SERVICES.pool.port} --user ${x.t("mining.cli.your_address", { hrp })} --worker rig1`}</Block>
+target/release/ltr-miner --network testnet --pool ${TESTNET_SERVICES.pool.host}:${TESTNET_SERVICES.pool.port} --user ${x.t("mining.cli.your_address", { hrp: testHrp })} --worker rig1`}</Block>
       </Section>
 
       <Section id="hash-rates" title={x.t("mining.rates.title")}>

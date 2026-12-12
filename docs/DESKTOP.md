@@ -4,9 +4,10 @@ A Tauri 2 app that runs a Lataris node (`latarisd`) and wallet service (`ltr-wal
 processes on this computer and shows the web wallet that `ltr-walletd` serves. It is a launcher and a
 window. It holds no keys and has no wallet logic of its own.
 
-**Pre-launch.** The main
-network has not launched: the app offers Testnet and, for developers, regtest, whose coins have no value.
-The app lists main but you cannot choose it ("not available yet").
+**Networks.** The app offers main, Testnet and, for developers, regtest. A new install starts on main, whose
+coins have value; Testnet's and regtest's have none. An install that already chose Testnet stays there (the
+saved choice wins), and Settings switches between them: the app stops its node and wallet service and starts
+them on the other network's folder (`<dir>/<network>/`, each with its own wallets).
 
 **Network names.** The public test network is called Testnet everywhere the app shows a network: the
 first-run screen, the network tag in the header, the status and the log. Its identifier is `devnet`, which
@@ -120,9 +121,9 @@ tools (linuxdeploy, the AppImage runtime, dpkg-shlibdeps, mksquashfs, Tauri's GS
 | glibc | the distribution's (`libc6 (>= …)` in `Depends`) | the user's system's: never bundled |
 
 The two programs are Tauri `resources`, not `externalBin` sidecars. Sidecars are installed next to
-the app, which for the .deb is `/usr/bin`: every user's `PATH`. `latarisd` defaults to the main
-network, which has not launched and which the app refuses, so a package that put it on the `PATH`
-would offer a main-network node to anyone who types `latarisd`. In `/usr/lib/Lataris/bin` they are
+the app, which for the .deb is `/usr/bin`: every user's `PATH`. A package that put them on the `PATH`
+would start a node of whatever network `latarisd` defaults to for anyone who types `latarisd`, outside the
+app's settings and ports. In `/usr/lib/Lataris/bin` they are
 run only by the app (or by someone who types the full path). The base `tauri.conf.json` names no
 resources and keeps `bundle.active` false, so `cargo test`, `cargo clippy`, `desktop:build` and
 `desktop:release` need nothing staged.
@@ -267,7 +268,7 @@ restarts both programs.
 |---|---|---|
 | How the app runs | node and wallet on this computer | or wallet here with the node on another computer (`"mode": "remote"`, with `"remote"`), or offline signer (`"mode": "cold"`); see "Modes". A `settings.json` from before the modes is read as the default |
 | Watch-only wallet | off | `"watch_only": true`: the wallet lives in `<dir>/<network>/watch-only/` (see "Modes"); not with the offline signer |
-| Network | Testnet | Testnet is the first choice; main is shown, disabled ("not available yet"); regtest is under **Developer**, a disclosure below them (open when regtest is the saved choice) |
+| Network | main | main is the first choice, Testnet the second; regtest is under **Developer**, a disclosure below them (open when regtest is the saved choice). A saved choice wins, so a Testnet install stays on Testnet |
 | Data directory | `%LOCALAPPDATA%\Lataris Desktop` (Windows), `~/Library/Application Support/Lataris Desktop` (macOS), `~/.lataris-desktop` (Linux) | the node uses `<dir>/<network>/`, the wallet `<dir>/<network>/wallet/`; created with mode 0700 when new (on Windows, an owner-only ACL). An existing directory must be private (see "Another local user" below) |
 | Peers | none | up to 8 addresses, `ip` or `ip:port`, each passed as `--addnode` |
 | Storage | full node | or pruned: `--prune <MiB>`, at least 3,072 MiB on Testnet (1 on regtest); the newest 2,880 blocks are always kept |
@@ -277,8 +278,8 @@ node finds its first peers through the network's DNS seeds (`crates/ltr-p2p/src/
 and needs no peer typed in. Until one answers, the status says "No peers yet. Looking for other testnet
 nodes". Peers added in the form are connected to as well: to join the test network that `devnet/up.sh`
 starts on this computer (docs/DEVNET.md), add `127.0.0.1:47433` (its node 1). The app's own ports differ
-from that network's, so both run side by side. Coins come from the faucet ("Get test coins" on the
-dashboard), from "Mine testnet coins" or from another wallet.
+from that network's, so both run side by side. Testnet coins come from the faucet ("Get test coins" on the
+dashboard), from mining or from another wallet.
 
 **Pruning and restoring a wallet.** A wallet restored from its 24 words reads every block from height 0
 (`getblock`), to find its coins. A pruned node no longer has the old blocks, so once it has pruned, a
@@ -653,13 +654,13 @@ encryption (v2 or v1) and the ping; peers' addresses never reach the screen. **A
 can connect to the P2P port (Testnet 47473, regtest 47573); the screen lists the router steps (forward that
 TCP port to this computer). Without it the node only connects out.
 
-### Mining testnet coins
-On Testnet, when the bundled `ltr-miner` is in the app's `bin` directory, the dashboard offers a card that
+### Mining
+On main and on Testnet, when the bundled `ltr-miner` is in the app's `bin` directory, the dashboard offers a card that
 runs it against the app's own node, paying a receive address of this wallet: CPU only, 25 % of the cores by
 default (a preference: 25, 50, 75 or 100 %, at least one thread), paused while the computer runs on battery
 (Linux `/sys/class/power_supply`, macOS `pmset`; Windows does not say, so it is not paused). It starts only
 when asked, never again by itself after a restart, stops with the node and with the app, and is never offered
-on regtest or the main network. It is hidden on Windows unless the build has the `windows-miner` Cargo feature
+on regtest (which mines on demand). The same rules hold on both networks. It is hidden on Windows unless the build has the `windows-miner` Cargo feature
 (set once the miner is code-signed).
 
 ### Faucet and explorer
@@ -667,11 +668,13 @@ On Testnet only, "Get test coins" opens `https://faucet.lataris.com/?address=<a 
 wallet>`, and the payments list and the address link open `https://explorer.lataris.com/tx/<id>` and
 `/address/<address>`.
 
-### Swaps (testnet and regtest)
+### Swaps
 The wallet window's Swap tab (docs/SWAPS.md) needs a way to read Bitcoin: two to eight Esplora servers of
-independent operators. On Testnet the app starts with two Bitcoin signet servers, `https://mempool.space/signet/api`
-and `https://blockstream.info/signet/api` (run by different companies; both answer every request the swap client
-makes). Regtest and the main network start with none, so a regtest swap needs servers of the developer's own.
+independent operators. On main the app starts with two Bitcoin main-network servers, `https://mempool.space/api`
+and `https://blockstream.info/api`; on Testnet with two signet servers of the same companies,
+`https://mempool.space/signet/api` and `https://blockstream.info/signet/api`. All four were checked with real
+read-only requests for every kind of request the swap client makes. Regtest starts with none, so a regtest swap
+needs servers of the developer's own.
 
 The user can change them: Settings has a "Bitcoin servers for swaps" field (addresses separated by spaces; two to
 eight distinct `https://` addresses, plain `http://` only on this computer; empty turns swaps off) and a "Restore
@@ -681,13 +684,16 @@ defaults" button. The offline signer does not show it. The app passes each addre
 The Ethereum pairs (ETH and USDC) read Ethereum from two to eight JSON-RPC servers of independent operators, set the
 same way: Settings has an "Ethereum servers for swaps" field with its own "Restore defaults", passed to `ltr-walletd` as
 `--swap-eth-rpc`, and `"swap_eth_rpc"` in `settings.json` (absent: the network's defaults; `[]` turns them off). On
-Testnet the app starts with three Sepolia servers, `https://ethereum-sepolia-rpc.publicnode.com` (Allnodes),
-`https://sepolia.gateway.tenderly.co` (Tenderly) and `https://1rpc.io/sepolia` (Automata), all checked with real
-read-only requests (chain id, the finalized block, Circle's USDC contract, logs over a range): with three, fees and gas
-estimates are a real median and one operator failing leaves two (review E, M1); regtest and main start with none. The pairs also need the pinned
-`SwapLock` deployment: the release's own for the network (`crates/ltr-swap/src/eth/release.rs`, none deployed yet), or
-`"swap_eth_deployment"`, a JSON file of the values `contracts/evm/script/DeploySwapLock.s.sol` prints, which must run
-the code the release pins (review E, L5). Until there is one the Swap tab shows ETH and USDC as not open on this network.
+main the app starts with three Ethereum main-network servers, `https://ethereum-rpc.publicnode.com` (Allnodes),
+`https://mainnet.gateway.tenderly.co` (Tenderly) and `https://eth.drpc.org` (dRPC); on Testnet with three Sepolia
+servers, `https://ethereum-sepolia-rpc.publicnode.com` (Allnodes), `https://sepolia.gateway.tenderly.co` (Tenderly) and
+`https://1rpc.io/sepolia` (Automata). All were checked with real read-only requests (chain id, the finalized block,
+Circle's USDC contract, logs over a range, fee history): with three, fees and gas estimates are a real median and one
+operator failing leaves two (review E, M1); regtest starts with none. The pairs also need the pinned `SwapLock`
+deployment: the release's own for the network (`crates/ltr-swap/src/eth/release.rs`; none deployed yet on Sepolia,
+and main has no pin until the owner deploys there), or `"swap_eth_deployment"`, a JSON file of the values
+`contracts/evm/script/DeploySwapLock.s.sol` prints, which must run the code the release pins where there is a pin
+(review E, L5). Until there is one the Swap tab shows ETH and USDC as not open on this network.
 
 In `settings.json`, `"swap_esplora"` is the user's own list and always wins: `["https://…", "https://…"]`, or `[]`
 for none. When the key is absent the network's defaults apply (and follow a later version's defaults); "Restore
@@ -727,7 +733,7 @@ word order wants them.
   title as technical detail), and the wallet window, which is the web wallet with its own catalogue (docs/WALLET.md).
 
 ## What it does not do
-- It does not run the main network, mine anywhere but on Testnet, run the explorer, or expose anything
+- It does not mine on regtest, run the explorer, or expose anything
   beyond 127.0.0.1 unless "Accept incoming connections" is on (then only the node's P2P port, on every
   address). The node's P2P listener is on loopback otherwise (latarisd's default). It connects out to the peers the Testnet
   seeds name and to those you added (see "First run"). With a remote node, `ltr-walletd` connects out to
@@ -758,7 +764,7 @@ word order wants them.
 | A remote node lying | It can: see "Node on another computer". The wallet checks the network, each block's hash and that it extends the last one; not proof of work. The screen says so before the mode is saved and while it runs. Keys never leave this computer |
 | The offline signer reaching the network | It starts no child, checks and binds no port, and runs only `ltr-wallet-cli` with `decode`, `sign`, `frames encode` and `frames decode` on standard input (a test checks the arguments). Its wallet password goes in `LTR_WALLET_PASSWORD`, for the `sign` run only, and is not kept. Inputs are capped at 2 MiB and must be base64 or `LTRP/` frames; each run is stopped after 120 s |
 | Another local user | Cookies are 0600, `settings.json` is 0600, and a new data directory is created 0700. An existing data directory is used only if no other user could have prepared it or could change it. The node reads `<dir>/lataris.toml`, which can set the RPC bind address, `connect` or `rpcuser`, and the wallet lives in `<dir>/<network>/wallet/`. Before every start the app checks four things. Every link in the path as typed must belong to you or root. The directory itself must belong to you, and no one else may write to it. Every directory above it must belong to you or root, and one that others may write to needs the sticky bit, as `/tmp` has. `lataris.toml`, `<dir>/<network>/`, and its `wallet/`, `watch-only/` and `signed/`, where they exist, must belong to you, and no one else may write to them. A remote node's cookie file must belong to you or root, no one else may read or write it, and no one else may replace it (links and directories above it checked as for the data directory). Otherwise it starts nothing and says why. On Windows, where owners and modes have no direct counterpart, the data directory and the wallet's directory must instead have an owner-only ACL (only your account, as a data directory the app creates gets): before every start, one that has another (a folder you made inherits the one above it) is given the owner-only ACL and the log says so; if that fails, the app starts nothing and says why. Anyone who runs as your user can do what you can |
-| A stale or malicious `settings.json` | Unknown keys are refused, main is refused, paths must be absolute without `..`, and peers must be plain IP addresses (so none can pass as another flag). A file that cannot be read sends you back to the first-run screen with the reason. The `--prune` check at start-up (`latarisd --help`) searches the saved `bin_dir` only if the saved settings are valid, so a relative `bin_dir` never runs a program found relative to the app's working directory |
+| A stale or malicious `settings.json` | Unknown keys are refused, paths must be absolute without `..`, and peers must be plain IP addresses (so none can pass as another flag). A file that cannot be read sends you back to the first-run screen with the reason. The `--prune` check at start-up (`latarisd --help`) searches the saved `bin_dir` only if the saved settings are valid, so a relative `bin_dir` never runs a program found relative to the app's working directory |
 
 The app's own RPC client (`src-tauri/src/rpc.rs`) speaks plain HTTP/1.1 to 127.0.0.1 only, with a 3-second
 timeout and a 4 MiB response limit.
@@ -791,7 +797,7 @@ timeout and a 4 MiB response limit.
   - the offline signer with a fake `ltr-wallet-cli`: the PSLT goes in on standard input, `decode`'s review comes back, animated-QR frames are joined first, the password reaches `sign` in its environment only and the next run gets none, a run that hangs is stopped, a signed PSLT is saved 0600 in a 0700 directory and never over another file;
   - the screen's choice turned into settings (the password kept only for its node, dropped for another mode, `~` in a cookie path), and a bundle that is not a JSON object refused;
   - the update check, with throwaway ed25519 keys made in the test and the website in memory (no network): two signatures give the newer version (and a third signer is not asked); one is not enough; a signature in the `lataris-release` namespace, a key whose line leaves out `lataris-update`, a key not built in, one key signing twice or listed under two names, and changed bytes (another version, a byte less, a byte more) are refused; a signed file with another field (a notice with a link), a repeated `version`, a `null` or empty `signers_next`, an array where an object belongs (the file, or a `signers_next` entry), trailing text, a non-numeric or pre-release version is refused, and the refusal quotes nothing from the file; dates (leap days, a day that does not exist, more than a day ahead); an older or equal version gives no notice; 16 KiB passes and a byte more is refused, for the file and for a signature; two signatures made by OpenSSH's `ssh-keygen -Y sign` are accepted; the allowed-signers lines as `ssh-keygen` reads them (options, quotes, names, key types); every line of `contrib/release-signers` is usable; rotation: `signers_next` signed by one key is refused and its keys stay untrusted, signed by two it is kept (mode 0600) and the next release signed by the new keys alone is accepted, an older file cannot replace the kept keys, a newer one does, a file older than the app is not taken, a build with other built-in keys or a damaged file ignores them; the real fetcher refuses a plain `http://` address before connecting (one ignored test, run by hand, fetches over HTTPS).
-- **Vitest** (`src/model.test.ts`): the first-run form checks (peers included), the network choice (Testnet first and the default, regtest only under Developer, no "devnet" in any name or text a person sees), the Testnet wording, sync wording (not "up to date" before a peer's height is known, or when a peer is ahead), log merging, advice for every problem (a missing program: reinstall an installed app first). For the modes: the form for saved settings (no password), a remote node's host, port, credentials and the ticked warning (unticked again when the host or port no longer names the saved node), the saved password kept only for the same node and user, an offline signer saved even when watch-only was ticked in another mode (sent without watch-only), only a `watchonly` wallet called one that cannot spend, each mode's choice carrying only what it uses, and the warning's wording (addresses, balances, could lie, what is and is not checked, plain HTTP); the plain-HTTP warning shown for a node on another computer (IPv4, IPv6, a host name) and not for this computer (`localhost`, `127.0.0.0/8`, `::1` in any spelling) or an address not valid yet, and its wording (password or cookie, addresses, impersonation, SSH tunnel, a node on this computer). The sync estimate: the sample window and its restart, a steady rate giving "8 to 13 minutes", no estimate before 30 s or without progress, a stall giving no upper end, a changing rate widening the range, the wording of durations, no "100 %" early, and which height is followed in each mode. The backup reminder: shown when due (never checked, or 120 days), not for a watch-only wallet, an older `ltr-walletd` or a check that is not due; hidden for 7 days after "Remind me in a week", and shown again when the saved time is in the future. The offline signer's labels for each output and its reasons not to sign.
+- **Vitest** (`src/model.test.ts`): the first-run form checks (peers included), the network choice (main first and a new install's, Testnet second, a saved choice kept, regtest only under Developer, no "devnet" in any name or text a person sees), the Testnet wording, sync wording (not "up to date" before a peer's height is known, or when a peer is ahead), log merging, advice for every problem (a missing program: reinstall an installed app first). For the modes: the form for saved settings (no password), a remote node's host, port, credentials and the ticked warning (unticked again when the host or port no longer names the saved node), the saved password kept only for the same node and user, an offline signer saved even when watch-only was ticked in another mode (sent without watch-only), only a `watchonly` wallet called one that cannot spend, each mode's choice carrying only what it uses, and the warning's wording (addresses, balances, could lie, what is and is not checked, plain HTTP); the plain-HTTP warning shown for a node on another computer (IPv4, IPv6, a host name) and not for this computer (`localhost`, `127.0.0.0/8`, `::1` in any spelling) or an address not valid yet, and its wording (password or cookie, addresses, impersonation, SSH tunnel, a node on this computer). The sync estimate: the sample window and its restart, a steady rate giving "8 to 13 minutes", no estimate before 30 s or without progress, a stall giving no upper end, a changing rate widening the range, the wording of durations, no "100 %" early, and which height is followed in each mode. The backup reminder: shown when due (never checked, or 120 days), not for a watch-only wallet, an older `ltr-walletd` or a check that is not due; hidden for 7 days after "Remind me in a week", and shown again when the saved time is in the future. The offline signer's labels for each output and its reasons not to sign.
 - **Vitest** (`scripts/stage.test.mjs`): the glibc floor from `objdump -T` output and the `libc6` check (the earlier `Depends: libwebkit2gtk-4.1-0, libgtk-3-0` with a `GLIBC_2.39` program fails it); the bundle config (the `.deb` only, no hand-written `Depends`, the programs as `resources/bin`); Cargo dep-info parsing; the installer checks' helpers (package names of a `Depends` field, where an AppImage's image starts from its runtime's ELF header, a squashfs superblock, `tar -tv` and `unsquashfs -lln` listings with entries of the wrong owner or date found); and `stage.mjs` run on scratch directories: a program older than its sources, a program with no dep-info and a web wallet older than its sources are refused (and staged with `--allow-stale`, recorded in `BUILD-INFO.txt`); a release tarball is refused when `SHA256SUMS` disagrees or it is for another target, and otherwise staged byte for byte.
 - **`scripts/release_test.sh`** (repository root): `bundle-linux.sh` stops outside the pinned image (no `SOURCE_DATE_EPOCH`, no tools) instead of building.
 - **`verify-bundle.mjs`** on the .deb built before these checks: it failed (no `libc6` in `Depends`; `latarisd` and `ltr-walletd` in `/usr/bin`). On the .deb above: it passes.

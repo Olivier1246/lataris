@@ -2,7 +2,7 @@
 # The seed memory test (contrib/deploy/README.md, "Staging"): how much memory a seed needs at its connection
 # limit, under the 4 GB the seed machines have.
 #
-#   contrib/deploy/staging/seed-memory.sh [--peers 200] [--blocks 30000] [--hold 60] [--limit 4g]
+#   contrib/deploy/staging/seed-memory.sh [--network regtest|main] [--peers 200] [--blocks 30000] [--hold 60] [--limit 4g]
 #
 # It starts the rehearsal's runtime image as a seed on regtest, with the kit's own seed settings
 # (`maxconnections = 200` and `blockfilterindex`, rendered by render.sh) and a memory limit of --limit
@@ -12,23 +12,41 @@
 # queues up to 8 MiB for each (SPEC [P2P-11]), the worst the peers it accepts can make it hold. It prints the
 # seed's resident memory before, with the peers connected, and at the end (the process's high-water mark), its
 # connections, and whether the kernel killed it, and exits 0 only if it stayed alive under the limit.
+#
+# --network main: main's seed settings (site.main.env) and main's proof-of-work memory. Main's blocks need real
+# RandomX-LTR work and a time after 2026-12-15, so a rehearsal cannot mine main's chain; the chain-serving load
+# (the part that grows with the chain) runs on regtest as above, and what main adds, the proof-of-work engine's
+# memory, is not left out but taken from the limit: the node keeps the caches of the chain's current and next
+# key (256 MiB each, crates/ltr-randomx) and may hold one more for a moment at an epoch change, 768 MiB in all,
+# so the container gets --limit minus 768 MiB and must stay alive under that (no node of the rehearsal mines, so
+# the 2,080 MiB mining dataset is not part of a seed's memory).
 # Needs docker, the rehearsal image (staging.sh up builds lataris-testnet:local), and a debug build of
 # the load generator (scripts/heavy.sh cargo build -p ltr-functional-tests --example seed_load).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
-peers=200 blocks=30000 hold=60 limit=4g
+peers=200 blocks=30000 hold=60 limit=4g network=regtest
 while [ $# -gt 0 ]; do
   case "$1" in
     --peers) peers="${2:?}"; shift 2 ;;
     --blocks) blocks="${2:?}"; shift 2 ;;
     --hold) hold="${2:?}"; shift 2 ;;
     --limit) limit="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --network) network="${2:?}"; shift 2; case "$network" in regtest|main) ;; *) echo "seed-memory.sh: --network is regtest or main" >&2; exit 2 ;; esac ;;
+    -h|--help) sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "seed-memory.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 image="${LTR_IMAGE:-lataris-testnet:local}"
+# The memory the container may use: --limit, less main's proof-of-work caches (see above).
+case "$limit" in
+  *[gG]) limit_mib=$(( ${limit%[gG]} * 1024 )) ;;
+  *[mM]) limit_mib="${limit%[mM]}" ;;
+  *) echo "seed-memory.sh: --limit is like 4g or 3584m" >&2; exit 2 ;;
+esac
+allowance=0; [ "$network" != main ] || allowance=768
+eff_limit="$((limit_mib - allowance))m"
+envfile="$here/site.env"; [ "$network" != main ] || envfile="$here/site.main.env"
 load="$repo/target/debug/examples/seed_load"
 [ -x "$load" ] || { echo "seed-memory.sh: no $load: scripts/heavy.sh cargo build -p ltr-functional-tests --example seed_load" >&2; exit 2; }
 docker image inspect "$image" >/dev/null 2>&1 || { echo "seed-memory.sh: no image $image (contrib/deploy/staging/staging.sh up builds it)" >&2; exit 2; }
@@ -36,14 +54,17 @@ docker image inspect "$image" >/dev/null 2>&1 || { echo "seed-memory.sh: no imag
 work="$(mktemp -d)"; name="ltr-seed-memory-$$"
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$work"; }
 trap cleanup EXIT
-"$repo/contrib/deploy/render.sh" --env "$here/site.env" --out "$work/out" --target docker website >/dev/null
+"$repo/contrib/deploy/render.sh" --env "$envfile" --out "$work/out" --target docker website >/dev/null
 seed_toml="$work/out/website/etc/lataris/seed.toml"
+# shellcheck disable=SC2015 # A && B || C, on purpose
 grep -q '^maxconnections = 200$' "$seed_toml" && grep -q '^blockfilterindex = true$' "$seed_toml" \
   || { echo "seed-memory.sh: the rendered seed settings lack maxconnections = 200 or blockfilterindex" >&2; exit 1; }
+# The settings are main's; the node runs regtest (see above), whose table they go in.
+sed -i 's/^\[main\]$/[regtest]/' "$seed_toml"
 chmod 0644 "$seed_toml"
 p2p=47633 rpc=47632
 docker volume create "$name" >/dev/null
-docker run -d --name "$name" --network host --memory "$limit" --memory-swap "$limit" --init \
+docker run -d --name "$name" --network host --memory "$eff_limit" --memory-swap "$eff_limit" --init \
   --cap-drop ALL --security-opt no-new-privileges:true \
   -e LTR_RPCUSER=u -e LTR_RPCPASSWORD=p -v "$name:/data" -v "$seed_toml:/etc/lataris/lataris.toml:ro" \
   "$image" latarisd --network regtest --datadir /data --conf /etc/lataris/lataris.toml \
@@ -58,10 +79,11 @@ while [ "$mined" -lt "$blocks" ]; do
   cli generatetoaddress "$step" "$BURN" >/dev/null
   mined=$((mined + step))
 done
-rss() { docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = latarisd ] && sed -n "s/^\(VmRSS\|VmHWM\):[[:space:]]*\(.*\) kB/\1 \2/p" "$p/status"; done'; }
+rss() { docker exec "$name" sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = latarisd ] && sed -n "s/^\(VmRSS\|VmHWM\):[[:space:]]*\(.*\) kB/\1 \2/p" "$p/status"; done; true'; }
 mib() { awk -v k="$1" 'BEGIN { printf "%.0f", k / 1024 }'; }
 field() { awk -v f="$1" '$1 == f { print $2 }'; }
 size="$(cli getblockhash 1000 | xargs -I{} docker exec -e LTR_RPCUSER=u -e LTR_RPCPASSWORD=p "$name" lataris-cli --network regtest --rpcport "$rpc" getblock {} 0 | tr -d '\n' | wc -c)"
+echo "network $network: container limit $eff_limit ($limit less $allowance MiB of proof-of-work caches)"
 echo "seed: $blocks blocks (about $((size / 2)) bytes each), limit $limit, $(cli getblockcount | tr -d '\n') blocks"
 before="$(rss | field VmRSS)"
 echo "resident before the peers: $(mib "$before") MiB"

@@ -310,6 +310,13 @@ impl Light {
         Ok(wtxid)
     }
 
+    /// Send `tx` again, at once, to every connected peer; [`Light::broadcast_state`] follows it.
+    pub fn rebroadcast(&self, tx: Transaction) -> Result<Wtxid, LightError> {
+        let wtxid = tx.wtxid();
+        self.cmd(Cmd::Input(Input::Rebroadcast(Box::new(tx))))?;
+        Ok(wtxid)
+    }
+
     /// A broadcast's progress.
     pub fn broadcast_state(&self, wtxid: &Wtxid) -> Result<Option<BroadcastState>, LightError> {
         let w = *wtxid;

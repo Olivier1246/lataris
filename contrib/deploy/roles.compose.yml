@@ -1,4 +1,4 @@
-# The public testnet's roles, the Docker variant (contrib/deploy/README.md, "The Docker variant"): every
+# The roles of a Lataris network (main or the testnet), the Docker variant (contrib/deploy/README.md, "The Docker variant"): every
 # role is a profile of this one file. A machine runs the profiles of its roles with the settings render.sh
 # wrote for it:
 #   contrib/deploy/render.sh --target docker <machine>
@@ -32,6 +32,8 @@ x-runtime: &runtime
     context: ../..
     dockerfile: contrib/deploy/Dockerfile
     target: runtime
+    args:
+      WALLET_NETWORK: "${WALLET_NETWORK:-testnet}"
   restart: unless-stopped
   init: true
   read_only: true
@@ -351,6 +353,7 @@ services:
         WEBSITE_URL: "https://${WEBSITE_HOST}/"
         EXPLORER_URL: "https://${EXPLORER_HOST}/"
         STATUS_URL: "https://${STATUS_HOST}/status.json"
+        WALLET_NETWORK: "${WALLET_NETWORK:-testnet}"
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

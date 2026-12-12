@@ -1,31 +1,246 @@
 # Running the Lataris public services
 
-This guide is for the operator of a Lataris public testnet: the devnet network (docs/TESTNET.md) run in
-public, with seed nodes, an explorer, a faucet, a mining pool, the website and a status page. The public
-testnet at lataris.com is deployed with it, and so can anyone's: every name and address is a setting.
-Everything it uses is in `contrib/deploy/`. The main network is not deployed from this kit: it waits for
-docs/LAUNCH.md (the ADR 0011 measurement, the genesis ceremony and the release keys).
+This guide is for the operator of Lataris: the main network (docs/LAUNCH.md) and the public testnet, the devnet
+network (docs/TESTNET.md), each with seed nodes, an explorer, the browser wallet's site, a mining pool, a status
+page and, on main, the website; the testnet also has a faucet and a demo swap maker (docs/MAKER.md). Everything it
+uses is in `contrib/deploy/`; every name and address is a setting, so anyone can run it on their own servers.
 
 The project's documentation is not served by this kit: it lives in the public repository,
 https://github.com/lataris-network/lataris, where the website's documentation links point.
 
 | | |
 |---|---|
-| The one settings file | `contrib/deploy/site.env` |
+| Main's settings, the testnet's settings | `contrib/deploy/site.env`, `contrib/deploy/site.testnet.env` |
 | Rendering each machine's configuration | `contrib/deploy/render.sh` |
 | Provisioning a fresh Debian 12 server | `contrib/deploy/provision.sh` |
-| Templates (Caddy, nftables, latarisd, Prometheus, the status probe) | `contrib/deploy/templates/` |
+| Templates (Caddy, nftables, latarisd, ltr-maker, Prometheus, the status probe) | `contrib/deploy/templates/` |
 | systemd units and drop-ins | `contrib/deploy/systemd/` |
 | SSH: sshd's drop-in, the lock-out guards | `contrib/deploy/ssh/`, `contrib/deploy/ssh-guard.sh` |
 | The services' RPC credentials | `contrib/deploy/rpc-credentials.sh` |
 | The Docker variant | `contrib/deploy/roles.compose.yml`, `contrib/deploy/Dockerfile`, `contrib/deploy/docker-secrets.sh` |
-| Backups, the faucet's recovery words | `contrib/deploy/backup/`, `contrib/deploy/take-faucet-words.sh` |
-| The staging rehearsal and its smoke test | `contrib/deploy/staging/`, `scripts/staging_smoke.sh` |
+| Backups, the faucet's and the maker's recovery words | `contrib/deploy/backup/`, `contrib/deploy/take-faucet-words.sh` |
+| The staging rehearsals (regtest, and main) and their smoke test | `contrib/deploy/staging/`, `scripts/staging_smoke.sh` |
 | The language hint's country file (monthly) | `contrib/deploy/region/`, `systemd/lataris-region-refresh.*` |
 | Incident notes and the heartbeat of the status page | `contrib/deploy/status/` |
 | A relay anyone can run | `contrib/deploy/relay/relay.toml` |
 | The ADR 0011 measurement | `contrib/deploy/adr0011/` |
 | Static checks of all of it | `contrib/deploy/check.sh` |
+
+## The owner's runbook
+Step by step, from nothing to main and the testnet live. Each step ends with the check that says it worked; do not
+go on until it passes. The sections after this one are the reference for each part (the machines, the roles, secrets,
+backups, upgrades, incidents).
+
+### 0. What you decide, and what you bring
+- **The two networks share the three seed servers.** `seed1.lataris.com`, `seed2…` and `seed3…` are compiled into
+  latarisd for both networks (`crates/ltr-p2p/src/seeds.rs`): each seed server runs a node of main (P2P 47333) and
+  a node of the testnet (47433). Everything else may share those servers or not. This runbook's default is the
+  smallest set: **five servers**, each running main and, beside it, the testnet (the testnet's units, users and
+  directories carry `-testnet`, so nothing of main's is touched; `INSTANCE=testnet`, below). Native units only.
+  Using other servers for the testnet's explorer, faucet, maker, pool or status page is the alternative ("Both
+  networks, other layouts").
+- **A domain** and its DNS (`lataris.com` in the settings; change `DOMAIN` and every host name below it for another).
+- **Servers**: Debian 12, SSH as root (or a sudo user) **by key**, in three regions for the seeds (ADR 0011).
+- **Two release keys** in `contrib/release-signers` (docs/RELEASE.md, "Keys") on two maintainers' machines, and a
+  release signed by both.
+- **Values for the settings** (step 3), and the secrets you keep offline: the age key for backups, the metrics
+  password, the faucet's and the maker's recovery words (shown once, step 8).
+- **No paid service is needed.** Certificates are Let's Encrypt's; the maker's Bitcoin side is a signet node you run;
+  its Ethereum side uses public Sepolia operators.
+
+### 1. Machines and roles
+| Server (default name) | Main runs | The testnet runs beside it | Public ports |
+|---|---|---|---|
+| seed1, seed2, seed3 | a seed node | a seed node | 47333, 47433 (P2P), 443 (a redirect), 80 |
+| explorer | latarisd, `ltr-explorer`, the web wallet's site and wallet service | the same for the testnet, the faucet (+ its wallet service and miner) and the demo maker (+ its signet Bitcoin Core) | 80, 443 |
+| pool | latarisd, `ltr-pool` | the same for the testnet | miners 47350 (main), 47450 (testnet), 80, 443 |
+| website | the website, the status probe, Prometheus, Alertmanager | nothing: it is main's (the testnet's pages link to it) | 80, 443 |
+
+A starting point (not measured): 2 vCPU, 4 GB, 40 GB SSD for a seed (not burstable); the explorer server (two
+nodes, the faucet, the maker, a signet node with indexes) 4 vCPU, 8 GB, 120 GB; the pool 2 vCPU, 4 GB, 40 GB;
+the website 1 vCPU, 2 GB, 20 GB. Port 9443 (metrics) is open on every server but the website's, to `MONITOR_SOURCES`
+only. Main has **no faucet and no maker**: the render refuses both.
+
+### 2. DNS records (every host, per network)
+Create them **before** anything is deployed (each node keeps the seeds connected by name, and latarisd stops until
+every name resolves; a 300 s TTL helps). `<web>` is the website's server, `<explorer>` the explorer's, `<pool>` the
+pool's, `<seedN>` each seed's.
+
+| Name | Type | Value | Network |
+|---|---|---|---|
+| `lataris.com` | A, AAAA | `<web>` | main (the website) |
+| `www.lataris.com` | CNAME | `lataris.com` | main |
+| `status.lataris.com` | CNAME | `lataris.com` | main |
+| `explorer.lataris.com` | A, AAAA | `<explorer>` | main |
+| `wallet.lataris.com` | A, AAAA | `<explorer>` | main (the browser wallet's main build) |
+| `pool.lataris.com` | A, AAAA | `<pool>` | main |
+| `seed1.lataris.com`, `seed2.lataris.com`, `seed3.lataris.com` | A | each `<seedN>` (IPv4 only; see below) | both |
+| `testnet-explorer.lataris.com` | A, AAAA | `<explorer>` | testnet |
+| `testnet-wallet.lataris.com` | A, AAAA | `<explorer>` | testnet (the browser wallet's testnet build) |
+| `faucet.lataris.com`, `testnet-faucet.lataris.com` | A, AAAA | `<explorer>` | testnet (both names answer) |
+| `testnet-maker.lataris.com` | A, AAAA | `<explorer>` | testnet (the demo maker) |
+| `testnet-pool.lataris.com` | A, AAAA | `<pool>` | testnet |
+| `lataris.com` | CAA | `0 issue "letsencrypt.org"`, `0 issue "sectigo.com"`, `0 issuewild ";"`, `0 iodef "mailto:<ACME_EMAIL>"` | both |
+
+(The testnet's status page, `testnet-status.lataris.com`, exists only if you give it a server of its own; the
+default has none, and main's status page watches main's services and both networks' nodes.) The seeds listen for
+P2P on IPv4 only (`p2pbind = "0.0.0.0"`): give a seed an AAAA record only after changing that to `"::"` and checking
+that IPv4 peers still connect. Accounts, DNSSEC, CAA and HSTS preload: "Accounts and DNS", below.
+Check: `dig +short A seed1.lataris.com explorer.lataris.com testnet-explorer.lataris.com …` returns the right server for each.
+
+### 3. The settings
+Two files, one per network (`contrib/deploy/site.env` is main's, `contrib/deploy/site.testnet.env` the testnet's);
+`KEY=value` lines, no secrets. `render.sh` refuses a machine whose roles need an empty required value.
+
+| Setting | Where | What |
+|---|---|---|
+| `ACME_EMAIL` | both, **required** | the certificate authority's contact address |
+| `MONITOR_SOURCES` | both, **required** for monitoring | the website server's public IPv4 and IPv6 addresses (the only ones that may read the others' metrics) |
+| `POOL_ADDRESS` | both, **required** | the pool's payout address from a wallet you keep (`lt1…` on main, `tlt1…` on the testnet) |
+| `BACKUP_AGE_RECIPIENT` | both, **required** for backups | an age public key (`age-keygen` on an offline machine; its private key never goes on a server) |
+| `MACHINES` | both | which roles share a server (step 1); the testnet's items are main's servers |
+| `TESTNET_ALONGSIDE` | main | `yes`: main's firewall opens the testnet's P2P and pool ports, its Caddy imports the testnet's sites and its Prometheus scrapes its nodes |
+| `INSTANCE` | testnet | `testnet` (the default): it runs on main's servers beside main. Empty: servers of its own |
+| `MAKER_BITCOIND_URL`, `MAKER_BITCOIND_SHA256` | testnet, **required** for the maker | the Bitcoin Core release the signet node is installed from and its SHA-256, read from that release's `SHA256SUMS` after you checked it against Bitcoin Core's builder signatures (bitcoincore.org/en/download). `provision.sh` refuses a download that does not match |
+| `MAKER_ETH_RPC`, `MAKER_SWAPLOCK_ADDRESS`, `MAKER_SWAPLOCK_FROM_BLOCK`, `MAKER_SWAPLOCK_CODE_HASH` | testnet | Sepolia operators (three public ones by default, at least two that must agree), and, once SwapLock is deployed (step 9), its address, block and code hash. Empty address: the Ethereum pairs stay closed |
+| `MAKER_RATE_SATS_PER_LTR` | testnet | the demo's fixed rate |
+| `OPERATOR_CONTACT`, `ADMIN_SOURCES`, `ALERT_EMAIL_*` | both, optional | a contact shown on the services; SSH only from these addresses; alert mail |
+| `DOMAIN`, `*_HOST`, `WALLET_HOST`, `FAUCET_ALIAS_HOST` | both | every host name; the defaults are the DNS table above |
+
+Main's file has `NETWORK=main`, no `FAUCET_HOST` and no maker settings; the testnet's has `NETWORK=devnet`. Edit both;
+`contrib/deploy/check.sh` renders the shipped files with stand-ins for the required values.
+
+### 4. The release: build, sign, publish
+Docs/RELEASE.md has the details; the order is:
+```sh
+scripts/release.sh --in-image                  # the server tarball, the web builds (web/wallet is main's browser wallet,
+                                               # web/wallet-testnet the testnet's), SHA256SUMS, latest.json (docs/RELEASE.md, "Making one")
+# on each of two maintainers' offline machines (docs/RELEASE.md, "Signing"):
+ssh-keygen -Y sign -f ~/.ssh/lataris-release -n lataris-release SHA256SUMS && mv SHA256SUMS.sig "SHA256SUMS.$name.sig"
+# …the same for SHA256SUMS.macos, SHA256SUMS.android, SHA256SUMS.wallet and SHA256SUMS.wallet-testnet (namespace lataris-release),
+# and for latest.json (namespace lataris-update)
+scripts/release.sh --verify dist               # two distinct signatures required
+scripts/publish_release.sh --create            # a draft on GitHub; read it, then publish it
+```
+Check: `scripts/release.sh --verify dist` passes; the draft release on GitHub lists the files. Two things go into
+**a later release** and so want this step again: the fixed seeds (step 7) and SwapLock's address (step 9); run steps
+5–6 with the first release, then upgrade with the next (`provision.sh --release` again; "Upgrades").
+
+### 5. Render, then provision, in this order
+On your machine, in a checkout of the commit being released:
+```sh
+contrib/deploy/render.sh --env contrib/deploy/site.env --out contrib/deploy/out-main
+contrib/deploy/render.sh --env contrib/deploy/site.testnet.env --out contrib/deploy/out-testnet
+```
+Each machine gets `out-main/<machine>/` and `out-testnet/<machine>/`; nothing in them is secret. Copy the
+checkout (`contrib/deploy`, `scripts/release.sh`, `scripts/status_probe.py`, `contrib/release-signers`), the
+release directory and the metrics password (`openssl rand -hex 24`, the same on every server) to each server and run
+there as root, in an SSH session logged in with a key (a second session must check a key login before the first
+closes). Order matters: **main on every server first** (it sets the server up: packages, firewall, SSH, Caddy), the
+**testnet after it on the same server**.
+
+| Order | Server | Main | Then the testnet |
+|---|---|---|---|
+| 1 | seed1, seed2, seed3 | `provision.sh --rendered out-main/seedN --release R --metrics-password-file PW` | `provision.sh --rendered out-testnet/seedN --release R` |
+| 2 | explorer | `… out-main/explorer …` | `… out-testnet/explorer …` (its faucet words and the maker's: step 8) |
+| 3 | pool | `… out-main/pool …` | `… out-testnet/pool …` |
+| 4 | website | `… out-main/website …` (status last: it scrapes the others) | nothing |
+
+`R` is the same release directory for both. Shred the password file when the server is done. A step that fails is run
+again after the fix: `provision.sh` brings a server to the rendered state, and never overwrites words not yet taken
+offline. What `provision.sh` does, in order, is under "Deploying, in order".
+Check, per server: `systemctl status lataris-node caddy sshguard` (`lataris-testnet-node` beside it for the
+testnet); `lataris-cli --network main getblockcount` answers `0` and `getblockhash 0` is
+`83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06` (`--network devnet` for the testnet, its own genesis);
+`nc -vz seed1.lataris.com 47333` and `47433` connect; `curl -sI https://explorer.lataris.com` and
+`https://testnet-explorer.lataris.com` answer with HSTS; `https://wallet.lataris.com/` and
+`https://testnet-wallet.lataris.com/` load. With `contrib/deploy/check.sh` passing before you started (static
+checks of everything rendered), and the staging rehearsals below passing, a failure here is the servers' or the DNS's.
+
+### 6. First blocks on main (mining from genesis)
+Main's genesis is fixed in code (docs/LAUNCH.md); no node accepts a main block before 2026-12-14T22:00:01Z (block 1
+must come after the genesis time, 2026-12-15T00:00:00Z, and at most two hours ahead of a node's clock), and the first
+4,320 blocks pay no subsidy, so the first hours are for the stale-rate and the network, not for coins. Mine from a
+machine that holds main's wallet address (create it with the desktop app or `ltr-wallet-cli`), against a main node
+(a seed's own is fine, over SSH, or any synced main node):
+```sh
+ltr-miner --network main --address lt1… --threads 4          # solo: blocks pay lt1…
+ltr-miner --network main --pool pool.lataris.com:47350 --user lt1… --worker rig1   # or through the pool
+```
+`ltr-miner` runs the fast mode when it has 2.1 GB to spare (`--mode light` otherwise, slower). A new block at least every
+few minutes at first, then one a minute. Until the first block the status page's "no new block" alert fires: that is
+correct. Check: `lataris-cli --network main getblockcount` rises on every seed and on the explorer's node;
+`https://explorer.lataris.com/api/health` says `"ok": true` with the same height; the pool's `https://pool.lataris.com/stats`
+counts shares; the status page lists every service up.
+
+### 7. Fixed seeds from the servers' addresses
+Once the seed servers' addresses are stable and the DNS names point at them, print the fixed seeds for the release:
+```sh
+contrib/deploy/fixed-seeds.sh --network main --env contrib/deploy/site.env       # the match arm for Network::Main
+contrib/deploy/fixed-seeds.sh --network testnet --env contrib/deploy/site.testnet.env
+```
+Paste both arms into `fixed_seeds` in `crates/ltr-p2p/src/seeds.rs` (its test holds each entry to a public address on
+the network's P2P port), commit, build, sign and publish a new release (step 4), then upgrade every server
+(`provision.sh --release R2`, same order as step 5). Compiled-in addresses cannot move without a release, so do this
+only when the servers will keep their addresses; run it again if a seed moves.
+Check: `cargo test -p ltr-p2p seeds` passes (each entry is a public address on the network's P2P port); a fresh node of
+the new release, with its DNS seed lookups failing, still connects (`lataris-cli --network main getpeerinfo`).
+
+### 8. The testnet's faucet and the demo swap maker
+`provision.sh` on the explorer server created two wallets and left two files only root can read: the faucet's 24 words
+(`/root/lataris-testnet-faucet-recovery.json`) and the demo maker's inventory words
+(`/root/lataris-testnet-maker-recovery.json`; they derive its Bitcoin and its Ethereum keys). Take each **offline**
+and shred the file, in an interactive session (`ssh -t`):
+```sh
+lataris-testnet-take-faucet-words                                          # the faucet's words, once; type SHRED
+lataris-testnet-take-faucet-words /root/lataris-testnet-maker-recovery.json  # the maker's
+```
+(On servers of their own, without `-testnet`.) The demo maker also needs coins: Bitcoin signet coins at the maker's
+signet wallet (`bitcoin-cli -conf=/etc/lataris-testnet/bitcoin.conf -datadir=/var/lib/lataris-testnet-bitcoind getnewaddress`,
+from a signet faucet) and testnet LTR at its first receive address (the faucet, or mining to it); for the Ethereum pairs
+(after step 9) Sepolia ETH and Circle's Sepolia USDC at the address `ltr-maker eth-address` printed during provisioning.
+It quotes only once both its nodes are synced (the signet node needs hours the first time).
+**The maker list.** Provisioning also wrote `/root/lataris-testnet-maker-entry.json`: the maker's entry
+(name, URL, identity key hash, pairs). Copy it into `contrib/makers/devnet.json` (`"makers": [ … ]`), commit, and
+release again (step 4): the wallets read the list built into the release. docs/MAKER.md, "The maker list", has the
+signing step for the signed copy.
+Check: `curl -s https://testnet-maker.lataris.com/v1/info` names the maker and its pairs; `curl -s -H 'Content-Type: application/json' --data '{"direction":"sell_ltr_for_btc","amount_c1":100000000}' https://testnet-maker.lataris.com/v1/quote` returns signed terms;
+`https://faucet.lataris.com/` pays a claim.
+
+### 9. SwapLock (the Ethereum side of the swaps)
+Deploying costs a little Sepolia ETH for gas and needs Foundry; the key is given to `forge`, never written anywhere
+(`contracts/evm/README.md`, "Deploying"):
+```sh
+cd contracts/evm
+forge script script/DeploySwapLock.s.sol --rpc-url <a Sepolia JSON-RPC URL> --account <keystore name> --broadcast
+```
+It prints `chain_id`, `contract`, `code_hash` and `from_block`. Check the code on two independent operators
+(`cast code <contract> --rpc-url <url> | cast keccak` equals `code_hash` on both). Then:
+1. `crates/ltr-swap/src/eth/release.rs`: in `pin(EvmNetwork::Sepolia)` set `deployed: Some((address, from_block))`
+   (the wallets show the Ethereum pairs only once the release pins an address; `SEPOLIA_CODE_HASH` is the script's default caps'
+   hash, which `contracts/evm/test/DeploySwapLock.t.sol` checks: other caps need that changed too).
+2. `contrib/deploy/site.testnet.env`: `MAKER_SWAPLOCK_ADDRESS`, `MAKER_SWAPLOCK_FROM_BLOCK` (and `MAKER_SWAPLOCK_CODE_HASH`,
+   which `check.sh` holds equal to `release.rs`'s).
+3. Build, sign and publish the release (step 4), render the testnet again and provision the explorer server again
+   (`out-testnet/explorer`, the new release): the maker now trades ETH and USDC.
+Check: `curl -s https://testnet-maker.lataris.com/v1/evm/info` lists the Ethereum pairs; the desktop wallet shows them.
+Main's SwapLock is a separate deployment with caps you choose (no defaults); it has no pin yet, and no kit setting
+(there is no demo maker on main).
+
+### 10. After every change
+`contrib/deploy/check.sh` (static checks of everything the kit renders, with Docker), then the rehearsals ("Staging"):
+`contrib/deploy/staging/staging.sh up` and `scripts/staging_smoke.sh` for the testnet's code paths on regtest, and
+`staging.sh --main up` and `scripts/staging_smoke.sh --network main` for main's real parameters. The lists of "Checks
+after each step" above are the live ones; "Monitoring and alerts" says what Prometheus watches.
+
+### Both networks, other layouts
+- **Servers of their own for the testnet** (not main's): set `INSTANCE=` (empty) in `site.testnet.env`, list the
+  roles you want on them, and leave the seeds out (their names are main's); the testnet's nodes find the seeds by
+  name. Such a server has its own firewall, Caddy and, with the status role, status page
+  (`testnet-status.lataris.com`). Native or the Docker variant.
+- **One network only**: render only that file. The Docker variant (below) is one network per server.
+- **Main alone before the testnet**: `TESTNET_ALONGSIDE=no` in `site.env` (the default); set it to `yes` and
+  provision main again when the testnet joins.
 
 ## What the operator provides
 Nothing below can be done from the repository; each item blocks the step named.
@@ -45,14 +260,14 @@ Nothing below can be done from the repository; each item blocks the step named.
 | Optional: `ADMIN_SOURCES`, `OPERATOR_CONTACT`, `ALERT_EMAIL_*` and an SMTP password | SSH from known addresses only; a contact on the faucet and explorer; alert mail | nothing |
 
 ### The machines
-`MACHINES` in site.env says which roles share a machine. The default:
+`MACHINES` in the settings file says which roles share a machine. The default for a network of its own (the runbook, step 1, has the two networks together):
 
 | Machine | Roles | Public ports | A starting point (not measured) |
 |---|---|---|---|
-| seed1, seed2, seed3 | one seed each | P2P 47433, HTTPS 443 (a redirect), 80 | 2 vCPU, 4 GB, 40 GB SSD; not burstable (ADR 0011) |
+| seed1, seed2, seed3 | one seed each (a node of main, 47333, and of the testnet, 47433) | P2P 47333 and 47433, HTTPS 443 (a redirect), 80 | 2 vCPU, 4 GB, 40 GB SSD; not burstable (ADR 0011) |
 | explorer | latarisd + ltr-explorer, which also serves the web wallet's site and the wallet service | 80, 443 | 2 vCPU, 4 GB, 40 GB |
-| faucet | latarisd + ltr-walletd + ltr-faucet + a miner paying the faucet | 80, 443 | 2 vCPU, 4 GB, 40 GB |
-| pool | latarisd + ltr-pool | miners 47450, 80, 443 | 2 vCPU, 4 GB, 40 GB |
+| faucet (testnet only) | latarisd + ltr-walletd + ltr-faucet + a miner paying the faucet; with the role `maker`, the demo swap maker and its signet Bitcoin Core | 80, 443 | 2 vCPU, 4 GB, 40 GB (8 GB and 120 GB with the maker) |
+| pool | latarisd + ltr-pool | miners 47350 (main), 47450 (testnet), 80, 443 | 2 vCPU, 4 GB, 40 GB |
 | website | the website, the status probe, Prometheus, Alertmanager | 80, 443 | 1 vCPU, 2 GB, 20 GB |
 
 Port 9443 (metrics) is open on every machine but the status one, to `MONITOR_SOURCES` only. SSH (`SSH_PORT`)
@@ -85,21 +300,16 @@ their own servers, and get certificates for them. Secure the accounts before the
   `Expires` date at most a year ahead. Renew it every year in a release; `check.sh` fails once it has passed.
 
 ## DNS records
-Create every record **before** deploying anything: each node keeps the seeds connected by name
-(`addnode` in its `lataris.toml`), and latarisd stops at start when such a name does not resolve
-(systemd then restarts it every 5 seconds until it does). A short TTL (300 s) helps while deploying.
-
-| Name | Type | Value |
-|---|---|---|
-| `lataris.com` | A, AAAA | the website machine |
-| `www.lataris.com` | CNAME | `lataris.com` |
-| `status.lataris.com` | CNAME | `lataris.com` (the same machine by default) |
-| `explorer.lataris.com` | A, AAAA | the explorer machine |
-| `wallet.lataris.com` (`WALLET_HOST`) | A, AAAA | the explorer machine too: Caddy serves the web wallet's page and, on the same origin, the wallet service (`/api/wallet/v1/…`) and the region hint (`/api/region`) |
-| `faucet.lataris.com` | A, AAAA | the faucet machine |
-| `pool.lataris.com` | A, AAAA | the pool machine |
-| `seed1.lataris.com`, `seed2…`, `seed3…` | A, AAAA | each seed. These three names are the DNS seeds compiled into latarisd for main and the testnet (`crates/ltr-p2p/src/seeds.rs`): every node of either network looks them up when it knows few peers and dials its own network's port (main 47333, testnet 47433), so each must point at a seed that is up, or at nothing. `contrib/deploy/fixed-seeds.sh --network main` (or `testnet`) prints the fixed seeds for a release from them |
-| `lataris.com` | CAA | `0 issue "letsencrypt.org"`, `0 issue "sectigo.com"` (Caddy falls back to ZeroSSL, whose certificates Sectigo issues), `0 issuewild ";"`, `0 iodef "mailto:<ACME_EMAIL>"` |
+The runbook's step 2 lists every host of both networks. The rules behind it: create every record **before**
+deploying anything (each node keeps the seeds connected by name, `addnode` in its `lataris.toml`, and latarisd stops
+at start when such a name does not resolve; systemd then restarts it every 5 seconds until it does); a short TTL
+(300 s) helps while deploying. The three seed names are the DNS seeds compiled into latarisd for main and the
+testnet (`crates/ltr-p2p/src/seeds.rs`): every node of either network looks them up when it knows few peers and
+dials its own network's port (main 47333, testnet 47433), so each must point at a seed that is up, or at
+nothing. `contrib/deploy/fixed-seeds.sh --network main` (or `testnet`) prints the fixed seeds for a release from
+them. The web wallet's name is `WALLET_HOST` (left out: `wallet.<DOMAIN>` on main, `testnet-wallet.<DOMAIN>` on the
+testnet): Caddy serves the wallet's page and, on the same origin, the wallet service (`/api/wallet/v1/…`) and the
+region hint (`/api/region`) from the explorer machine.
 
 A seed listens for P2P on IPv4 only (`p2pbind = "0.0.0.0"` in its rendered `lataris.toml`); give its name an
 AAAA record only after changing that to `"::"` and checking that IPv4 peers still connect.
@@ -107,14 +317,16 @@ AAAA record only after changing that to `"::"` and checking that IPv4 peers stil
 ## Rendering
 On the operator's machine, in a checkout of the repository at the commit being deployed:
 ```sh
-$EDITOR contrib/deploy/site.env                 # the REQUIRED lines, and the OPTIONAL ones wanted
-contrib/deploy/render.sh                        # every machine, native; or name machines: render.sh seed1 explorer
+$EDITOR contrib/deploy/site.env                 # main's REQUIRED lines, and the OPTIONAL ones wanted
+$EDITOR contrib/deploy/site.testnet.env         # the testnet's
+contrib/deploy/render.sh --env contrib/deploy/site.env --out contrib/deploy/out-main       # every machine, native; or name machines
+contrib/deploy/render.sh --env contrib/deploy/site.testnet.env --out contrib/deploy/out-testnet
 contrib/deploy/check.sh                         # optional: checks what the kit renders, with Docker
 ```
 `render.sh` refuses empty required values that a machine needs, a host name that is not one, an address
-list item that is not an address, the main network, a role on two machines, and any key site.env does not
+list item that is not an address, a faucet or a maker on main, the testnet on main's machines with the Docker variant, a role on two machines, and any key the settings do not
 document (each key is exported to the programs it runs, so a stray `PATH` or `LD_PRELOAD` never is). Each machine gets
-`contrib/deploy/out/<machine>/` (ignored by git): `etc/caddy/Caddyfile`, `etc/nftables.conf`, `etc/lataris/…`
+`contrib/deploy/out/<machine>/` (or under `--out`; ignored by git): `etc/caddy/Caddyfile`, `etc/nftables.conf`, `etc/lataris/…`
 (latarisd's settings, the explorer's, faucet's and pool's environment files, the probe's targets),
 `etc/prometheus/…` on the status machine, plus `roles` and `machine.env`, which `provision.sh` reads. Nothing
 in it is secret. Change site.env or a template, render again and provision again: the rendered files say so
@@ -123,7 +335,8 @@ at the top, and edits made on a server are overwritten.
 ## Deploying, in order
 For each machine: copy the checkout (or at least `contrib/deploy`, `scripts/release.sh`,
 `scripts/status_probe.py` and `contrib/release-signers`), its rendered directory, the release (the server
-tarball, `SHA256SUMS` and its signatures) and the metrics password to the server, then run as root, in an
+tarball, `SHA256SUMS` and its signatures, and for the website machine `latest.json` with its
+`latest.json.<name>.sig` files) and the metrics password to the server, then run as root, in an
 SSH session logged in **with a key**:
 ```sh
 contrib/deploy/provision.sh --rendered out/<machine> --release ~/release-<version> \
@@ -147,7 +360,7 @@ shred -u ~/metrics.password
    sessions) and sshguard ("SSH");
 6. automatic security updates (Debian security and Caddy; no automatic reboot), journald limits (1 GiB,
    four weeks), time sync (chrony);
-7. the system users (`lataris`, `lataris-explorer`, `lataris-faucet`, `lataris-pool`, `lataris-status`);
+7. the system users (`lataris`, `lataris-explorer`, `lataris-faucet`, `lataris-pool`, `lataris-status`, and on the testnet `lataris-maker` and `lataris-bitcoind`; with `INSTANCE=testnet` each carries `-testnet`: `lataris-testnet-faucet`…);
 8. the release: `scripts/release.sh --verify` (at least two distinct signatures from
    `contrib/release-signers`), then unpacked under `/opt/lataris/<release>`, `/opt/lataris/current` pointing
    at it, links in `/usr/local/bin`, the web builds linked from `/usr/local/share/lataris` and
@@ -160,6 +373,16 @@ shred -u ~/metrics.password
     them offline and shred the file, repeated on every run while the file is there ("Backups"). That file is
     never overwritten: if the wallet service has no wallet loaded while the file holds words, the run stops
     and leaves it as it is (the words may be the only copy).
+
+The testnet on main's servers (`INSTANCE=testnet`) is provisioned **after** main on the same server and does
+only what is its own: its users, release links, configuration, units, Caddy sites (a file in `/etc/caddy/conf.d`,
+which main's Caddyfile imports; Caddy is reloaded, not restarted) and, with the maker role, the signet Bitcoin
+Core (a release the operator pins by SHA-256: nothing of a download that does not match is unpacked) and the
+maker's seed. It leaves the packages, firewall, SSH, journald, time sync, node exporter and Prometheus as main
+made them, and stops if main's firewall does not open its ports (`TESTNET_ALONGSIDE=yes`). Units, users and
+directories of the instance are named `lataris-testnet-…`, `/etc/lataris-testnet`, `/var/lib/lataris-testnet…`;
+the examples below use the plain names (main, or a testnet of its own) and the testnet's `--network devnet` and
+ports: for main say `--network main` and 47333.
 
 Before closing the session, open a second one to check that a key login works. Running `provision.sh`
 again is safe and brings the machine to the rendered state. `--skip-release` applies configuration only.
@@ -196,15 +419,17 @@ curl -sI https://explorer.lataris.com/ | grep -i -e strict-transport -e content-
 curl -sN https://explorer.lataris.com/api/events         # ": keep-alive" every 15 s, "event: block" on a new block
 ```
 ```sh
-curl -s https://wallet.lataris.com/api/wallet/v1/tip     # network, genesis, height, "caught_up": true
-curl -s https://wallet.lataris.com/api/wallet/v1/fees    # floor, fast, normal, slow
-curl -s https://wallet.lataris.com/api/region            # {"language": null} from a private address; a code elsewhere
-curl -sI https://wallet.lataris.com/ | grep -i -e content-security -e permissions-policy   # camera=(self): this site only
+curl -s https://testnet-wallet.lataris.com/api/wallet/v1/tip     # network, genesis, height, "caught_up": true
+curl -s https://testnet-wallet.lataris.com/api/wallet/v1/fees    # floor, fast, normal, slow
+curl -s https://testnet-wallet.lataris.com/api/region            # {"language": null} from a private address; a code elsewhere
+curl -sI https://testnet-wallet.lataris.com/ | grep -i -e content-security -e permissions-policy   # camera=(self): this site only
 curl -sI https://explorer.lataris.com/ | grep -i permissions-policy                       # camera=()
 systemctl list-timers lataris-region-refresh.timer       # the country file, monthly
 ```
-`wallet.lataris.com` is `apps/wallet-web` built with the browser backend (`VITE_WALLET_BACKEND=browser`, its
-`dist-browser/`), which the release carries as `web/wallet`; `provision.sh` links it as `/srv/lataris/wallet`.
+`testnet-wallet.lataris.com` is `apps/wallet-web` built with the browser backend for the testnet
+(`VITE_WALLET_BACKEND=browser`, its `dist-browser/`), which the release carries as `web/wallet-testnet`; the main
+network's build is `web/wallet` (`wallet.lataris.com`). `provision.sh` links the build of the network it deploys
+as `/srv/lataris/wallet`, and installs the signatures of that build's sums (`SHA256SUMS.wallet-testnet.<name>.sig`).
 It is a static site with a page policy of its own (`templates/caddy/sites/wallet.caddy`: scripts from itself
 and wasm only, Trusted Types, no framing, the camera allowed for this origin alone, to scan a QR code), and
 the explorer's wallet service on the same origin, so there is no CORS. **Nothing on this site is logged**:
@@ -254,6 +479,8 @@ mine to its address or send it coins (`/api/status` shows an address); the `Fauc
 curl -sI https://lataris.com/ | grep -i -e content-security-policy -e strict-transport   # connect-src names status. and explorer.; HSTS with preload
 curl -sI https://www.lataris.com/why                                # 301 to https://lataris.com/why
 curl -s -D - https://lataris.com/.well-known/security.txt           # 200, text/plain, Contact and Expires
+curl -sI https://lataris.com/latest.json                             # 200, application/json, Cache-Control: no-cache
+curl -sI https://lataris.com/latest.json.<name>.sig                  # 200, text/plain, no-cache (one per signing maintainer)
 curl -s https://status.lataris.com/status.json                       # "overall": "up" once everything is
 curl -sI -H 'Origin: https://lataris.com' https://status.lataris.com/status.json | grep -i access-control   # the website's origin
 systemctl list-timers lataris-status-probe.timer                     # every minute
@@ -393,6 +620,17 @@ is an open port. The desktop app has the same setting as a switch ("Accept incom
 port-forwarding steps).
 
 ## Staging: the rehearsal on one machine
+Two rehearsals. `staging.sh up` rehearses the testnet's code paths on regtest (below). `staging.sh --main up` rehearses
+**main on its real parameters** (`staging/site.main.env`: its genesis, ports and rules; its own Compose project
+`lataris-staging-main`, output `staging/out-main`, image tag `local-main`): the services come up and
+`scripts/staging_smoke.sh --network main` checks them: block 0 is main's published genesis hash, the explorer is synced at
+height 0, the web wallet's page and its service's tip name main and that genesis, the pool answers, the status page
+lists every service up and none for a faucet, and no faucet or maker site exists. **No block is mined on main's
+rehearsal, and no override makes it possible**: main's blocks must carry real RandomX-LTR work and a time after the
+genesis (2026-12-15, accepted from 2026-12-14T22:00:01Z), and a switch that eased either would have to live in the
+node's consensus code, which no build may carry. What needs a chain (a claim, a payment, a pool share, the wallet's
+history, the demo maker's quote) runs on the regtest rehearsal, the same kit code with another network name. The
+rehearsal's nodes never look up the real seeds (`noseeds`, rendered when `ACME_CA=internal`).
 `contrib/deploy/staging/` runs every role of the Docker variant on one machine, on **regtest** (blocks on
 demand), with Caddy's own CA and `*.lataris.test` names. Its secrets are drawn by the same
 `docker-secrets.sh`, with the services' RPC users and roles (explorer `read`, pool `mining`, walletd `wallet`,
@@ -413,7 +651,10 @@ machine's profiles as `--profile` flags, so a `--profile tools` (the smoke test'
 adds to them: given alone, it would replace `COMPOSE_PROFILES`, and the project would not load (the user's
 node depends on the seed). `down` also removes whatever still carries the project's label (a container a
 stopped smoke test left, a rehearsal whose output is gone), checks that nothing is left, and can run again.
-The smoke test's steps, each PASS or FAIL with the reason: the chain set up (110 blocks to the faucet);
+The regtest rehearsal also runs the demo swap maker (profile `maker`: `ltr-maker` and a regtest Bitcoin Core, built
+from the release the Dockerfile pins by SHA-256): the smoke test's `maker` step fetches `/v1/info` and a signed quote over
+HTTPS, and sees a quote below the maker's minimum refused. A whole swap needs a taker's wallet and mined chains on both
+sides; `scripts/swap-e2e.sh` runs one. The smoke test's steps, each PASS or FAIL with the reason: the chain set up (110 blocks to the faucet);
 the website over HTTPS (HSTS with preload, its CSP naming the status host, `/status`, `www` redirecting,
 `security.txt` as plain text); the explorer synced, a block arriving as a server-sent event, its rate limit
 counted per client (this machine refused, a second client not, a forged `X-Forwarded-For` no help); a
@@ -433,7 +674,8 @@ listens on 127.0.0.1:443 and :80 (`STAGING_HTTPS_PORT`, `STAGING_HTTP_PORT`).
 
 The rehearsal also runs on GitHub's runners, weekly, on `v*` tags and by hand
 (`.github/workflows/rehearsal.yml`, job `staging`): `staging.sh up`, the smoke test with every step, `down`, then
-the seed memory test (`seed-memory.sh` against the image `up` built, after `cargo build -p ltr-functional-tests
+the seed memory test (`seed-memory.sh` against the image `up` built (and in the job `staging-main`, the main rehearsal and the same test with
+main's seed settings and 768 MiB of its proof-of-work caches taken from the limit: `seed-memory.sh --network main`), after `cargo build -p ltr-functional-tests
 --example seed_load`). A failed run keeps the container logs and the three scripts' output as the `staging-logs`
 artifact.
 
@@ -536,7 +778,13 @@ Caddy's standard build has no request rate limiting. What bounds each service:
 
 ## Upgrades
 - **A new release**: download it, then on each machine `provision.sh --rendered … --release <new>`. It verifies
-  the release, unpacks it beside the old one, switches `/opt/lataris/current` and restarts the services.
+  the release, unpacks it beside the old one, switches `/opt/lataris/current` and restarts the services. **Upload
+  `latest.json` and its signature files** (`latest.json.<name>.sig`, one per maintainer who signed, at least two:
+  docs/RELEASE.md, "Signing") with the release to the website machine: provision.sh installs them at the
+  website's root (`https://lataris.com/latest.json`, which the desktop apps read once a day), and says so, with
+  a warning when fewer than two signature files came. They are not in the tarball: the signatures are made
+  offline, after the build. Without them the apps' update notice stays off. The release's Android APKs are not
+  served from here: they are files of the GitHub release (the website's Download page links them).
   Seeds one at a time, then the explorer, faucet, pool. **Rollback**:
   `ln -sfn /opt/lataris/<old> /opt/lataris/current && systemctl restart 'lataris-*'`.
 - **Configuration**: change site.env or a template, render, `provision.sh --skip-release`.
@@ -795,8 +1043,8 @@ What it does not cover:
     appears on a command line.
 
 ## Checking the kit
-`contrib/deploy/check.sh` changes nothing and deploys nothing. It renders every machine of site.env
-(stand-ins for the operator's values) for both variants and the staging rehearsal, then runs: `caddy
+`contrib/deploy/check.sh` changes nothing and deploys nothing. It renders every machine of both networks' settings
+(stand-ins for the operator's values) for both variants, the testnet on main's machines, and both staging rehearsals, then runs: `caddy
 validate` on every Caddyfile, `promtool check config` and `promtool test rules` (the alert rules fire and
 stay quiet where they should), `amtool check-config` with and without mail, `nft -c` on every firewall (in a
 user namespace), `systemd-analyze verify` on every unit and drop-in (stand-in programs) and `systemd-analyze
@@ -815,7 +1063,9 @@ refused) and the repository pin; the recovery words never overwritten; `lataris-
 with absolute, `..`, link, device and second-directory entries, and entries hidden behind a damaged block; `render.sh` refusing an unknown setting;
 every public image pinned by digest; the single-host kit's RPC users (`rpc-init`); the desktop release
 workflow (only `v*` tags, the `release` Environment, no cached `target/`, no secret in `$GITHUB_ENV`, the
-signing tool pinned by checksum, actionlint); and, when a built `lataris-cli` has the `rpcauth` command, that
+signing tool pinned by checksum, actionlint) and the Android one (the four signing secrets required, the keystore written
+late and deleted, release-mode APK checks); `/latest.json` and its `.sig` files served by Caddy itself with their
+content types and `no-cache`, and provision.sh's installing them at the website's root; and, when a built `lataris-cli` has the `rpcauth` command, that
 it computes the same hash as `rpc-credentials.sh` and that `rpc-init`'s users match their passwords.
 
 It also checks the wallet service's pieces: the `wallet.` site (its policy, the camera allowed there and
@@ -825,6 +1075,14 @@ only `broadcast.rs` sends), the seed's `nofile` limits, the region refresh (agai
 download replaces the file by a rename, a bad one leaves it) and its unit and timer, the incident tool, the
 heartbeat (it pings only while the status file is fresh, and the URL is never on a command line), and the
 README's DNS list and relay section.
+
+For both networks it also checks that the ports are `crates/ltr-primitives/src/network.rs`'s, that main renders no
+trace of the testnet, the faucet or the maker, that the testnet's hosts take `testnet-`, that an instance's files hold no
+plain name and share no unit or user with main's, that main's Caddy accepts the instance's sites (and an empty
+`conf.d`), that main's firewall opens the testnet's ports only with `TESTNET_ALONGSIDE=yes`, that the maker's settings
+are the demo's (and Sepolia's once SwapLock is set), that the maker's SwapLock code hash is the release's pin, that
+every host name of both settings files is in this README's DNS list, and that the refusals (a faucet or a maker on main,
+a Docker instance, a missing Bitcoin Core pin) hold.
 
 What it cannot check without servers: `provision.sh` on a Debian 12 machine (it is checked by shellcheck,
 and its parts by the tests above), certificates being obtained, and the images and containers running (the

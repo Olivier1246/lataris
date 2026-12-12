@@ -127,7 +127,7 @@ struct Args {
     /// checked.
     #[arg(long)]
     allow_weak_kdf: bool,
-    /// Swaps (docs/SWAPS.md, testnet and regtest only): an Esplora server to read Bitcoin from
+    /// Swaps (docs/SWAPS.md): an Esplora server to read Bitcoin from
     /// (repeat; at least two of independent operators, checked against each other).
     #[arg(
         long = "swap-esplora",

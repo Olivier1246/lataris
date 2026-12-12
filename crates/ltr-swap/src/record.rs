@@ -4,6 +4,7 @@
 
 use crate::btc::tx::{OutPoint, Tx};
 use crate::error::{Result, SwapError};
+use crate::lataris::bump::LtrFees;
 use crate::lataris::{LtrOutPoint, RawLtrTx};
 use crate::terms::{Signed, Terms};
 
@@ -179,6 +180,10 @@ pub struct SwapRecord {
     /// what it holds, so a step that read an older record never overwrites a newer one.
     #[serde(default)]
     pub version: u64,
+    /// The fees of its Lataris transactions: what is followed until it confirms, and every
+    /// rebroadcast, replacement and child ([`crate::lataris::bump`]).
+    #[serde(default)]
+    pub ltr_fees: LtrFees,
 }
 
 impl SwapRecord {

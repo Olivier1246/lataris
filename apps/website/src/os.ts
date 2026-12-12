@@ -1,10 +1,10 @@
-// The visitor's system, read from what the browser says about itself. A phone is told apart first, because
-// an Android phone calls itself Linux and an iPad can call itself a Mac.
+// The visitor's system, read from what the browser says about itself. Android and the other phones are told
+// apart first, because an Android phone calls itself Linux and an iPad can call itself a Mac.
 import { useEffect, useState } from "react";
 import type { Os } from "./release";
 
-/** A system the page marks as the visitor's; "phone" is a phone or tablet; null is a system it has no app
- * for, or none the browser names. */
+/** A system the page marks as the visitor's; "phone" is a phone or tablet that is not an Android one; null is
+ * a system it has no app for, or none the browser names. */
 export type Detected = Os | "phone" | null;
 
 /** The parts of `navigator` that name the system. */
@@ -20,7 +20,8 @@ export interface Agent {
 export function detectOs(a: Agent): Detected {
   const ua = a.userAgent;
   const platform = a.platform;
-  if (a.mobile === true || /Android|iPhone|iPad|iPod|Mobi/i.test(ua)) return "phone";
+  if (/Android/i.test(ua)) return "android";
+  if (a.mobile === true || /iPhone|iPad|iPod|Mobi/i.test(ua)) return "phone";
   // An iPad asks for the desktop site and says Mac: only a Mac with a touch screen gives it away.
   if (/Mac/i.test(platform) && (a.maxTouchPoints ?? 0) > 1) return "phone";
   if (/CrOS/i.test(ua)) return null;

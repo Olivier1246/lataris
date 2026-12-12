@@ -1213,3 +1213,203 @@ fn the_testnet_quotes_from_genesis() {
     let r = maker.maker_quote(Direction::SellLtrForBtc, LTR, SATS, 60);
     assert!(r.is_ok(), "{:?}", r.map(|_| ()));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fees of the Lataris side (`lataris::bump`).
+// ---------------------------------------------------------------------------------------------
+
+use crate::lataris::bump::{BumpAction, LtrBump, LtrTxKind};
+
+fn ltr_bumps(store: &MemStore, id: &[u8; 16]) -> Vec<LtrBump> {
+    store.get_sync(id).ltr_fees.bumps
+}
+
+fn actions(b: &[LtrBump]) -> Vec<(LtrTxKind, BumpAction)> {
+    b.iter().map(|b| (b.kind, b.action)).collect()
+}
+
+/// Step the taker after each of up to `blocks` blocks `secs` apart until it reaches `want`.
+fn taker_until(w: &World, id: &[u8; 16], secs: u64, blocks: u32, want: State) -> State {
+    let mut state = w.taker_state(id);
+    for _ in 0..blocks {
+        if state == want {
+            break;
+        }
+        w.advance(secs);
+        state = w.taker_state(id);
+    }
+    state
+}
+
+/// A claim of the maker's LTR priced before a fee spike is sent again, then replaced at a higher
+/// fee, and confirms well before T2, when the maker's refund (and so both coins for the maker)
+/// would open.
+#[test]
+fn a_stuck_ltr_claim_is_replaced_and_confirms_before_t2() {
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.deposit(&id, 150_000);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.btc.mine(1).unwrap();
+    assert_eq!(w.maker_state(&id), State::Locked);
+    w.ltr.mine(1).unwrap();
+    assert_eq!(w.taker_state(&id), State::Claiming);
+    // A fee spike: miners take nothing under 3 units per byte, and the wallets' rate follows.
+    w.ltr.set_mining_floor(3).unwrap();
+    w.ltr.set_fee_rate(3).unwrap();
+    let t2 = w.terms(&id).t2;
+    assert_eq!(taker_until(&w, &id, 600, 40, State::Done), State::Done);
+    assert!(w.ltr.tip().unwrap().mtp < t2, "confirmed before T2");
+    let rec = w.taker_store.get_sync(&id);
+    let b = &rec.ltr_fees.bumps;
+    assert_eq!(
+        actions(b),
+        vec![
+            (LtrTxKind::Claim, BumpAction::Rebroadcast),
+            (LtrTxKind::Claim, BumpAction::Replaced)
+        ]
+    );
+    assert!(b[1].fee >= 2 * b[1].fee_before, "{:?}", b[1]);
+    assert_eq!(b[1].from_wallet, 0, "paid from the claimed coins");
+    assert_eq!(b[1].replaces, Some(b[0].txid));
+    assert_eq!(rec.claim.unwrap().txid().unwrap(), b[1].txid);
+    // The maker reads x from the replacement and claims its Bitcoin.
+    assert_eq!(w.maker_state(&id), State::Claiming);
+}
+
+/// The taker's LTR refund at T1, stuck in a fee spike while the wallet is locked: the swap's own
+/// key (kept for open swaps) signs the replacement, which confirms before T1 + R.
+#[test]
+fn a_stuck_ltr_refund_is_replaced_while_locked_and_confirms_before_t1_plus_r() {
+    let w = world();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.ltr.mine(1).unwrap();
+    w.taker.set_locked(true);
+    w.ltr.set_mining_floor(3).unwrap();
+    let t1 = w.terms(&id).t1;
+    w.pass(t1);
+    assert_eq!(w.taker_state(&id), State::Refunding);
+    w.ltr.set_fee_rate(3).unwrap();
+    assert_eq!(
+        taker_until(&w, &id, 600, 60, State::Refunded),
+        State::Refunded
+    );
+    let r = crate::timeouts::Timeouts::LTR_TO_BTC.r;
+    assert!(w.ltr.tip().unwrap().mtp < t1 + r, "confirmed before T1 + R");
+    assert_eq!(
+        actions(&ltr_bumps(&w.taker_store, &id)),
+        vec![
+            (LtrTxKind::Refund, BumpAction::Rebroadcast),
+            (LtrTxKind::Refund, BumpAction::Replaced)
+        ]
+    );
+}
+
+/// Under a floor no fee within the cap reaches, the refund is replaced at twice the fee each time
+/// up to the cap (10 % of the amount here), noted once at the cap, and never raised past it.
+#[test]
+fn replacements_stop_at_the_cap() {
+    let w = world();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.ltr.mine(1).unwrap();
+    w.ltr.set_mining_floor(1_000).unwrap();
+    let t1 = w.terms(&id).t1;
+    w.pass(t1);
+    assert_eq!(w.taker_state(&id), State::Refunding);
+    assert_eq!(
+        taker_until(&w, &id, 600, 80, State::Refunded),
+        State::Refunding
+    );
+    let b = ltr_bumps(&w.taker_store, &id);
+    let cap = LTR / 10;
+    let fees: Vec<u64> = b
+        .iter()
+        .filter(|b| b.action == BumpAction::Replaced)
+        .map(|b| b.fee)
+        .collect();
+    assert!(fees.len() >= 4, "{fees:?}");
+    assert!(fees.windows(2).all(|f| f[1] > f[0]), "{fees:?}");
+    assert_eq!(fees.last(), Some(&cap), "{fees:?}");
+    assert!(fees.iter().all(|f| *f <= cap));
+    let at_cap = b
+        .iter()
+        .position(|b| b.action == BumpAction::AtCap)
+        .unwrap();
+    assert!(
+        b[at_cap + 1..]
+            .iter()
+            .all(|b| b.action != BumpAction::Replaced),
+        "nothing after the cap"
+    );
+    assert_eq!(
+        b.iter().filter(|b| b.action == BumpAction::AtCap).count(),
+        1
+    );
+}
+
+/// Claims and locks that confirm are never touched, however late the next step comes.
+#[test]
+fn nothing_is_bumped_once_it_confirms() {
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.deposit(&id, 150_000);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.btc.mine(1).unwrap();
+    assert_eq!(w.maker_state(&id), State::Locked);
+    w.ltr.mine(1).unwrap();
+    assert_eq!(w.taker_state(&id), State::Claiming);
+    assert_eq!(w.maker_state(&id), State::Claiming);
+    w.ltr.mine(6).unwrap();
+    w.btc.mine(1).unwrap();
+    assert_eq!(w.taker_state(&id), State::Done);
+    assert_eq!(w.maker_state(&id), State::Done);
+    assert_eq!(ltr_bumps(&w.taker_store, &id), Vec::<LtrBump>::new());
+    assert_eq!(
+        w.maker.store().get(&id).unwrap().unwrap().ltr_fees.bumps,
+        Vec::<LtrBump>::new()
+    );
+    // The taker's lock of the other direction too.
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.ltr.mine(6).unwrap();
+    assert_eq!(w.taker_state(&id), State::Locked);
+    assert_eq!(ltr_bumps(&w.taker_store, &id), Vec::<LtrBump>::new());
+}
+
+/// The taker's LTR lock, stuck in a fee spike: while the wallet is locked it is only sent again;
+/// unlocked, a child from its change pays for both, within the budget and in the record, and the
+/// maker locks before `lock_by`.
+#[test]
+fn a_stuck_lock_gets_a_child_from_its_change_once_unlocked() {
+    let w = world();
+    w.ltr.set_mining_floor(3).unwrap();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.ltr.set_fee_rate(3).unwrap();
+    w.taker.set_locked(true);
+    for _ in 0..24 {
+        w.advance(60);
+        assert_eq!(w.taker_state(&id), State::Locked);
+    }
+    assert_eq!(
+        actions(&ltr_bumps(&w.taker_store, &id)),
+        vec![(LtrTxKind::Lock, BumpAction::Rebroadcast)],
+        "locked: no child from the wallet's coins"
+    );
+    w.taker.set_locked(false);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    let b = ltr_bumps(&w.taker_store, &id);
+    let child = b.last().unwrap();
+    assert_eq!(child.action, BumpAction::Child);
+    let parent = crate::lataris::sim::FUND_FEE;
+    let size = crate::lataris::sim::FUND_VSIZE + crate::lataris::sim::CHILD_VSIZE;
+    assert_eq!(child.from_wallet, 3 * size - parent);
+    assert!(child.from_wallet <= LTR / 100, "within 1 % of the amount");
+    assert_eq!(child.fee, 3 * size);
+    w.advance(60);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    assert_eq!(w.maker_state(&id), State::Locked, "the maker locks BTC");
+    assert!(w.clock.now() < w.terms(&id).lock_by);
+}

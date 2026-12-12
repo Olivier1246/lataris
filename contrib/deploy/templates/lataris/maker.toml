@@ -1,0 +1,50 @@
+# ltr-maker's settings on "${MACHINE}", rendered by contrib/deploy/render.sh (docs/MAKER.md). The demo
+# maker of the testnet: `demo = true` makes ltr-maker refuse to start anywhere but the Lataris testnet (or
+# regtest) with Bitcoin signet (or regtest), and nothing overrides that. No secret here: the seed's password
+# and the nodes' RPC credentials are files that systemd (or Docker) hands over.
+name = "${MAKER_NAME}"
+network = "${NETWORK}"
+listen = "${MAKER_LISTEN}"
+data_dir = "${MAKER_DATA}"
+seed_file = "${MAKER_DATA}/maker.ltw"
+passphrase_file = "${MAKER_PASSPHRASE_FILE}"
+kill_switch = "${MAKER_DATA}/PAUSED"
+demo = true
+# Caddy is in front: the per-client limits use the address it appended to X-Forwarded-For.
+behind_proxy = true
+
+[bitcoind]
+url = "${MAKER_BITCOIND_RPC}/wallet/maker"
+cookie = "${MAKER_BITCOIND_CRED}"
+
+[latarisd]
+url = "http://${MAKER_NODE}:${RPC_PORT}"
+cookie = "${MAKER_NODE_CRED}"
+
+# The demo's rate is fixed: satoshis per 1 LTR. The amounts are the testnet's small ones.
+[pair.sell_ltr_for_btc]
+rate_source = "fixed:${MAKER_RATE}"
+spread_bps = 100
+min = 100000000
+max = 10000000000
+tiers = [{ up_to = 1000000000, spread_bps = 50 }]
+
+[pair.sell_btc_for_ltr]
+rate_source = "fixed:${MAKER_RATE}"
+spread_bps = 100
+min = 10000
+max = 10000000
+
+[risk]
+max_concurrent = 10
+max_reserved = 5
+max_locked_btc = 10000000
+max_locked_ltr = 100000000000
+daily_cap_btc = 50000000
+daily_cap_ltr = 500000000000
+per_ip_per_min = 10
+quote_ttl = 60
+fund_by = 600
+lock_by = 1800
+btc_fee_reserve = 100000
+${MAKER_CONFIG_ETH}

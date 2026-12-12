@@ -1,0 +1,55 @@
+# Bitcoin Core on signet, for the demo swap maker (contrib/deploy/README.md, "The demo swap maker"; docs/MAKER.md):
+# its wallet "maker" funds the Bitcoin side of each swap, txindex and block filters are on, RPC is on loopback
+# with a user and password hash of its own (rpcauth in /etc/lataris/bitcoin.conf, written by provision.sh; the
+# maker reads the password through a credential). Peers connect out only. The program is the Core release
+# provision.sh installed under /opt/lataris-bitcoin, checked against the SHA-256 the operator pinned.
+[Unit]
+Description=Lataris testnet demo maker's Bitcoin Core (signet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/bitcoind -conf=/etc/lataris/bitcoin.conf -datadir=/var/lib/lataris-bitcoind -printtoconsole
+User=lataris-bitcoind
+Group=lataris-bitcoind
+StateDirectory=lataris-bitcoind
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=300
+LimitNOFILE=8192
+
+# Hardening: the services need their state directory and the network, nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

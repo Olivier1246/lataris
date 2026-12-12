@@ -1,12 +1,8 @@
-//! Which networks a swap may run on, and the legal gate for the main networks (design §1).
+//! Which networks a swap may run on (design §1): each Lataris network pairs with its own Bitcoin network.
 
 use ltr_primitives::Network;
 
 use crate::error::{Result, SwapError};
-
-/// The legal-opinion reference this build records, if any (`LTR_SWAP_LEGAL_OPINION_REF` at
-/// build time). Without one, every main-network swap is refused (design §1, "Legal gate").
-pub const LEGAL_OPINION_REF: Option<&str> = option_env!("LTR_SWAP_LEGAL_OPINION_REF");
 
 /// A Bitcoin network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -73,14 +69,9 @@ pub struct SwapNetworks {
 }
 
 impl SwapNetworks {
-    /// Refuse a pairing that mixes test and main networks, and any main-network swap unless this
-    /// build records a legal-opinion reference.
+    /// Refuse a pairing that mixes test and main networks. Main pairs with Bitcoin's main network
+    /// and is allowed like the others (owner decision 2026-12-12, docs/SWAPS.md).
     pub fn check_allowed(&self) -> Result<()> {
-        self.check_allowed_with(LEGAL_OPINION_REF)
-    }
-
-    /// [`Self::check_allowed`] with an explicit legal-opinion reference (for tests).
-    pub fn check_allowed_with(&self, legal_opinion_ref: Option<&str>) -> Result<()> {
         let paired = matches!(
             (self.lataris, self.bitcoin),
             (Network::Main, BtcNetwork::Main)
@@ -92,11 +83,6 @@ impl SwapNetworks {
                 "Lataris {} does not pair with Bitcoin {:?}",
                 self.lataris, self.bitcoin
             )));
-        }
-        if self.is_main() && legal_opinion_ref.is_none_or(str::is_empty) {
-            return Err(SwapError::Network(
-                "main-network swaps are refused until a legal opinion is recorded".into(),
-            ));
         }
         Ok(())
     }
@@ -140,15 +126,18 @@ mod tests {
     };
 
     #[test]
-    fn main_is_refused_without_legal_ref() {
+    fn main_pairs_with_bitcoin_main_and_is_allowed() {
+        // Owner decision 2026-12-12: swaps are live on main, with no build-time gate.
         let main = SwapNetworks {
             lataris: Network::Main,
             bitcoin: BtcNetwork::Main,
         };
-        assert!(main.check_allowed_with(None).is_err());
-        assert!(main.check_allowed_with(Some("")).is_err());
-        assert!(main.check_allowed_with(Some("opinion-2027-01")).is_ok());
-        assert!(REGTEST.check_allowed_with(None).is_ok());
+        assert!(main.check_allowed().is_ok());
+    }
+
+    #[test]
+    fn regtest_pairs_with_bitcoin_regtest() {
+        assert!(REGTEST.check_allowed().is_ok());
     }
 
     #[test]
@@ -157,17 +146,17 @@ mod tests {
             lataris: Network::Devnet,
             bitcoin: BtcNetwork::Main,
         };
-        assert!(mixed.check_allowed_with(Some("x")).is_err());
+        assert!(mixed.check_allowed().is_err());
         let mixed = SwapNetworks {
             lataris: Network::Regtest,
             bitcoin: BtcNetwork::Signet,
         };
-        assert!(mixed.check_allowed_with(None).is_err());
+        assert!(mixed.check_allowed().is_err());
         let ok = SwapNetworks {
             lataris: Network::Devnet,
             bitcoin: BtcNetwork::Signet,
         };
-        assert!(ok.check_allowed_with(None).is_ok());
+        assert!(ok.check_allowed().is_ok());
     }
 
     #[test]

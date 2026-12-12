@@ -71,7 +71,7 @@ pub const WALLET_BIN: &str = "ltr-walletd";
 /// The wallet command-line tool: the offline signer's only program (cold mode).
 pub const CLI_BIN: &str = "ltr-wallet-cli";
 
-/// The CPU miner of "Mine testnet coins" (with the node and the wallet service in the bundle on
+/// The CPU miner of the Mining card (with the node and the wallet service in the bundle on
 /// Linux and macOS; on Windows only in a build with the `windows-miner` feature).
 pub const MINER_BIN: &str = "ltr-miner";
 /// The data directory's name in the home directory, unless the operator picks another.
@@ -219,13 +219,13 @@ fn check_credential(what: &str, v: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A Lataris network. Main is listed so the first-run screen can show it, but it is refused: the
-/// main network has not launched. Settings name a network by its identifier; `testnet`, the name
-/// people see for devnet, is read as devnet too.
+/// A Lataris network: main (where a new install starts), the public test network or regtest.
+/// Settings name a network by its identifier; `testnet`, the name people see for devnet, is read as
+/// devnet too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Network {
-    /// The main network (not launched).
+    /// The main network: real coins. A new install's network.
     Main,
     /// The public test network, shown as "Testnet": its identifier is devnet (in `--network`, the
     /// data folders and the ports). Its nodes find each other through the network's DNS seeds
@@ -253,11 +253,6 @@ impl Network {
             Self::Devnet => "testnet",
             Self::Regtest => "regtest",
         }
-    }
-
-    /// Whether the app may run this network.
-    pub const fn launched(self) -> bool {
-        !matches!(self, Self::Main)
     }
 
     /// The node's JSON-RPC port (`Network::default_rpc_port` in ltr-primitives).
@@ -347,18 +342,18 @@ pub struct Settings {
     /// port). Off by default: the node then only connects out, and the router needs nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accept_incoming: bool,
-    /// Swaps (docs/SWAPS.md; testnet and regtest): the Esplora servers the wallet service reads
-    /// Bitcoin from (`--swap-esplora`), none or at least two of independent operators. Absent: the
-    /// network's defaults ([`default_swap_esplora`]: two signet servers on the testnet, none on
-    /// regtest and main), so a later version's defaults reach whoever never chose. Present: the
+    /// Swaps (docs/SWAPS.md): the Esplora servers the wallet service reads Bitcoin from
+    /// (`--swap-esplora`), none or at least two of independent operators. Absent: the network's
+    /// defaults ([`default_swap_esplora`]: two main-network servers on main, two signet servers on
+    /// the testnet, none on regtest), so a later version's defaults reach whoever never chose. Present: the
     /// user's own choice, which always wins; an empty list turns swaps off. Set on the Settings
     /// screen (or by editing the file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_esplora: Option<Vec<String>>,
     /// Swaps, the Ethereum pairs: the Ethereum JSON-RPC servers (`--swap-eth-rpc`), none or at
     /// least two of independent operators. Absent: the network's defaults
-    /// ([`default_swap_eth_rpc`]: two Sepolia servers on the testnet); present, the user's
-    /// choice; an empty list turns the Ethereum pairs off.
+    /// ([`default_swap_eth_rpc`]: two main-network servers on main, two Sepolia servers on the
+    /// testnet); present, the user's choice; an empty list turns the Ethereum pairs off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_eth_rpc: Option<Vec<String>>,
     /// Swaps, the Ethereum pairs: a JSON file naming the `SwapLock` deployment
@@ -371,10 +366,11 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The settings a first run proposes.
+    /// The settings a first run proposes: main. A saved file names its own network, so an install
+    /// that chose the testnet stays there.
     pub fn defaults(home: &Path) -> Self {
         Self {
-            network: Network::Devnet,
+            network: Network::Main,
             datadir: default_datadir(home),
             prune_mib: 0,
             peers: Vec::new(),
@@ -462,9 +458,6 @@ impl Settings {
 
     /// Refuse settings the app cannot run.
     pub fn validate(&self) -> Result<(), String> {
-        if !self.network.launched() {
-            return Err("the main network has not launched: choose testnet or regtest".to_owned());
-        }
         check_dir("data directory", &self.datadir)?;
         if self.prune_mib != 0 && self.prune_mib < self.network.min_prune_mib() {
             return Err(format!(
@@ -521,16 +514,22 @@ pub const TESTNET_SWAP_ESPLORA: [&str; 2] = [
     "https://blockstream.info/signet/api",
 ];
 
-/// The swap Esplora servers a network starts with: the signet pair on the testnet; none on regtest
-/// (its Bitcoin is the developer's own) and none on main (no swaps there).
+/// The Bitcoin main-network servers main's swaps read by default: the same two operators' Esplora
+/// APIs, checked on 2026-12-12 with real read-only requests (the tip, a block, height 0's hash and
+/// header, a transaction's status, merkle proof and outspend, an address's outputs and payments, the
+/// fee estimates). The user can change them on the Settings screen.
+pub const MAIN_SWAP_ESPLORA: [&str; 2] =
+    ["https://mempool.space/api", "https://blockstream.info/api"];
+
+/// The swap Esplora servers a network starts with: the main-network pair on main, the signet pair on
+/// the testnet; none on regtest (its Bitcoin is the developer's own).
 pub fn default_swap_esplora(network: Network) -> Vec<String> {
-    match network {
-        Network::Devnet => TESTNET_SWAP_ESPLORA
-            .iter()
-            .map(|u| (*u).to_owned())
-            .collect(),
-        Network::Main | Network::Regtest => Vec::new(),
-    }
+    let list: &[&str] = match network {
+        Network::Main => &MAIN_SWAP_ESPLORA,
+        Network::Devnet => &TESTNET_SWAP_ESPLORA,
+        Network::Regtest => &[],
+    };
+    list.iter().map(|u| (*u).to_owned()).collect()
 }
 
 /// The Sepolia JSON-RPC servers the testnet's Ethereum pairs read by default: three public
@@ -545,16 +544,27 @@ pub const TESTNET_SWAP_ETH_RPC: [&str; 3] = [
     "https://1rpc.io/sepolia",
 ];
 
-/// The Ethereum JSON-RPC servers a network starts with: the Sepolia pair on the testnet; none on
-/// regtest (its anvil is the developer's own) and none on main (no swaps there).
+/// The Ethereum main-network JSON-RPC servers main's Ethereum pairs read by default: three public
+/// endpoints of independent operators (Allnodes' `PublicNode`, Tenderly and dRPC), checked on
+/// 2026-12-12 with real read-only requests (chain id 1, the finalized block, USDC's code,
+/// `eth_getLogs` over 50 blocks, the fee history). Three, as on the testnet (review E, M1). Automata's
+/// 1RPC, the testnet's third, does not answer `eth_getCode` or `eth_getLogs` on main. The user can
+/// change them on the Settings screen.
+pub const MAIN_SWAP_ETH_RPC: [&str; 3] = [
+    "https://ethereum-rpc.publicnode.com",
+    "https://mainnet.gateway.tenderly.co",
+    "https://eth.drpc.org",
+];
+
+/// The Ethereum JSON-RPC servers a network starts with: three main-network servers on main, three
+/// Sepolia servers on the testnet; none on regtest (its anvil is the developer's own).
 pub fn default_swap_eth_rpc(network: Network) -> Vec<String> {
-    match network {
-        Network::Devnet => TESTNET_SWAP_ETH_RPC
-            .iter()
-            .map(|u| (*u).to_owned())
-            .collect(),
-        Network::Main | Network::Regtest => Vec::new(),
-    }
+    let list: &[&str] = match network {
+        Network::Main => &MAIN_SWAP_ETH_RPC,
+        Network::Devnet => &TESTNET_SWAP_ETH_RPC,
+        Network::Regtest => &[],
+    };
+    list.iter().map(|u| (*u).to_owned()).collect()
 }
 
 /// The most Esplora servers swaps read Bitcoin from.
@@ -1363,29 +1373,43 @@ mod tests {
     }
 
     #[test]
-    fn defaults_are_devnet_full_in_the_home_directory() {
+    fn defaults_are_main_full_in_the_home_directory() {
         let s = Settings::defaults(Path::new("/home/u"));
-        assert_eq!(s.network, Network::Devnet);
+        assert_eq!(s.network, Network::Main);
         assert_eq!(s.datadir, Path::new("/home/u/.lataris-desktop"));
         assert_eq!(s.prune_mib, 0);
         assert!(s.validate().is_ok());
+        // Each network keeps its own node data and wallets under the data folder.
         assert_eq!(
             s.node_cookie(),
-            Path::new("/home/u/.lataris-desktop/devnet/.cookie")
+            Path::new("/home/u/.lataris-desktop/main/.cookie")
         );
         assert_eq!(
             s.wallet_cookie(),
+            Path::new("/home/u/.lataris-desktop/main/wallet/.cookie")
+        );
+        let testnet = Settings {
+            network: Network::Devnet,
+            ..s
+        };
+        assert_eq!(
+            testnet.wallet_cookie(),
             Path::new("/home/u/.lataris-desktop/devnet/wallet/.cookie")
         );
     }
 
     #[test]
-    fn main_is_refused_until_it_launches() {
-        let err = settings(Network::Main, 0).validate().unwrap_err();
-        assert!(
-            err.contains("not launched") || err.contains("has not launched"),
-            "{err}"
+    fn main_runs_and_a_new_install_starts_there() {
+        settings(Network::Main, 0).validate().unwrap();
+        assert_eq!(
+            Settings::defaults(Path::new("/home/u")).network,
+            Network::Main
         );
+        // A saved choice wins: an existing testnet install keeps the testnet.
+        let saved: Settings =
+            serde_json::from_str(r#"{"network":"devnet","datadir":"/home/u/.lataris-desktop"}"#)
+                .unwrap();
+        assert_eq!(saved.network, Network::Devnet);
     }
 
     #[test]
@@ -1461,11 +1485,8 @@ mod tests {
             network: Network::Main,
             ..s
         };
-        assert!(
-            main.validate()
-                .unwrap_err()
-                .contains("choose testnet or regtest")
-        );
+        main.validate().unwrap();
+        assert_eq!(main.net_dir(), Path::new("/d/main"));
     }
 
     #[test]
@@ -1711,11 +1732,26 @@ mod tests {
             "https://mempool.space/signet/api",
             "https://blockstream.info/signet/api",
         ];
-        // The testnet starts with the two signet servers; regtest and main with none.
+        // The testnet starts with the two signet servers, main with the two main-network ones of the
+        // same operators; regtest with none.
         assert_eq!(settings(Network::Devnet, 0).swap_servers(), testnet);
         assert!(settings(Network::Regtest, 0).swap_servers().is_empty());
-        assert!(settings(Network::Main, 0).swap_servers().is_empty());
-        assert!(default_swap_esplora(Network::Main).is_empty());
+        assert_eq!(
+            settings(Network::Main, 0).swap_servers(),
+            ["https://mempool.space/api", "https://blockstream.info/api"]
+        );
+        check_swap_esplora(&default_swap_esplora(Network::Main)).unwrap();
+        assert_eq!(
+            settings(Network::Main, 0).swap_eth_servers(),
+            [
+                "https://ethereum-rpc.publicnode.com",
+                "https://mainnet.gateway.tenderly.co",
+                "https://eth.drpc.org"
+            ]
+        );
+        // No SwapLock deployment is given on main either: the Ethereum pairs wait for the release's
+        // pin (ltr_swap::eth::release, none on main yet) or the user's own file.
+        assert_eq!(settings(Network::Main, 0).swap_eth_deployment_file(), None);
         // The defaults pass the quorum rule (two of independent operators) and are two hosts.
         check_swap_esplora(&default_swap_esplora(Network::Devnet)).unwrap();
         assert_eq!(default_swap_esplora(Network::Devnet).len(), 2);

@@ -1,4 +1,4 @@
-//! The legal gate, the demo maker's testnet-only lock, and the kill switch (design §1, §5.2).
+//! The demo maker's testnet-only lock and the kill switch (design §5.2).
 
 use std::path::Path;
 

@@ -2,7 +2,7 @@ import { type Column, Table } from "@ltr/ui-kit";
 import { cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { Block, DesktopDownload, More, Page, Section } from "../components";
 import { type I18n, useI18n } from "../i18n/use";
-import { TESTNET_SERVICES } from "../links";
+import { SEEDS } from "../links";
 import { FULL_BLOCK_ESTIMATE } from "../monetary";
 import { type Net, net } from "../networks";
 
@@ -12,12 +12,12 @@ interface Row {
   use: string;
 }
 
-/** The networks in the order a reader meets them: the testnet first, main last. */
+/** The networks in the order a reader meets them: main first, then the testnet, then regtest. */
 function shown(x: I18n): Row[] {
   return [
+    { net: net("main"), name: x.t("node.networks.main"), use: x.t("node.networks.main.use") },
     { net: net("devnet"), name: x.t("node.networks.testnet"), use: x.t("node.networks.testnet.use") },
     { net: net("regtest"), name: x.t("node.networks.regtest"), use: x.t("node.networks.regtest.use") },
-    { net: net("main"), name: x.t("node.networks.main"), use: x.t("node.networks.main.use") },
   ];
 }
 
@@ -50,7 +50,7 @@ function nowrap(nodes: ReactNode, ...codes: string[]): ReactNode {
 
 export function RunANodePage() {
   const x = useI18n();
-  const seeds = TESTNET_SERVICES.seeds;
+  const seeds = SEEDS;
   const rows = shown(x);
   return (
     <Page path="/run-a-node" lede={x.t("node.lede")}>
@@ -74,10 +74,10 @@ export function RunANodePage() {
       </Section>
 
       <Section id="start" title={x.t("node.start.title")}>
-        <p>{x.t("node.start.p1", { seeds: seeds.join(", ") })}</p>
+        <p>{nowrap(x.rich("node.start.p1", { seeds: seeds.join(", ") }), "--network", "--network testnet")}</p>
         <p>{nowrap(x.rich("node.start.p2"), "--addnode <host>", "--noseeds", "--network regtest")}</p>
-        <Block>{`target/release/latarisd --network testnet &
-ltcli() { target/release/lataris-cli --network testnet --rpcwait 30 "$@"; }
+        <Block>{`target/release/latarisd &
+ltcli() { target/release/lataris-cli --rpcwait 30 "$@"; }
 ltcli getblockchaininfo
 ltcli getpeerinfo
 ltcli stop`}</Block>

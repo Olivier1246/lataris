@@ -14,8 +14,8 @@
 //!   terms of Ethereum pairs, the maker's `/v1/evm/…` API.
 //! - [`record`], [`store`], [`engine`]: swap records and the engine of Ethereum pairs.
 //!
-//! Main-network swaps are refused unless the build records a legal opinion
-//! ([`crate::net::LEGAL_OPINION_REF`]); USDT exists only on the main network's list.
+//! Main-network swaps run like the others (owner decision 2026-12-12); USDT exists only on the
+//! main network's list.
 
 pub mod abi;
 pub mod contract;
@@ -189,22 +189,13 @@ pub fn known_tokens(network: EvmNetwork) -> Vec<(Asset, Address)> {
     }
 }
 
-/// Refuse a Lataris network that does not pair with `evm`, and a main-network swap unless a
-/// legal-opinion reference is recorded.
-pub fn check_pair(
-    lataris: Network,
-    evm: EvmNetwork,
-    legal_opinion_ref: Option<&str>,
-) -> Result<()> {
+/// Refuse a Lataris network that does not pair with `evm` (main with Ethereum's main network,
+/// the testnet with Sepolia, regtest with anvil).
+pub fn check_pair(lataris: Network, evm: EvmNetwork) -> Result<()> {
     if evm.lataris() != lataris {
         return Err(SwapError::Network(format!(
             "Lataris {lataris} does not pair with Ethereum {evm:?}"
         )));
-    }
-    if evm == EvmNetwork::Mainnet && legal_opinion_ref.is_none_or(str::is_empty) {
-        return Err(SwapError::Network(
-            "main-network swaps are refused until a legal opinion is recorded".into(),
-        ));
     }
     Ok(())
 }
@@ -295,10 +286,10 @@ impl Deployment {
         Ok(())
     }
 
-    /// [`Self::check`], the pairing with `lataris`, the legal gate, and the release's pin of the
-    /// network ([`release::pin`]): the pinned runtime code, and the pinned address once there is one.
-    pub fn check_allowed(&self, lataris: Network, legal_opinion_ref: Option<&str>) -> Result<()> {
-        check_pair(lataris, self.network, legal_opinion_ref)?;
+    /// [`Self::check`], the pairing with `lataris`, and the release's pin of the network
+    /// ([`release::pin`]): the pinned runtime code, and the pinned address once there is one.
+    pub fn check_allowed(&self, lataris: Network) -> Result<()> {
+        check_pair(lataris, self.network)?;
         self.check()?;
         if let Some(pin) = release::pin(self.network) {
             if self.code_hash != pin.code_hash {
@@ -465,18 +456,17 @@ mod tests {
 
     #[test]
     fn pairing_ltr_evm() {
-        assert!(check_pair(Network::Regtest, EvmNetwork::Anvil, None).is_ok());
-        assert!(check_pair(Network::Devnet, EvmNetwork::Sepolia, None).is_ok());
-        assert!(check_pair(Network::Regtest, EvmNetwork::Sepolia, None).is_err());
-        assert!(check_pair(Network::Devnet, EvmNetwork::Mainnet, Some("x")).is_err());
-        assert!(check_pair(Network::Main, EvmNetwork::Anvil, Some("x")).is_err());
+        assert!(check_pair(Network::Regtest, EvmNetwork::Anvil).is_ok());
+        assert!(check_pair(Network::Devnet, EvmNetwork::Sepolia).is_ok());
+        assert!(check_pair(Network::Regtest, EvmNetwork::Sepolia).is_err());
+        assert!(check_pair(Network::Devnet, EvmNetwork::Mainnet).is_err());
+        assert!(check_pair(Network::Main, EvmNetwork::Anvil).is_err());
     }
 
     #[test]
-    fn main_refused_without_legal_ref() {
-        assert!(check_pair(Network::Main, EvmNetwork::Mainnet, None).is_err());
-        assert!(check_pair(Network::Main, EvmNetwork::Mainnet, Some("")).is_err());
-        assert!(check_pair(Network::Main, EvmNetwork::Mainnet, Some("opinion-1")).is_ok());
+    fn main_pairs_with_ethereum_main_and_is_allowed() {
+        // Owner decision 2026-12-12: swaps are live on main, with no build-time gate.
+        assert!(check_pair(Network::Main, EvmNetwork::Mainnet).is_ok());
     }
 
     /// Review E, L5: a Sepolia deployment must run the code the release pins (the deploy
@@ -485,11 +475,11 @@ mod tests {
     fn a_sepolia_deployment_must_run_the_pinned_code() {
         let mut d = deployment(EvmNetwork::Sepolia, vec![(Asset::Usdc, SEPOLIA_USDC)]);
         assert!(
-            d.check_allowed(Network::Devnet, None).is_err(),
+            d.check_allowed(Network::Devnet).is_err(),
             "another code hash"
         );
         d.code_hash = release::pin(EvmNetwork::Sepolia).unwrap().code_hash;
-        assert!(d.check_allowed(Network::Devnet, None).is_ok());
+        assert!(d.check_allowed(Network::Devnet).is_ok());
     }
 
     fn deployment(network: EvmNetwork, tokens: Vec<(Asset, Address)>) -> Deployment {
@@ -577,7 +567,7 @@ mod tests {
         assert_eq!(d.token(Asset::Eth).unwrap(), ZERO_ADDRESS);
         assert_eq!(d.token(Asset::Usdc).unwrap(), [9; 20]);
         assert!(d.token(Asset::Usdt).is_err());
-        assert!(d.check_allowed(Network::Regtest, None).is_ok());
-        assert!(d.check_allowed(Network::Devnet, None).is_err());
+        assert!(d.check_allowed(Network::Regtest).is_ok());
+        assert!(d.check_allowed(Network::Devnet).is_err());
     }
 }

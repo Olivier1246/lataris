@@ -345,7 +345,7 @@ esac
             args.lines().collect::<Vec<_>>(),
             [
                 "--network",
-                "devnet",
+                "main",
                 "--walletdir",
                 &*s.wallet_dir().to_string_lossy(),
                 "decode",

@@ -9,6 +9,7 @@ use crate::btc::tx::OutPoint;
 use crate::chain::ChainId;
 use crate::engine::{Engine, watchdog};
 use crate::error::{Result, SwapError};
+use crate::lataris::bump::LtrTxKind;
 use crate::lataris::{LeafSpendPlan, TREE_SIGNING_CONTEXT, sign_tree};
 use crate::memo::{MemoFields, random_nonce, seal};
 use crate::protocol::{AbortRequest, AcceptRequest, MakerApi};
@@ -111,6 +112,7 @@ impl Engine {
             attention: Vec::new(),
             log: Vec::new(),
             version: 0,
+            ltr_fees: crate::lataris::bump::LtrFees::default(),
         };
         rec.sibling = Some(terms.lataris_tree(&*self.rules)?.taker_sibling().to_bytes());
         rec.note(self.clock.now(), "terms signed and both locks rebuilt");
@@ -208,6 +210,15 @@ impl Engine {
                         .build_fund_tree(&terms.lataris_root, terms.amount_c1, Some(&memo))?;
                 let raw = RawTx::Lataris(raw);
                 rec.own_lock = Some(raw.clone());
+                // The maker needs it confirmed before `lock_by`.
+                self.follow_ltr(
+                    rec,
+                    LtrTxKind::Lock,
+                    &raw,
+                    None,
+                    terms.amount_c1,
+                    terms.lock_by,
+                );
                 self.set_state(rec, State::Locked, "funded the Lataris lock");
                 self.persist_then_send(rec, &raw, "Lataris lock")
             }
@@ -310,21 +321,30 @@ impl Engine {
             .collect()
     }
 
-    fn taker_wait_for_maker(&self, rec: &mut SwapRecord, terms: &Terms) -> Result<()> {
-        if let Some(raw) = rec.own_lock.clone() {
-            self.resend_if_unknown(rec, &raw)?;
-            if rec.own_outpoint.is_none()
-                && let RawTx::Lataris(t) = &raw
-                && let Some(op) = self.own_ltr_outpoint(terms, &t.txid)?
-            {
-                rec.own_outpoint = Some(LockOutPoint::Lataris { outpoint: op });
-            }
+    /// Send the own lock again while no source knows it, note its output once seen, and speed it
+    /// up while it waits ([`crate::lataris::bump`]).
+    pub(crate) fn follow_own_lock(&self, rec: &mut SwapRecord, terms: &Terms) -> Result<()> {
+        let Some(raw) = rec.own_lock.clone() else {
+            return Ok(());
+        };
+        self.resend_if_unknown(rec, &raw)?;
+        if rec.own_outpoint.is_none()
+            && let RawTx::Lataris(t) = &raw
+            && let Some(op) = self.own_ltr_outpoint(terms, &t.txid)?
+        {
+            rec.own_outpoint = Some(LockOutPoint::Lataris { outpoint: op });
         }
+        self.ltr_fee_step(rec, LtrTxKind::Lock, &raw, None)?;
+        Ok(())
+    }
+
+    fn taker_wait_for_maker(&self, rec: &mut SwapRecord, terms: &Terms) -> Result<()> {
+        self.follow_own_lock(rec, terms)?;
         let c1 = terms.direction.c1();
         let c2 = terms.direction.c2();
         // Spent already (a restore after the swap moved on, or a joint abort): the chains say how.
         if let Some(own) = rec.own_outpoint
-            && self.spent_by_other(&own, rec.refund.as_ref())?
+            && self.spent_by_other(rec, &own, rec.refund.as_ref())?
         {
             if self.find_preimage(terms, &own)?.is_some() {
                 self.set_state(
@@ -403,7 +423,8 @@ impl Engine {
             }
             LockOutPoint::Lataris { outpoint } => {
                 let leaf = self.taker_leaf(rec, terms)?;
-                self.ltr_leaf_spend(rec, outpoint, terms.amount_c2, &leaf, Some(*x), 0)?
+                // After T2 the maker's refund competes with it.
+                self.ltr_claim(rec, outpoint, terms.amount_c2, &leaf, *x, terms.t2)?
             }
         };
         rec.claim = Some(raw.clone());
@@ -489,11 +510,16 @@ impl Engine {
         Ok(rec.state)
     }
 
-    /// Wait for this wallet's claim to confirm; bump a stuck Bitcoin claim (RBF).
+    /// Wait for this wallet's claim to confirm; bump a stuck claim (Bitcoin: RBF; Lataris: sent
+    /// again, then replaced, [`crate::lataris::bump`]).
     pub(crate) fn claiming(&self, rec: &mut SwapRecord, terms: &Terms) -> Result<()> {
         let Some(claim) = rec.claim.clone() else {
             return Err(SwapError::Store("claiming without a claim".into()));
         };
+        if self.ltr_confirmed(rec, LtrTxKind::Claim)? {
+            self.set_state(rec, State::Done, "claim confirmed");
+            return Ok(());
+        }
         let conf = self.resend_if_unknown(rec, &claim)?;
         if conf.is_some_and(|c| c >= crate::engine::DONE_CONFIRMATIONS) {
             self.set_state(rec, State::Done, "claim confirmed");
@@ -502,10 +528,16 @@ impl Engine {
         let Some(lock) = rec.other_outpoint else {
             return Ok(());
         };
-        if self.spent_by_other(&lock, Some(&claim))? {
+        if self.spent_by_other(rec, &lock, Some(&claim))? {
             rec.attention
                 .push("the lock was spent by another transaction (a refund won the race)".into());
             return Ok(());
+        }
+        if let RawTx::Lataris(_) = &claim {
+            let x = rec
+                .preimage
+                .or_else(|| self.keys.preimage(rec.n).ok().map(|x| *x));
+            self.ltr_fee_step(rec, LtrTxKind::Claim, &claim, x)?;
         }
         if let (LockOutPoint::Bitcoin { outpoint }, RawTx::Bitcoin { .. }) = (lock, &claim) {
             let height = self.view(ChainId::Bitcoin)?.height_max;

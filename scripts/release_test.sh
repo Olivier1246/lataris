@@ -182,6 +182,41 @@ expect 1 "latest.json.bob.sig: NOT a valid signature" "a latest.json signature i
 expect 2 "may not be called macos" "a signer named macos is refused (its files would read as SHA256SUMS.macos's)" -- \
   --sign "$tmp/alice" --signer macos
 
+# ---- the Android APKs' own sums file ------------------------------------------------------------------------
+# release-android.yml builds the APKs and SHA256SUMS.android; each maintainer signs it on its own
+# (SHA256SUMS.android.<name>.sig, namespace lataris-release), as SHA256SUMS.macos.
+android_release() {   # android_release DIR: a macOS release plus the Android APKs, their sums and two signatures
+  mac_release "$1"
+  printf 'pretend arm64 apk\n' >"$1/lataris-0.1.0-arm64.apk"
+  printf 'pretend x86_64 apk\n' >"$1/lataris-0.1.0-x86_64.apk"
+  (cd "$1" && sha256sum lataris-0.1.0-arm64.apk lataris-0.1.0-x86_64.apk >SHA256SUMS.android)
+  for k in alice bob; do sign_file "$1" SHA256SUMS.android "$k" "$k" lataris-release; done
+}
+android_release "$tmp/a1"
+expect 0 "SHA256SUMS.android, signed by 2 distinct keys" "SHA256SUMS.android signed by two keys passes" -- \
+  --verify "$tmp/a1" --signers "$tmp/signers-both"
+grep -q "NOT a valid" "$tmp/out" && bad "a SHA256SUMS.android signature was tried against another sums file" ||
+  ok "SHA256SUMS.android.<name>.sig is checked against SHA256SUMS.android only"
+android_release "$tmp/a2"
+rm "$tmp/a2/SHA256SUMS.android.bob.sig"
+expect 1 "SHA256SUMS.android: valid signatures from 1 distinct key" "SHA256SUMS.android signed by one key fails" -- \
+  --verify "$tmp/a2" --signers "$tmp/signers-both"
+android_release "$tmp/a3"
+rm "$tmp/a3/lataris-0.1.0-x86_64.apk"
+expect 1 "do not match SHA256SUMS.android" "an APK missing fails" -- --verify "$tmp/a3" --signers "$tmp/signers-both"
+android_release "$tmp/a4"
+printf 'tampered\n' >>"$tmp/a4/lataris-0.1.0-arm64.apk"
+expect 1 "do not match SHA256SUMS.android" "a tampered APK fails" -- --verify "$tmp/a4" --signers "$tmp/signers-both"
+android_release "$tmp/a5"
+printf 'pretend\n' >"$tmp/a5/lataris-0.1.0-armeabi.apk"
+expect 1 "does not name" "an APK no sums file names fails" -- --verify "$tmp/a5" --signers "$tmp/signers-both"
+mac_release "$tmp/a6"
+cp "$tmp/a1/SHA256SUMS.android.alice.sig" "$tmp/a6/"
+expect 1 "SHA256SUMS.android signatures without a SHA256SUMS.android" "android signatures without the sums file fail" -- \
+  --verify "$tmp/a6" --signers "$tmp/signers-both"
+expect 2 "may not be called android" "a signer named android is refused (its files would read as SHA256SUMS.android's)" -- \
+  --sign "$tmp/alice" --signer android
+
 # ---- scripts/publish_release.sh: a draft GitHub Release, dry run unless --create ---------------------------
 # A fake gh records its arguments; `release view` answers "not found" unless GH_FAKE_EXISTS is set.
 mkdir -p "$tmp/fakebin"
@@ -202,12 +237,13 @@ publish() {   # publish WANT PATTERN DESCRIPTION -- ARGS…: run publish_release
   PATH="$tmp/fakebin:$PATH" GH_FAKE_LOG="$tmp/gh.log" "$ROOT/scripts/publish_release.sh" "$@" >"$tmp/out" 2>&1 || st=$?
   if [ "$st" = "$want" ] && grep -qE "$pattern" "$tmp/out"; then ok "$what"; else bad "$what: exit $st (wanted $want), output:"; sed 's/^/     /' "$tmp/out" >&2; fi
 }
-mac_release "$tmp/p1"
+android_release "$tmp/p1"
 printf '# Lataris 0.1.0\n' >"$tmp/notes.md"
 publish 0 "dry run" "publish_release.sh: a dry run by default" -- --dist "$tmp/p1" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 [ ! -s "$tmp/gh.log" ] && ok "a dry run never calls gh" || bad "a dry run called gh: $(cat "$tmp/gh.log")"
 grep -q "Lataris_0.1.0_aarch64.dmg" "$tmp/out" && grep -q "SHA256SUMS.macos.alice.sig" "$tmp/out" &&
-  ok "the dry run lists every file, the macOS files and the signatures included" || bad "the dry run's file list: $(cat "$tmp/out")"
+  grep -q "lataris-0.1.0-arm64.apk" "$tmp/out" && grep -q "SHA256SUMS.android.bob.sig" "$tmp/out" &&
+  ok "the dry run lists every file, the macOS and Android files and the signatures included" || bad "the dry run's file list: $(cat "$tmp/out")"
 publish 0 "draft" "publish_release.sh --create makes a draft" -- --create --dist "$tmp/p1" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 create="$(grep '^release create' "$tmp/gh.log" || true)"
 case "$create" in
@@ -215,29 +251,40 @@ case "$create" in
     ok "gh release create: tag v0.1.0, lataris-network/lataris, draft, the tag must exist, the notes file" ;;
   *) bad "gh release create arguments: $create" ;;
 esac
-for f in SHA256SUMS SHA256SUMS.alice.sig SHA256SUMS.macos SHA256SUMS.macos.bob.sig latest.json Lataris-aarch64.app.zip; do
+for f in SHA256SUMS SHA256SUMS.alice.sig SHA256SUMS.macos SHA256SUMS.macos.bob.sig latest.json Lataris-aarch64.app.zip \
+  SHA256SUMS.android SHA256SUMS.android.alice.sig SHA256SUMS.android.bob.sig lataris-0.1.0-arm64.apk lataris-0.1.0-x86_64.apk; do
   grep -q "$tmp/p1/$f" <<<"$create" || bad "gh release create does not upload $f"
 done
 grep -q '^release view v0.1.0 --repo lataris-network/lataris' "$tmp/gh.log" &&
   ok "--create first checks that no release of the tag exists" || bad "no release view before create: $(cat "$tmp/gh.log")"
 GH_FAKE_EXISTS=1 publish 1 "already" "--create stops when the tag has a release already" -- --create --dist "$tmp/p1" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 grep -q '^release create' "$tmp/gh.log" && bad "gh release create ran although the release exists" || ok "nothing is created over an existing release"
-mac_release "$tmp/p2"
+android_release "$tmp/p2"
 printf 'tampered\n' >>"$tmp/p2/lataris-0.1.0.cdx.json"
 publish 1 "do not match SHA256SUMS" "files that do not match SHA256SUMS stop it" -- --create --dist "$tmp/p2" --notes "$tmp/notes.md" 0.1.0
 [ ! -s "$tmp/gh.log" ] && ok "a mismatched release never reaches gh" || bad "gh called for a mismatched release"
-mac_release "$tmp/p3"
+android_release "$tmp/p3"
 printf 'x\n' >"$tmp/p3/install.sh"
 publish 1 "does not name" "a file no sums file names stops it" -- --dist "$tmp/p3" --notes "$tmp/notes.md" 0.1.0
-mac_release "$tmp/p4"
+android_release "$tmp/p4"
 rm "$tmp/p4"/*.sig
 publish 1 "NOT verified" "a release without valid signatures stops a dry run" -- --dist "$tmp/p4" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 publish 1 "NOT verified" "a release without valid signatures stops --create" -- --create --dist "$tmp/p4" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 [ ! -s "$tmp/gh.log" ] && ok "an unsigned release never reaches gh" || bad "gh called for an unsigned release: $(cat "$tmp/gh.log")"
-mac_release "$tmp/p5"
+android_release "$tmp/p5"
 rm "$tmp/p5/SHA256SUMS.bob.sig"
 publish 1 "NOT verified" "a release signed by one key stops --create" -- --create --dist "$tmp/p5" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 [ ! -s "$tmp/gh.log" ] && ok "a release signed by one key never reaches gh" || bad "gh called for a release signed once"
+mac_release "$tmp/p6"
+publish 1 "no SHA256SUMS.android" "a release without SHA256SUMS.android stops it" -- --create --dist "$tmp/p6" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
+[ ! -s "$tmp/gh.log" ] && ok "a release without the Android APKs never reaches gh" || bad "gh called for a release without SHA256SUMS.android"
+android_release "$tmp/p7"
+rm "$tmp/p7/SHA256SUMS.android.bob.sig"
+publish 1 "SHA256SUMS.android: valid signatures from 1 distinct key" "SHA256SUMS.android signed by one key stops --create" -- --create --dist "$tmp/p7" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
+[ ! -s "$tmp/gh.log" ] && ok "an Android sums file signed once never reaches gh" || bad "gh called for SHA256SUMS.android signed once"
+android_release "$tmp/p8"
+rm "$tmp/p8/lataris-0.1.0-x86_64.apk"
+publish 1 "no lataris-0.1.0-x86_64.apk" "a release without one of the two APKs stops it" -- --dist "$tmp/p8" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 publish 1 "no release notes" "missing release notes stop it" -- --dist "$tmp/p1" 9.9.9
 publish 1 "not a release of 0.2.0" "a directory of another version stops it" -- --dist "$tmp/p1" --notes "$tmp/notes.md" 0.2.0
 
@@ -360,9 +407,10 @@ release_browser_wallet_wanted "$tmp/bw" && bad "a wallet-web without VITE_WALLET
 printf 'const backend = import.meta.env.VITE_WALLET_BACKEND;\n' >"$tmp/bw/apps/wallet-web/src/backend.ts"
 release_browser_wallet_wanted "$tmp/bw" && ok "a wallet-web that knows VITE_WALLET_BACKEND must give its browser build" ||
   bad "release_browser_wallet_wanted misses VITE_WALLET_BACKEND in src/"
-[ "${RELEASE_BROWSER_WALLET:-}" = "wallet:apps/wallet-web/dist-browser" ] && ok "web/wallet comes from apps/wallet-web/dist-browser" ||
-  bad "RELEASE_BROWSER_WALLET: ${RELEASE_BROWSER_WALLET:-}"
-grep -qF 'VITE_WALLET_BACKEND=browser LTR_WALLET_WASM_DIR=' "$ROOT/scripts/release.sh" &&
+[ "$(printf '%s ' "${RELEASE_BROWSER_WALLETS[@]:-}")" = "wallet:main:apps/wallet-web/dist-browser-main wallet-testnet:testnet:apps/wallet-web/dist-browser " ] &&
+  ok "web/wallet is main's browser build (dist-browser-main), web/wallet-testnet the testnet's (dist-browser)" ||
+  bad "RELEASE_BROWSER_WALLETS: ${RELEASE_BROWSER_WALLETS[*]:-}"
+grep -qF "VITE_WALLET_BACKEND=browser VITE_WALLET_NETWORK='\$wnet' LTR_WALLET_WASM_DIR=" "$ROOT/scripts/release.sh" &&
   grep -qF "the web wallet's browser build is missing" "$ROOT/scripts/release.sh" &&
   grep -qF "is released without web/" "$ROOT/scripts/release.sh" &&
   ok "release.sh builds the browser wallet, fails when it is missing, and warns while wallet-web has none" ||
@@ -720,6 +768,18 @@ release_wallet_files "$tmp/wt2" 0.1.0
 cmp -s "$tmp/wt1/release/SHA256SUMS" "$tmp/wt2/release/SHA256SUMS" && cmp -s "$tmp/wt1/release/current.json" "$tmp/wt2/release/current.json" &&
   ok "the release files are the same from another directory, with other dates and modes" || bad "release_wallet_files depends on dates, modes or the directory"
 release_wallet_check "$tmp/wt1" 0.1.0 && ok "release_wallet_check passes a good tree" || bad "release_wallet_check refuses a good tree"
+# The testnet's build is web/wallet-testnet: its sums name every file under wallet-testnet/, so one network's
+# signed sums never pass for the other's (the service worker checks its own folder's names).
+wallet_tree "$tmp/wtt"
+release_wallet_files "$tmp/wtt" 0.1.0 wallet-testnet
+grep -qxF "$(sha256sum <"$tmp/wtt/sw.js" | cut -d' ' -f1)  wallet-testnet/sw.js" "$tmp/wtt/release/SHA256SUMS" &&
+  ! grep -q '  wallet/' "$tmp/wtt/release/SHA256SUMS" &&
+  ok "the testnet's build lists its files as wallet-testnet/…" || bad "the testnet's sums are not under wallet-testnet/"
+release_wallet_check "$tmp/wtt" 0.1.0 wallet-testnet && ok "release_wallet_check passes the testnet's tree as wallet-testnet" ||
+  bad "release_wallet_check refuses the testnet's tree"
+st=0; release_wallet_check "$tmp/wtt" 0.1.0 wallet >/dev/null 2>"$tmp/err" || st=$?
+[ "$st" != 0 ] && grep -q "outside wallet/" "$tmp/err" && ok "the testnet's tree checked as main's (wallet) is refused" ||
+  bad "the testnet's tree passed as main's: exit $st"
 # The tree is refused when it is not a browser build, has a release/ already, a link, an odd name or version.
 wallet_tree "$tmp/wt3"
 rm "$tmp/wt3/sw.js"
@@ -778,17 +838,18 @@ wallet_check_fails "a current.json without a version string fails" "not a versio
 cp -R "$tmp/wt1" "$tmp/wc5" && printf 'x\n' >"$tmp/wc5/release/install.sh"
 wallet_check_fails "an extra file in release/ fails" "does not name exactly|holds more than" "$tmp/wc5"
 
-# The release's file list holds SHA256SUMS.wallet exactly when wallet-web has a browser build.
+# The release's file list holds SHA256SUMS.wallet and SHA256SUMS.wallet-testnet exactly when wallet-web has a browser build.
 got="$(release_artifacts "$tmp/bw" 0.1.0 x86_64-unknown-linux-gnu 0 0 | tr '\n' ' ')"
-[ "$got" = "SHA256SUMS.wallet lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-pos-0.1.0.tar.gz latest.json " ] &&
-  ok "with a browser build the release holds SHA256SUMS.wallet" || bad "release_artifacts with a browser build: $got"
+[ "$got" = "SHA256SUMS.wallet SHA256SUMS.wallet-testnet lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-pos-0.1.0.tar.gz latest.json " ] &&
+  ok "with a browser build the release holds SHA256SUMS.wallet and SHA256SUMS.wallet-testnet" || bad "release_artifacts with a browser build: $got"
 grep -q 'SHA256SUMS.wallet' <<<"$(release_artifacts "$tmp/conf" 0.1.0 x86_64-unknown-linux-gnu 0 0)" &&
   bad "SHA256SUMS.wallet without a browser build" || ok "without a browser build there is no SHA256SUMS.wallet"
 # shellcheck disable=SC2016 # the lines of release.sh, as written
-if grep -qF "release_build_wasm '\$src' '\$work/target-wasm' '\$wasm_pkg'" "$ROOT/scripts/release.sh" &&
-  grep -qF 'LTR_WALLET_WASM_DIR='"'"'$wasm_pkg'"'"' pnpm run build' "$ROOT/scripts/release.sh" &&
-  grep -qF 'wallet_stage "$stage/$name/web/${RELEASE_BROWSER_WALLET%%:*}" "$version" "$dist/SHA256SUMS.wallet"' "$ROOT/scripts/release.sh"; then
-  ok "release.sh builds the wallet core, builds the browser wallet from it, writes its release files and SHA256SUMS.wallet"
+if grep -qF "release_build_wasm '\$src' '\$work/target-wasm-\$wnet' '\$work/wallet-wasm-\$wnet/pkg' '\$wnet'" "$ROOT/scripts/release.sh" &&
+  grep -qF "LTR_WALLET_WASM_DIR='\$work/wallet-wasm-\$wnet/pkg' pnpm run build" "$ROOT/scripts/release.sh" &&
+  grep -qF 'wallet_stage "$dest/$wname" "$version" "$sums/SHA256SUMS.$wname" "$wname"' "$ROOT/scripts/release.sh" &&
+  grep -qF 'stage_browser_wallets "$src" "$stage/$name/web" "$version" "$dist"' "$ROOT/scripts/release.sh"; then
+  ok "release.sh builds each network's wallet core, its browser wallet from it, its release files and SHA256SUMS.<name>"
 else
   bad "release.sh does not build the browser wallet's core and release files as it should"
 fi
@@ -807,6 +868,8 @@ else
 fi
 expect 2 "may not be called wallet" "a signer named wallet is refused (SHA256SUMS.wallet.<name>.sig would be ambiguous)" -- \
   --sign "$tmp/alice" --signer wallet
+expect 2 "may not be called wallet-testnet" "a signer named wallet-testnet is refused (SHA256SUMS.wallet-testnet is the testnet wallet's sums)" -- \
+  --sign "$tmp/alice" --signer wallet-testnet
 expect 2 "nothing to sign" "--wallet-only with --sign is refused" -- --wallet-only --sign "$tmp/alice" --signer alice
 
 # A release with a browser wallet verifies only if SHA256SUMS.wallet is signed by two keys, is the tarball's

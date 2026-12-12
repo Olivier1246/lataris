@@ -52,6 +52,8 @@ const Code = {
   ELSEWHERE: -68,
   /** The words and passphrase of a replacing restore are not the stored vault's (review C, L1). */
   NOT_THIS_WALLET: -69,
+  /** Main's core: the site's wallet service is on another network (a misconfigured site, never a reset). */
+  WRONG_SERVICE: -70,
 } as const;
 
 class Fail extends Error {
@@ -264,6 +266,9 @@ async function syncOnce(onProgress?: (keys: number, found: number) => void, need
       emit({ event: "fatal", code: "testnet_reset" });
       await closeVault();
     }
+    // On main the service of another network is a site to fix, not a chain that was reset: the vault stays
+    // open and the sync tries again later, as with a service that does not answer.
+    if (f.code === Code.WRONG_SERVICE) throw new Fail(Code.SERVICE_UNAVAILABLE, "service_network", 60);
     throw f;
   }
   if (Date.now() - feesAt >= FEES_MS) {

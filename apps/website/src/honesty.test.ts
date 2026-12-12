@@ -21,7 +21,7 @@ const shown = texts.filter((t) => t.file.endsWith(".html") || t.file.startsWith(
 
 /** The names of other cryptocurrencies the site never uses, stored encoded (base64 of each pattern), so the
  * plain names appear nowhere in the site's own source either. */
-const OTHER_COINS: readonly RegExp[] = [
+const OTHER_COINS: readonly string[] = [
   "Yml0Y29pbg==",
   "c2F0b3NoaQ==",
   "bmFrYW1vdG8=",
@@ -32,7 +32,18 @@ const OTHER_COINS: readonly RegExp[] = [
   "ZG9nZWNvaW4=",
   "XGJCVENcYg==",
   "XGJFVEhcYg==",
-].map((b64) => new RegExp(Buffer.from(b64, "base64").toString("utf8"), "i"));
+];
+
+/** The names of the coins a swap trades LTR with (Bitcoin and Ethereum, and their tickers), by their index in
+ * OTHER_COINS. They are named only where a swap is described: the catalogue entries below, and the pages that
+ * show them (the Wallets page's swaps section and the FAQ's answer on where LTR comes from). Everywhere else
+ * they, and every other name, stay out. */
+const SWAP_COINS = [0, 3, 8, 9];
+const decode = (b64: string) => new RegExp(Buffer.from(b64, "base64").toString("utf8"), "i");
+const STRICT_COINS = OTHER_COINS.filter((_, i) => !SWAP_COINS.includes(i)).map(decode);
+const SWAP_ONLY_COINS = SWAP_COINS.map((i) => decode(OTHER_COINS[i] ?? ""));
+const SWAP_KEYS = ["wallets.swaps.p1", "faq.ltr.a"] as const;
+const SWAP_PAGES = ["rendered /wallets", "rendered /faq"];
 
 /** Legal hedges, roadmap tone and dead addresses: never on a rendered page. */
 const NEVER_SHOWN: readonly RegExp[] = [
@@ -115,7 +126,7 @@ describe("honest words", () => {
     expect(all).toContain("designed to resist known quantum attacks on signatures");
   });
 
-  it("carries no banner, and no pre-launch, demo or no-value wording, on any page", () => {
+  it("carries no banner, and no pre-launch, demo or placeholder wording, on any page", () => {
     const layout = texts.find((t) => t.file.endsWith("/layout.tsx"))?.text ?? "";
     expect(layout).not.toContain("status-banner");
     expect(layout).not.toMatch(/Reviewed|Pre-launch/i);
@@ -123,7 +134,6 @@ describe("honest words", () => {
       [
         /pre-launch/i,
         /hold real value/i,
-        /(coins?|it) (has|have) no value/i,
         /worthless/i,
         /\bplaceholder\b/i,
         /tried by hand/i,
@@ -140,10 +150,22 @@ describe("honest words", () => {
     expect(bad).toEqual([]);
   });
 
-  it("states the main network's start once, plainly, in the FAQ only", () => {
+  it("states the main network's start plainly, on the home page and in the FAQ only", () => {
     const sentence = "The main network starts at";
     const rendered = allPageTexts();
-    expect(rendered.filter((p) => p.text.includes(sentence)).map((p) => p.path).sort()).toEqual(["/faq"]);
+    expect(rendered.filter((p) => p.text.includes(sentence)).map((p) => p.path).sort()).toEqual(["/", "/faq"]);
+  });
+
+  it("says that Testnet coins have no value only about the test network: on its own page and where it is introduced", () => {
+    const where = allPageTexts()
+      .filter((p) => /\bno value\b/i.test(p.text))
+      .map((p) => p.path)
+      .sort();
+    expect(where).toEqual(["/", "/download", "/faq", "/run-a-node", "/testnet"]);
+    // Every sentence that says it is about Testnet or its coins.
+    for (const p of allPageTexts().filter((p) => where.includes(p.path))) {
+      for (const m of p.text.matchAll(/[^.]*\bno value\b[^.]*\./gi)) expect(m[0], p.path).toMatch(/Testnet|test network|testnet/i);
+    }
   });
 
   it("calls the public test network Testnet in its words (devnet is only an identifier in commands and paths)", () => {
@@ -157,11 +179,34 @@ describe("honest words", () => {
     for (const t of texts) expect(t.text, t.file).not.toMatch(/security@lataris\.com/);
   });
 
-  it("speaks of Lataris only: no other cryptocurrency is named, in the pages or in the site's source", () => {
+  it("speaks of Lataris only: no other cryptocurrency is named, except Bitcoin and Ether where a swap is described", () => {
     expect(OTHER_COINS.length).toBeGreaterThanOrEqual(10);
-    const bad = texts.filter((t) => OTHER_COINS.some((re) => re.test(t.text))).map((t) => t.file);
+    const bad = texts.filter((t) => STRICT_COINS.some((re) => re.test(t.text))).map((t) => t.file);
     expect(bad).toEqual([]);
+    // The names of the two coins a swap trades are allowed in the swap entries of the English catalogue and in the
+    // two rendered pages that show them, and nowhere else.
+    // The English catalogue without the swap entries and the translators' comments about them; facts.ts, which quotes
+    // the documents' own sentences (docs/DESKTOP.md names the Bitcoin servers of the desktop app).
+    const english = (t: { file: string; text: string }) =>
+      t.file.endsWith("/i18n/en.ts")
+        ? {
+            file: t.file,
+            text: t.text
+              .split("\n")
+              .filter((line) => !SWAP_KEYS.some((k) => line.startsWith(`  "${k}":`)) && !/^\s*\/\/.*coin names/.test(line))
+              .join("\n"),
+          }
+        : t;
+    const outside = texts.filter((t) => !SWAP_PAGES.includes(t.file) && !t.file.endsWith("/src/facts.ts")).map(english);
+    expect(outside.filter((t) => SWAP_ONLY_COINS.some((re) => re.test(t.text))).map((t) => t.file)).toEqual([]);
+    // Where they are named, a swap is what is described: the sentence says so.
+    for (const key of SWAP_KEYS) {
+      const entry = texts.find((t) => t.file.endsWith("/i18n/en.ts"))?.text.split("\n").find((line) => line.startsWith(`  "${key}":`)) ?? "";
+      expect(entry, key).toMatch(/swap/i);
+      expect(entry, key).toMatch(/Bitcoin/);
+    }
     // The check itself works.
-    expect(OTHER_COINS.some((re) => re.test(Buffer.from("Yml0Y29pbg==", "base64").toString("utf8")))).toBe(true);
+    expect(STRICT_COINS.concat(SWAP_ONLY_COINS).every((re) => re.source.length > 0)).toBe(true);
+    expect(SWAP_ONLY_COINS.some((re) => re.test(Buffer.from("Yml0Y29pbg==", "base64").toString("utf8")))).toBe(true);
   });
 });

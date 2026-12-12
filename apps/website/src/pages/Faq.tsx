@@ -2,6 +2,8 @@ import { BoxNumber } from "@ltr/ui-kit";
 import type { ReactNode } from "react";
 import { boxNumber, Page } from "../components";
 import { type I18n, useI18n } from "../i18n/use";
+import { MAIN_GENESIS } from "../facts";
+import { MAIN } from "../monetary";
 import { net } from "../networks";
 
 interface Qa {
@@ -14,7 +16,23 @@ interface Qa {
 const qas = (x: I18n): Qa[] => [
   { id: "what", q: x.t("faq.what.q"), a: <p>{x.rich("faq.what.a")}</p> },
   { id: "get", q: x.t("faq.get.q"), a: <p>{x.rich("faq.get.a")}</p> },
-  { id: "live", q: x.t("faq.live.q"), a: <p>{x.rich("faq.live.a", { date: x.date(net("main").genesisTime) })}</p> },
+  { id: "ltr", q: x.t("faq.ltr.q"), a: <p>{x.rich("faq.ltr.a")}</p> },
+  { id: "live", q: x.t("faq.live.q"), a: <p>{x.rich("faq.live.a", { date: x.date(net("main").genesisTime), blocks: x.n(MAIN.launchFreeBlocks) })}</p> },
+  {
+    id: "genesis",
+    q: x.t("faq.genesis.q"),
+    a: (
+      <p>
+        {x.rich("faq.genesis.a", {
+          date: x.date(MAIN_GENESIS.time),
+          message: MAIN_GENESIS.message,
+          hash: MAIN_GENESIS.hash,
+          command: MAIN_GENESIS.command,
+        })}
+      </p>
+    ),
+  },
+  { id: "networks", q: x.t("faq.networks.q"), a: <p>{x.rich("faq.networks.a", { main: net("main").hrp, testnet: net("devnet").hrp })}</p> },
   { id: "quantum", q: x.t("faq.quantum.q"), a: <p>{x.rich("faq.quantum.a")}</p> },
   { id: "mine", q: x.t("faq.mine.q"), a: <p>{x.rich("faq.mine.a")}</p> },
   {
@@ -22,7 +40,7 @@ const qas = (x: I18n): Qa[] => [
     q: x.t("faq.no-peers.q"),
     a: (
       <>
-        <p>{x.t("faq.no-peers.a1", { port: net("devnet").p2pPort })}</p>
+        <p>{x.t("faq.no-peers.a1", { main: net("main").p2pPort, testnet: net("devnet").p2pPort })}</p>
         <p>{x.rich("faq.no-peers.a2")}</p>
       </>
     ),

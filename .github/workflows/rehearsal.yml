@@ -93,6 +93,73 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  # The main network's rehearsal (contrib/deploy/README.md, "Staging"): staging.sh --main up starts main's roles on
+  # main's real parameters (no faucet, no maker), and the smoke test's main steps check them against the published
+  # genesis. No block is mined: main's blocks need real proof of work and a time after 2026-12-15, and no override
+  # exists in any build. The seed memory test then runs with main's seed settings and 768 MiB of its proof-of-work
+  # caches taken out of the 4 GB limit (seed-memory.sh --network main). The rehearsal publishes Caddy on 127.0.0.1
+  # ports 80 and 443, free on a runner (its own job, so never beside the regtest one).
+  staging-main:
+    name: staging rehearsal of main, smoke test, seed memory under 4 GB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      LOGS: ${{ github.workspace }}/rehearsal-logs-main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: free disk space (the SDKs this job does not use)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustc -vV
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: rehearsal-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: rehearsal-cargo-
+      - name: staging.sh --main up (render, build the images with main's browser wallet, start every role, wait for health)
+        id: up
+        run: |
+          mkdir -p "$LOGS"
+          contrib/deploy/staging/staging.sh --main up 2>&1 | tee "$LOGS/up.log"
+      - name: smoke test (scripts/staging_smoke.sh --network main)
+        run: scripts/staging_smoke.sh --network main 2>&1 | tee "$LOGS/smoke.log"
+      - name: the rehearsal's container logs, for a failed run
+        if: failure() && steps.up.outcome != 'skipped'
+        run: |
+          mkdir -p "$LOGS"
+          docker ps -a > "$LOGS/docker-ps.txt" 2>&1 || true
+          contrib/deploy/staging/staging.sh --main compose --profile tools logs --no-color --timestamps > "$LOGS/compose.log" 2>&1 || true
+      - name: staging.sh --main down (nothing of the project is left)
+        if: always()
+        run: contrib/deploy/staging/staging.sh --main down 2>&1 | tee "$LOGS/down.log"
+      - name: seed memory test with main's settings (seed-memory.sh --network main, 200 peers, 30,000 blocks, 4 GB less main's caches)
+        if: always() && steps.up.outcome == 'success'
+        env:
+          LTR_IMAGE: lataris-testnet:local-main
+        run: |
+          scripts/heavy.sh cargo build --locked -p ltr-functional-tests --example seed_load
+          contrib/deploy/staging/seed-memory.sh --network main --peers 200 --blocks 30000 --limit 4g 2>&1 | tee "$LOGS/seed-memory.log"
+      - name: keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-main-logs
+          path: rehearsal-logs-main/
+          retention-days: 14
+          if-no-files-found: warn
+
   # devnet/up.sh --build release-builds the programs and web apps and starts three nodes, the miner, the
   # explorer and two wallet services; devnet/devnet.py check waits for coinbase maturity (100 blocks), pays
   # from the web wallet in Chromium, and checks confirmation, a reorganisation and a kill -9 of a node.

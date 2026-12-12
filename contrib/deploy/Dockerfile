@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
-# The Lataris testnet images, built from source (docs/TESTNET.md, contrib/deploy/README.md):
+# The Lataris images (main or the testnet), built from source (docs/TESTNET.md, contrib/deploy/README.md):
 #   runtime (the default, last stage): latarisd, lataris-cli, ltr-walletd, ltr-wallet-cli, ltr-explorer,
-#            ltr-faucet, ltr-pool and ltr-miner, with the explorer's, the faucet's and the wallet's web apps;
+#            ltr-faucet, ltr-pool, ltr-miner and ltr-maker, with the explorer's, the faucet's and the wallet's web apps;
 #            they run as the user ltr, 10001:10001 (docker-secrets.sh gives that group its secrets)
 #   caddy:   Caddy with the website in /srv/website
 #   pos:     the point-of-sale server (Node) with its page
 #
 #   docker build -f contrib/deploy/Dockerfile -t lataris-testnet:local .                (from the repository root)
+#   --build-arg WALLET_NETWORK=main   the browser wallet of the main network (the default is the testnet's)
 #   docker build -f contrib/deploy/Dockerfile --target caddy -t lataris-caddy:local \
 #     --build-arg WEBSITE_URL=https://lataris.com/ --build-arg EXPLORER_URL=https://explorer.lataris.com/ ... .
 #
@@ -52,20 +53,25 @@ COPY testdata/wallet/rescue.json testdata/wallet/rescue.json
 COPY contrib/makers contrib/makers
 FROM rustsrc AS rust
 RUN cargo build --release --locked \
-      -p latarisd -p ltr-walletd -p ltr-explorer -p ltr-faucet -p ltr-miner -p ltr-pool \
+      -p latarisd -p ltr-walletd -p ltr-explorer -p ltr-faucet -p ltr-miner -p ltr-pool -p ltr-maker \
  && mkdir /out \
  && cp target/release/latarisd target/release/lataris-cli target/release/ltr-walletd \
        target/release/ltr-wallet-cli target/release/ltr-explorer target/release/ltr-faucet \
-       target/release/ltr-miner target/release/ltr-pool /out/
+       target/release/ltr-miner target/release/ltr-pool target/release/ltr-maker /out/
 
 # The browser wallet's core (crates/ltr-wallet-web for wasm32, with its wasm-bindgen glue, as
 # scripts/build-wallet-wasm.sh makes it): the web wallet's browser build (below) embeds it, and fails without it.
 # wasm-bindgen-cli is the version Cargo.lock names, built with --locked.
 FROM rustsrc AS wasm
+# The browser wallet's core of the network this image serves: main's (the `main` feature, exporting
+# ltr_main_build) or the testnet's, as scripts/build-wallet-wasm.sh --network does.
+ARG WALLET_NETWORK=testnet
 RUN rustup target add wasm32-unknown-unknown \
  && cargo install wasm-bindgen-cli --locked --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" \
- && cargo build --locked -q -p ltr-wallet-web --target wasm32-unknown-unknown --release \
+ && case "$WALLET_NETWORK" in main) f="--features main" ;; testnet) f="" ;; *) echo "WALLET_NETWORK is main or testnet" >&2; exit 2 ;; esac \
+ && cargo build --locked -q -p ltr-wallet-web --target wasm32-unknown-unknown --release $f \
  && ! grep -q ltr_test_net_build target/wasm32-unknown-unknown/release/ltr_wallet_web.wasm \
+ && if [ "$WALLET_NETWORK" = main ]; then grep -q ltr_main_build target/wasm32-unknown-unknown/release/ltr_wallet_web.wasm; else ! grep -q ltr_main_build target/wasm32-unknown-unknown/release/ltr_wallet_web.wasm; fi \
  && mkdir -p /out/pkg \
  && wasm-bindgen --target web --no-typescript --out-dir /out/pkg target/wasm32-unknown-unknown/release/ltr_wallet_web.wasm
 
@@ -78,6 +84,7 @@ ARG WEBSITE_URL=https://lataris.com/
 ARG SOURCE_BASE=https://github.com/lataris-network/lataris/blob/main/
 ARG EXPLORER_URL=https://explorer.lataris.com/
 ARG STATUS_URL=https://status.lataris.com/status.json
+ARG WALLET_NETWORK=testnet
 # The pnpm version package.json names (packageManager).
 RUN npm install --global pnpm@12.21.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -90,6 +97,7 @@ COPY brand brand
 COPY contrib/release-signers contrib/release-signers
 # The wallet core the browser build embeds (vite/vault-integrity.ts reads it from here by default).
 COPY --from=wasm /out/pkg target/wallet-wasm/pkg
+COPY --from=wasm /out/pkg target/wallet-wasm-main/pkg
 RUN pnpm install --frozen-lockfile \
       --filter "@ltr/explorer-web..." --filter "@ltr/faucet-web..." --filter "@ltr/wallet-web..." \
       --filter "@ltr/website..." --filter "@ltr/pos..." \
@@ -98,8 +106,8 @@ RUN pnpm install --frozen-lockfile \
  && VITE_LTR_SOURCE_BASE="$SOURCE_BASE" VITE_LTR_STATUS_URL="$STATUS_URL" VITE_LTR_EXPLORER_URL="$EXPLORER_URL" \
       LTR_WEBSITE_URL="$WEBSITE_URL" pnpm --filter @ltr/website build \
  && mkdir -p /out/web-wallet /out/pos/server /out/pos/node_modules/@ltr/sdk \
- && VITE_WALLET_BACKEND=browser pnpm --filter "@ltr/wallet-web" build \
- && cp -R "$( [ -d apps/wallet-web/dist-browser ] && echo apps/wallet-web/dist-browser || echo apps/wallet-web/dist )/." /out/web-wallet/ \
+ && VITE_WALLET_BACKEND=browser VITE_WALLET_NETWORK="$WALLET_NETWORK" pnpm --filter "@ltr/wallet-web" build \
+ && cp -R "$( [ -d apps/wallet-web/dist-browser-main ] && [ "$WALLET_NETWORK" = main ] && echo apps/wallet-web/dist-browser-main || { [ -d apps/wallet-web/dist-browser ] && echo apps/wallet-web/dist-browser || echo apps/wallet-web/dist; } )/." /out/web-wallet/ \
  && cp -R apps/pos/server/dist /out/pos/server/dist \
  && cp -R apps/pos/dist /out/pos/dist \
  && cp -R packages/sdk/package.json packages/sdk/dist /out/pos/node_modules/@ltr/sdk/ \
@@ -120,6 +128,20 @@ COPY --from=web /out/pos /app/pos
 USER node
 WORKDIR /app/pos
 ENTRYPOINT ["node", "/app/pos/server/dist/main.js", "--static-dir", "/app/pos/dist"]
+
+# Bitcoin Core for the staging rehearsal's demo maker (regtest): the release the digest below pins, which the build
+# checks (ADD --checksum) before anything of it is unpacked. Staging only: a real maker's node is the operator's
+# own pin (site.testnet.env: MAKER_BITCOIND_URL and MAKER_BITCOIND_SHA256, checked by provision.sh).
+FROM ${BASE_IMAGE} AS bitcoind
+ARG BITCOIN_URL=https://bitcoincore.org/bin/bitcoin-core-32.1/bitcoin-32.1-x86_64-linux-gnu.tar.gz
+ARG BITCOIN_SHA256=61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963
+ADD --checksum=sha256:${BITCOIN_SHA256} ${BITCOIN_URL} /tmp/core.tar.gz
+RUN tar -xzf /tmp/core.tar.gz -C /usr/local --strip-components=1 --wildcards --no-same-owner '*/bin/bitcoind' '*/bin/bitcoin-cli' \
+ && rm /tmp/core.tar.gz \
+ && groupadd --system --gid 10001 ltr \
+ && useradd --system --uid 10001 --gid 10001 --home-dir /data --create-home ltr
+USER ltr
+WORKDIR /data
 
 FROM ${BASE_IMAGE} AS runtime
 RUN groupadd --system --gid 10001 ltr \

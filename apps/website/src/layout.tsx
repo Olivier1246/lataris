@@ -272,6 +272,9 @@ export function Layout({ children }: { children: ReactNode }) {
                 <a href={REPORT_VULNERABILITY_URL}>{x.t("footer.report")}</a>
               </li>
               <li>
+                <LLink to="/testnet">{x.route("/testnet").label}</LLink>
+              </li>
+              <li>
                 <LLink to="/status">{x.route("/status").label}</LLink>
               </li>
               <li>

@@ -48,10 +48,11 @@ use crate::eth::terms::{EvmDirection, EvmTerms};
 use crate::eth::tx::Eip1559Tx;
 use crate::eth::{Address, Deployment, FRESHNESS};
 use crate::keys::SwapKeys;
+use crate::lataris::bump::{Ctx, LtrTxKind, Outcome};
 use crate::lataris::{
     BuiltLeaf, LatarisChain, LeafSpec, LeafSpendPlan, LtrOutPoint, RawLtrTx, TreeRules, sign_tree,
 };
-use crate::net::{BtcNetwork, LEGAL_OPINION_REF, SwapNetworks};
+use crate::net::{BtcNetwork, SwapNetworks};
 use crate::record::{Role, State};
 use crate::store::SwapStore;
 use crate::timeouts::{Views, freshness};
@@ -156,15 +157,12 @@ pub struct EvmEngine {
 }
 
 impl EvmEngine {
-    /// An engine; refuses a deployment the build does not allow (main without the legal
-    /// opinion, USDT off main, another network than the keys'), a Lataris node on another
+    /// An engine; refuses a deployment the build does not allow (USDT off main, another network
+    /// than the keys'), a Lataris node on another
     /// network, and operators on another chain or serving other code than the pinned one.
     pub fn new(parts: EvmEngineParts) -> Result<Self> {
         let lataris = parts.keys.networks().lataris;
-        parts
-            .eth
-            .deployment()
-            .check_allowed(lataris, LEGAL_OPINION_REF)?;
+        parts.eth.deployment().check_allowed(lataris)?;
         let genesis = *ltr_wallet::genesis_hash(lataris).as_bytes();
         if parts.ltr.genesis() != genesis {
             return Err(SwapError::Network(
@@ -680,7 +678,7 @@ impl EvmEngine {
         Ok(leaf)
     }
 
-    /// A signed spend of this wallet's `leaf` of the Lataris tree.
+    /// A signed spend of this wallet's `leaf` of the Lataris tree, with its plan.
     fn ltr_leaf_spend(
         &self,
         rec: &EvmSwapRecord,
@@ -689,7 +687,7 @@ impl EvmEngine {
         leaf: &BuiltLeaf,
         preimage: Option<[u8; 32]>,
         lock_time: u64,
-    ) -> Result<RawLtrTx> {
+    ) -> Result<(RawLtrTx, LeafSpendPlan)> {
         let key = self.keys.lataris_key(rec.n)?;
         let fee = self.ltr.leaf_spend_fee(leaf.bytes.len(), 1)?;
         let plan = LeafSpendPlan {
@@ -704,7 +702,91 @@ impl EvmEngine {
         };
         let prepared = self.ltr.prepare_leaf_spend(&plan)?;
         let sig = sign_tree(&key, &prepared.message)?;
-        self.ltr.finish_leaf_spend(&prepared, &[Some(sig)])
+        Ok((self.ltr.finish_leaf_spend(&prepared, &[Some(sig)])?, plan))
+    }
+
+    /// Follow the Lataris transaction `raw` this wallet just built, to be stored and sent next
+    /// ([`crate::lataris::bump`]): `amount` is what it moves, `deadline` the relevant timeout on
+    /// the Lataris clock.
+    fn follow_ltr(
+        &self,
+        rec: &mut EvmSwapRecord,
+        kind: LtrTxKind,
+        raw: &RawLtrTx,
+        plan: Option<&LeafSpendPlan>,
+        amount: u64,
+        deadline: u64,
+    ) {
+        let read = self
+            .ltr
+            .tip()
+            .and_then(|tip| self.ltr.vsize(raw).map(|v| (tip, v)));
+        match read {
+            Ok((tip, vsize)) => {
+                rec.ltr_fees.follow(
+                    kind,
+                    raw,
+                    plan,
+                    vsize,
+                    amount,
+                    (tip.height, tip.mtp),
+                    deadline,
+                );
+            }
+            Err(e) => rec
+                .attention
+                .push(format!("the fee of this {kind:?} is not followed: {e}")),
+        }
+    }
+
+    /// The most confirmations of any version of this wallet's Lataris `kind`.
+    fn ltr_versions_confirmed(&self, rec: &EvmSwapRecord, kind: LtrTxKind) -> Result<u64> {
+        Ok(rec
+            .ltr_fees
+            .confirmations(kind, &*self.ltr)?
+            .map_or(0, u64::from))
+    }
+
+    /// Advance the fee watch of this wallet's Lataris `kind` whose version sent last is
+    /// `current`: sent again, replaced at a higher fee (stored, then sent), or a lock given a
+    /// child. `x` for a claim.
+    fn ltr_fee_step(
+        &self,
+        rec: &mut EvmSwapRecord,
+        kind: LtrTxKind,
+        current: &RawLtrTx,
+        x: Option<[u8; 32]>,
+    ) -> Result<()> {
+        if rec.ltr_fees.watch(kind).is_none() {
+            return Ok(());
+        }
+        let tip = self.ltr.tip()?;
+        let ctx = Ctx {
+            ltr: &*self.ltr,
+            height: tip.height,
+            mtp: tip.mtp,
+            now: self.clock.now(),
+            key: self.keys.lataris_key(rec.n).ok(),
+            preimage: x,
+            // The engine of Ethereum pairs is built with the keys its lock state allows: a
+            // wallet that cannot sign refuses the child itself.
+            wallet_locked: self.keys.is_retained(),
+        };
+        match rec.ltr_fees.step(kind, current, &ctx)? {
+            Outcome::Nothing | Outcome::Rebroadcast => {}
+            Outcome::Stuck(why) => rec.attention.push(why),
+            Outcome::Replaced(new) => {
+                match kind {
+                    LtrTxKind::Claim => rec.ltr_claim = Some(new.clone()),
+                    LtrTxKind::Refund => rec.ltr_refund = Some(new.clone()),
+                    LtrTxKind::Lock => {}
+                }
+                let what = format!("{kind:?} fee bump (RBF)");
+                self.send_ltr(rec, &new, &what)?;
+            }
+            Outcome::Child(child) => self.send_ltr(rec, &child, "lock child (CPFP)")?,
+        }
+        Ok(())
     }
 
     /// The Lataris lock of `terms` paying exactly `amount`, with its confirmations.

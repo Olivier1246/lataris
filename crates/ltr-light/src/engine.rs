@@ -193,6 +193,9 @@ pub enum Input {
     Watch(Vec<Vec<u8>>),
     /// Send this transaction.
     Broadcast(Box<Transaction>),
+    /// Send this transaction again, at once, to every connected peer (a swap's stuck claim or
+    /// refund).
+    Rebroadcast(Box<Transaction>),
     /// Fetch the block at this height (again, if it left the cache).
     WantBlock(u32),
 }
@@ -369,6 +372,25 @@ struct Bcast {
     created: u64,
 }
 
+impl Bcast {
+    /// `tx`, queued at `unix` and not sent yet.
+    fn new(tx: Transaction, unix: u64) -> Self {
+        Self {
+            txid: tx.txid(),
+            tx,
+            sent_to: BTreeSet::new(),
+            sent_addrs: BTreeSet::new(),
+            probed: BTreeSet::new(),
+            confirmed_by: None,
+            mined: None,
+            first_sent: None,
+            last_sent: 0,
+            last_probe: 0,
+            created: unix,
+        }
+    }
+}
+
 /// The light client's state machine.
 #[derive(Debug)]
 pub struct Engine {
@@ -495,19 +517,30 @@ impl Engine {
             }
             Input::Broadcast(tx) => {
                 let wtxid = tx.wtxid();
-                self.bcasts.entry(wtxid).or_insert_with(|| Bcast {
-                    txid: tx.txid(),
-                    tx: *tx,
-                    sent_to: BTreeSet::new(),
-                    sent_addrs: BTreeSet::new(),
-                    probed: BTreeSet::new(),
-                    confirmed_by: None,
-                    mined: None,
-                    first_sent: None,
-                    last_sent: 0,
-                    last_probe: 0,
-                    created: now.unix,
-                });
+                self.bcasts
+                    .entry(wtxid)
+                    .or_insert_with(|| Bcast::new(*tx, now.unix));
+            }
+            Input::Rebroadcast(tx) => {
+                let wtxid = tx.wtxid();
+                let live: Vec<(PeerId, SocketAddr)> =
+                    self.peers.iter().map(|(id, p)| (*id, p.addr)).collect();
+                let b = self
+                    .bcasts
+                    .entry(wtxid)
+                    .or_insert_with(|| Bcast::new(*tx, now.unix));
+                for (id, addr) in &live {
+                    b.sent_to.insert(*id);
+                    b.sent_addrs.insert(*addr);
+                }
+                if !live.is_empty() {
+                    b.first_sent.get_or_insert(now.ms);
+                    b.last_sent = now.ms;
+                }
+                let tx = b.tx.clone();
+                for (id, _) in live {
+                    self.send(id, Message::Tx(Box::new(tx.clone())));
+                }
             }
             Input::WantBlock(h) => self.want_block(h),
         }

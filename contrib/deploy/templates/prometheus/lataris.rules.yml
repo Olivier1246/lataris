@@ -1,4 +1,4 @@
-# Alert rules of the public testnet, rendered by contrib/deploy/render.sh from site.env.
+# Alert rules of a Lataris network (main or the testnet), rendered by contrib/deploy/render.sh from its settings file.
 # Check with: promtool check rules lataris.rules.yml
 groups:
   - name: lataris-machines

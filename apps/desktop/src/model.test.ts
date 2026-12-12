@@ -31,6 +31,7 @@ import {
   pingText,
   standingText,
   testnetServices,
+  explorerOffered,
   updateLine,
   MAX_PEERS,
   MIN_SPAN_MS,
@@ -64,6 +65,8 @@ const d: Defaults = {
   settings_file: "/home/u/.config/org.lataris.desktop/settings.json",
   swap_esplora_devnet: ["https://mempool.space/signet/api", "https://blockstream.info/signet/api"],
   swap_eth_rpc_devnet: ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.gateway.tenderly.co", "https://1rpc.io/sepolia"],
+  swap_esplora_main: ["https://mempool.space/api", "https://blockstream.info/api"],
+  swap_eth_rpc_main: ["https://ethereum-rpc.publicnode.com", "https://mainnet.gateway.tenderly.co", "https://eth.drpc.org"],
 };
 
 const form: SetupForm = { ...initialForm(null, d), datadir: "~/.lataris-desktop" };
@@ -74,16 +77,19 @@ describe("first-run form", () => {
     expect(hasErrors(checkSetup({ ...form, datadir: "/data/ltr" }, d, null))).toBe(false);
   });
 
-  it("refuses the main network, which is not available yet", () => {
-    expect(checkSetup({ ...form, network: "main" }, d, true).network).toBe("The main network is not available yet.");
-    expect(networks().find((n) => n.id === "main")?.enabled).toBe(false);
+  it("runs the main network", () => {
+    expect(checkSetup({ ...form, network: "main" }, d, true).network).toBeUndefined();
+    expect(networks().find((n) => n.id === "main")?.enabled).toBe(true);
   });
 
-  it("offers Testnet first and by default, and regtest only under Developer", () => {
+  it("offers main first and to a new install, Testnet second, and regtest only under Developer", () => {
+    expect(networks()[0]).toMatchObject({ id: "main", name: "Main", enabled: true, developer: false });
+    expect(initialForm(null, d).network).toBe("main");
     // The public test network's identifier is devnet; people see it as Testnet.
-    expect(networks()[0]).toMatchObject({ id: "devnet", name: "Testnet", enabled: true, developer: false });
-    expect(initialForm(null, d).network).toBe("devnet");
-    expect(networks().filter((n) => !n.developer).map((n) => n.id)).toEqual(["devnet", "main"]);
+    expect(networks()[1]).toMatchObject({ id: "devnet", name: "Testnet", enabled: true, developer: false });
+    expect(networks().filter((n) => !n.developer).map((n) => n.id)).toEqual(["main", "devnet"]);
+    // A saved testnet setup stays on the testnet.
+    expect(initialForm({ network: "devnet", datadir: "/data/ltr", prune_mib: 0 }, d).network).toBe("devnet");
     expect(networks().filter((n) => n.developer).map((n) => n.id)).toEqual(["regtest"]);
     expect(networkName("devnet")).toBe("Testnet");
     expect(networkName("regtest")).toBe("Regtest");
@@ -102,7 +108,11 @@ describe("first-run form", () => {
   it("checks the prune target per network", () => {
     expect(minPruneMib("devnet", d)).toBe(3072);
     expect(minPruneMib("regtest", d)).toBe(1);
-    expect(checkSetup({ ...form, pruned: true, pruneMib: "3071" }, d, true).prune).toBe(`At least ${formatNumber(3072)} MiB on Testnet.`);
+    expect(minPruneMib("main", d)).toBe(3072);
+    expect(checkSetup({ ...form, pruned: true, pruneMib: "3071" }, d, true).prune).toBe(`At least ${formatNumber(3072)} MiB on Main.`);
+    expect(checkSetup({ ...form, network: "devnet", pruned: true, pruneMib: "3071" }, d, true).prune).toBe(
+      `At least ${formatNumber(3072)} MiB on Testnet.`,
+    );
     expect(checkSetup({ ...form, pruned: true, pruneMib: "3072" }, d, true).prune).toBeUndefined();
     expect(checkSetup({ ...form, network: "regtest", pruned: true, pruneMib: "5" }, d, true).prune).toBeUndefined();
     expect(checkSetup({ ...form, pruned: true, pruneMib: "4.5" }, d, true).prune).toMatch(/whole number/);
@@ -161,6 +171,14 @@ describe("sync state", () => {
       tone: "warn",
     });
     expect(syncState(lonely, { network: "devnet", peers: ["127.0.0.1:47433"] }).label).toMatch(/peers you added/);
+  });
+
+  it("explains a main-network node with no peers without calling it a testnet node", () => {
+    const lonely = { ...chain, chain: "main", peers: 0, peer_height: null };
+    expect(syncState(lonely, { network: "main", peers: [] })).toEqual({
+      label: "No peers yet. Looking for other nodes. You can also add a peer in Settings.",
+      tone: "warn",
+    });
   });
 });
 
@@ -280,7 +298,7 @@ describe("modes in the form", () => {
   });
 
   it("sends only what each mode uses", () => {
-    expect(choiceFromForm({ ...form, peers: "127.0.0.1:47433", pruned: true, pruneMib: "4000" })).toEqual({
+    expect(choiceFromForm({ ...form, network: "devnet", peers: "127.0.0.1:47433", pruned: true, pruneMib: "4000" })).toEqual({
       network: "devnet",
       datadir: "~/.lataris-desktop",
       mode: "local",
@@ -296,7 +314,7 @@ describe("modes in the form", () => {
     expect(choiceFromForm({ ...form, mode: "cold", acceptIncoming: true }).accept_incoming).toBe(false);
     expect(choiceFromForm({ ...remote, acceptIncoming: true }).accept_incoming).toBe(false);
     const cold = choiceFromForm({ ...form, mode: "cold", watchOnly: true, peers: "10.0.0.1", pruned: true });
-    expect(cold).toEqual({ network: "devnet", datadir: "~/.lataris-desktop", mode: "cold", watch_only: false, prune_mib: 0, peers: [], accept_incoming: false, swap_esplora: null, swap_eth_rpc: null });
+    expect(cold).toEqual({ network: "main", datadir: "~/.lataris-desktop", mode: "cold", watch_only: false, prune_mib: 0, peers: [], accept_incoming: false, swap_esplora: null, swap_eth_rpc: null });
     expect(choiceFromForm({ ...remote, remoteHost: " 10.0.0.2 " }).remote).toEqual({
       host: "10.0.0.2",
       rpc_port: 47432,
@@ -500,6 +518,7 @@ describe("the peer list", () => {
 describe("accepting incoming connections", () => {
   it("gives the port the app listens on and the steps to forward it", () => {
     expect(p2pPort("devnet")).toBe(47_473);
+    expect(p2pPort("main")).toBe(47_373);
     expect(p2pPort("regtest")).toBe(47_573);
     const steps = forwardingSteps(47_473);
     expect(steps).toHaveLength(5);
@@ -509,11 +528,15 @@ describe("accepting incoming connections", () => {
 });
 
 describe("test coins, mining and payments", () => {
-  it("offers the faucet and the explorer on Testnet only", () => {
+  it("offers the faucet on Testnet only, and an explorer on main and Testnet", () => {
     expect(testnetServices("devnet")).toBe(true);
     expect(testnetServices("main")).toBe(false);
     expect(testnetServices("regtest")).toBe(false);
     expect(testnetServices(undefined)).toBe(false);
+    expect(explorerOffered("main")).toBe(true);
+    expect(explorerOffered("devnet")).toBe(true);
+    expect(explorerOffered("regtest")).toBe(false);
+    expect(explorerOffered(undefined)).toBe(false);
   });
 
   it("says where a payment stands", () => {
@@ -597,7 +620,8 @@ describe("the Ethereum servers for swaps", () => {
   it("start from the Sepolia pair on Testnet, none on regtest, and follow the Bitcoin field's rules", () => {
     expect(defaultSwapEthServers("devnet", d)).toEqual(sepolia);
     expect(defaultSwapEthServers("regtest", d)).toEqual([]);
-    expect(swapEthServersText(initialForm(null, d), d)).toBe(sepolia.join(" "));
+    expect(defaultSwapEthServers("main", d)).toEqual(d.swap_eth_rpc_main);
+    expect(swapEthServersText(initialForm(null, d), d)).toBe(d.swap_eth_rpc_main.join(" "));
     expect(choiceFromForm(form).swap_eth_rpc).toBeNull();
     const off = updateForm(form, { swapEthRpc: "" }, undefined);
     expect(choiceFromForm(off).swap_eth_rpc).toEqual([]);
@@ -613,12 +637,13 @@ describe("the Ethereum servers for swaps", () => {
 describe("the Bitcoin servers for swaps", () => {
   const signet = ["https://mempool.space/signet/api", "https://blockstream.info/signet/api"];
 
-  it("start from the network's defaults: the signet pair on Testnet, none on regtest", () => {
+  it("start from the network's defaults: the main-network pair on main, the signet pair on Testnet, none on regtest", () => {
     expect(defaultSwapServers("devnet", d)).toEqual(signet);
     expect(defaultSwapServers("regtest", d)).toEqual([]);
-    expect(defaultSwapServers("main", d)).toEqual([]);
+    expect(defaultSwapServers("main", d)).toEqual(["https://mempool.space/api", "https://blockstream.info/api"]);
     expect(initialForm(null, d).swapEsplora).toBeNull();
-    expect(swapServersText(initialForm(null, d), d)).toBe(signet.join(" "));
+    expect(swapServersText(initialForm(null, d), d)).toBe(d.swap_esplora_main.join(" "));
+    expect(swapServersText({ network: "devnet", swapEsplora: null }, d)).toBe(signet.join(" "));
     expect(swapServersText({ network: "regtest", swapEsplora: null }, d)).toBe("");
     expect(hasErrors(checkSetup(form, d, true))).toBe(false);
   });

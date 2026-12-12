@@ -1,10 +1,14 @@
 import { type Column, Table } from "@ltr/ui-kit";
+import type { ReactNode } from "react";
 import { Block, DocLink, Page } from "../components";
 import { DESKTOP_MIN, TESTNET } from "../facts";
 import { type I18n, useI18n } from "../i18n/use";
 import { WEB_WALLET_URL } from "../links";
 import { type Detected, useVisitorOs } from "../os";
 import {
+  ANDROID_MINIMUM,
+  ANDROID_SUMS_FILE,
+  ANDROID_SUMS_URL,
   type FileId,
   FILES,
   file,
@@ -42,6 +46,7 @@ function Locker({
   req,
   files,
   more,
+  alternative,
 }: {
   id: string;
   os: Os;
@@ -50,6 +55,8 @@ function Locker({
   req: string;
   files: { id: FileId; label: string }[];
   more?: { id: FileId; label: string };
+  /** A sentence under the files, for another way to use Lataris on this system. */
+  alternative?: ReactNode;
 }) {
   const x = useI18n();
   return (
@@ -70,6 +77,7 @@ function Locker({
           <a href={downloadUrl(more.id)}>{more.label}</a>
         </p>
       )}
+      {alternative && <p className="locker-alt">{alternative}</p>}
     </section>
   );
 }
@@ -104,6 +112,7 @@ const checkCommands = (x: I18n): { os: Os; label: string; command: string }[] =>
     command: `shasum -a 256 Lataris_${VERSION}_*.dmg\ngrep .dmg ${SHA256SUMS_FILE}`,
   },
   { os: "linux", label: x.t("download.check.linux"), command: `sha256sum -c --ignore-missing ${SHA256SUMS_FILE}` },
+  { os: "android", label: x.t("download.check.android"), command: `sha256sum -c --ignore-missing ${ANDROID_SUMS_FILE}` },
 ];
 
 function Check({ visitor }: { visitor: Detected | undefined }) {
@@ -116,6 +125,7 @@ function Check({ visitor }: { visitor: Detected | undefined }) {
         <div className="section-main">
           <p>{x.rich("download.check.p1", { file: SHA256SUMS_FILE, url: SHA256SUMS_URL })}</p>
           <p>{x.t("download.check.p2")}</p>
+          <p>{x.rich("download.check.android.note", { file: ANDROID_SUMS_FILE, url: ANDROID_SUMS_URL })}</p>
         </div>
         <div className="section-side commands">
           {checkCommands(x).map((c) => (
@@ -189,8 +199,22 @@ function FirstRun({ visitor }: { visitor: Detected | undefined }) {
               <Block>{`sudo apt install ./${file("linuxDeb").name}`}</Block>
               <Block>{`chmod +x ${file("linuxAppImage").name}`}</Block>
             </div>
+            <div className={cls("android")} data-os="android">
+              <h3>
+                Android
+                {here("android")}
+              </h3>
+              <p>{x.t("download.first.android.intro")}</p>
+              <ol className="firstrun-steps">
+                <li>{x.t("download.first.android.1")}</li>
+                <li>{x.rich("download.first.android.2")}</li>
+                <li>{x.rich("download.first.android.3")}</li>
+                <li>{x.rich("download.first.android.4")}</li>
+              </ol>
+            </div>
           </div>
-          <p className="after-run">{x.rich("download.first.after", { amount: TESTNET.faucet.amountLtr })}</p>
+          <p className="after-run">{x.rich("download.first.after")}</p>
+          <p className="after-run">{x.rich("download.first.testnet", { amount: TESTNET.faucet.amountLtr })}</p>
         </div>
       </div>
     </section>
@@ -198,10 +222,11 @@ function FirstRun({ visitor }: { visitor: Detected | undefined }) {
 }
 
 /**
- * The Download page: the three systems as a row of box doors, the visitor's own marked and its first file
- * the one key tag; a phone visitor is pointed to the wallet in the browser instead. Then how to check a
- * download and what to do when the system stops the app at its first run. Every link goes to a file of the
- * release the desktop app's own version names.
+ * The Download page: the four systems (Windows, macOS, Linux, Android) as a row of box doors, the visitor's
+ * own marked and its first file the one key tag; a visitor on another kind of phone or tablet is pointed to
+ * the wallet in the browser instead (Android's door offers it too). Then how to check a download and what to
+ * do when the system stops the app at its first run. Every link goes to a file of the release the desktop
+ * app's own version names.
  */
 export function DownloadPage() {
   const visitor = useVisitorOs();
@@ -255,6 +280,16 @@ export function DownloadPage() {
             { id: "linuxAppImage", label: x.t("dd.linux.appimage") },
           ]}
           more={{ id: "linuxPrograms", label: x.t("download.linux.programs") }}
+        />
+        <Locker
+          id="android"
+          os="android"
+          title="Android"
+          here={visitor === "android"}
+          req={x.t("download.android.req", { version: ANDROID_MINIMUM })}
+          files={[{ id: "androidArm64", label: x.t("download.android.apk") }]}
+          more={{ id: "androidX86_64", label: x.t("download.android.x86") }}
+          alternative={x.rich("download.android.browser")}
         />
       </div>
 

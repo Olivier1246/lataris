@@ -186,6 +186,10 @@ export interface Defaults {
   swap_esplora_devnet: string[];
   /** The Ethereum (Sepolia) servers the testnet's Ethereum pairs start with; regtest has none. */
   swap_eth_rpc_devnet: string[];
+  /** The Bitcoin main-network servers main's swaps start with. */
+  swap_esplora_main: string[];
+  /** The Ethereum main-network servers main's Ethereum pairs start with. */
+  swap_eth_rpc_main: string[];
 }
 
 export interface Status {

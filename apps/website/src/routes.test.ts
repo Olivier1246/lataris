@@ -23,23 +23,23 @@ describe("the route table", () => {
       "Wallets",
       "Run a node",
       "Mining",
-      "Testnet",
       "Developers",
       "Status",
       "FAQ",
+      "Testnet",
     ]);
     for (const gone of ["/roadmap", "/research", "/lips", "/brand", "/verify", "/economics"]) {
       expect(ROUTES.some((r) => r.path === gone), gone).toBe(false);
     }
   });
 
-  it("groups the menu as Learn, Use and Build; Status and the FAQ are in the footer only", () => {
+  it("groups the menu as Learn, Use and Build; Status, the FAQ and Testnet are in the footer only", () => {
     expect(GROUPS).toEqual(["Learn", "Use", "Build"]);
     const of = (g: string) => ROUTES.filter((r) => r.group === g).map((r) => r.path);
     expect(of("Learn")).toEqual(["/why", "/how-it-works", "/monetary-policy", "/cryptography", "/security"]);
-    expect(of("Use")).toEqual(["/download", "/wallets", "/run-a-node", "/mining", "/testnet"]);
+    expect(of("Use")).toEqual(["/download", "/wallets", "/run-a-node", "/mining"]);
     expect(of("Build")).toEqual(["/developers"]);
-    expect(ROUTES.filter((r) => r.group === null).map((r) => r.path)).toEqual(["/", "/status", "/faq"]);
+    expect(ROUTES.filter((r) => r.group === null).map((r) => r.path)).toEqual(["/", "/status", "/faq", "/testnet"]);
   });
 
   it("names in the navigation only sections that exist on their page", () => {

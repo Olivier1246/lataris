@@ -1,6 +1,8 @@
 # ADR 0021: The wallet core in a browser (wasm32), and the seams it needs
 Status: **accepted** (2026-12-11). Gate 0 passed on desktop Chromium; the gate on real phones is still
-to be run (below).
+to be run (below). Amended 2026-12-12: the core is built once per network, main's (`wallet.lataris.com`, the
+`main` feature) and the testnet's (`testnet-wallet.lataris.com`); each build refuses every other network
+(docs/WALLET.md, "The browser wallet").
 
 **Context.** The web wallet (`wallet.lataris.com`, testnet only) runs the wallet core as WebAssembly in a
 dedicated Web Worker, so the recovery words and keys stay out of the page and off every server. Until

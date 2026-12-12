@@ -2283,15 +2283,6 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         assert!(s.problem.unwrap().message.contains("latarisd not found"));
 
-        let mut main = f.settings.clone();
-        main.network = Network::Main;
-        sup.start(main);
-        let s = wait_until(&sup, "main refused", |s| {
-            s.problem
-                .as_ref()
-                .is_some_and(|p| p.kind == ProblemKind::Settings)
-        });
-        assert!(s.problem.unwrap().message.contains("main network"));
         assert!(sup.quit(Duration::from_secs(10)));
     }
 

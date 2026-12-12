@@ -5,6 +5,7 @@
 // words around them are the page's.
 import tauri from "../../desktop/src-tauri/tauri.conf.json" with { type: "json" };
 import tauriMacos from "../../desktop/src-tauri/tauri.macos.conf.json" with { type: "json" };
+import tauriAndroid from "../../mobile/src-tauri/tauri.conf.json" with { type: "json" };
 import { REPO_URL } from "./links";
 
 /** The desktop app's version, from its Tauri configuration. */
@@ -25,10 +26,44 @@ export const SHA256SUMS_FILE = "SHA256SUMS";
 /** The oldest macOS the app runs on, from the macOS bundle configuration ("11.0" is macOS 11). */
 export const MACOS_MINIMUM: string = tauriMacos.bundle.macOS.minimumSystemVersion.replace(/\.0$/, "");
 
-/** The systems a visitor can be on, and the first-run guidance for each. */
-export type Os = "windows" | "mac" | "linux";
+/** The Android release's own list of SHA-256 hashes (release-android.yml), signed by the maintainers like SHA256SUMS. */
+export const ANDROID_SUMS_FILE = "SHA256SUMS.android";
 
-export type FileId = "windowsInstaller" | "windowsPrograms" | "macArm" | "macIntel" | "linuxDeb" | "linuxAppImage" | "linuxPrograms";
+/** Android's version names by API level, for the oldest one the app's manifest (minSdk) allows. */
+const ANDROID_RELEASES: Readonly<Record<number, string>> = {
+  26: "8",
+  27: "8.1",
+  28: "9",
+  29: "10",
+  30: "11",
+  31: "12",
+  32: "12L",
+  33: "13",
+  34: "14",
+  35: "15",
+  36: "16",
+};
+
+/** The oldest Android the app runs on, from the app's own configuration (`minSdkVersion`: 26 is Android 8). */
+export const ANDROID_MINIMUM: string = (() => {
+  const name = ANDROID_RELEASES[tauriAndroid.bundle.android.minSdkVersion];
+  if (!name) throw new Error(`no Android release name for API level ${tauriAndroid.bundle.android.minSdkVersion}`);
+  return name;
+})();
+
+/** The systems a visitor can be on, and the first-run guidance for each. */
+export type Os = "windows" | "mac" | "linux" | "android";
+
+export type FileId =
+  | "windowsInstaller"
+  | "windowsPrograms"
+  | "macArm"
+  | "macIntel"
+  | "linuxDeb"
+  | "linuxAppImage"
+  | "linuxPrograms"
+  | "androidArm64"
+  | "androidX86_64";
 
 export interface ReleaseFile {
   id: FileId;
@@ -46,6 +81,9 @@ export const FILES: readonly ReleaseFile[] = [
   { id: "linuxDeb", os: "linux", name: `Lataris_${VERSION}_amd64.deb` },
   { id: "linuxAppImage", os: "linux", name: `Lataris_${VERSION}_amd64.AppImage` },
   { id: "linuxPrograms", os: "linux", name: `lataris-${VERSION}-x86_64-unknown-linux-gnu.tar.gz` },
+  // The Android app (apps/mobile): the release's version, signed with the release key (docs/RELEASE.md, "Android").
+  { id: "androidArm64", os: "android", name: `lataris-${VERSION}-arm64.apk` },
+  { id: "androidX86_64", os: "android", name: `lataris-${VERSION}-x86_64.apk` },
 ];
 
 const BY_ID = new Map(FILES.map((f) => [f.id, f]));
@@ -64,3 +102,6 @@ export function downloadUrl(id: FileId): string {
 
 /** The link to the release's SHA256SUMS. */
 export const SHA256SUMS_URL = `${DOWNLOAD_BASE}${SHA256SUMS_FILE}`;
+
+/** The link to the Android release's SHA256SUMS.android. */
+export const ANDROID_SUMS_URL = `${DOWNLOAD_BASE}${ANDROID_SUMS_FILE}`;

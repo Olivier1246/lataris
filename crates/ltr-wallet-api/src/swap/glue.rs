@@ -16,13 +16,15 @@ use ltr_json::ClientError;
 use ltr_primitives::encode::Encode;
 use ltr_primitives::{Amount, Block, BlockHash, Transaction, Txid, decode};
 use ltr_swap::chain::ChainTip;
+use ltr_swap::lataris::bump::LockChild;
 use ltr_swap::lataris::node::{LatarisNode, LatarisWallet};
 use ltr_swap::lataris::{MEMO_LEN, RawLtrTx};
 use ltr_swap::{Result, SwapError};
-use ltr_wallet::{Wallet, WalletError};
+use ltr_wallet::{FeeLimits, Wallet, WalletError};
 
 use crate::host::Host;
 use crate::methods::lock;
+use crate::methods::lock as lock_wallet;
 use crate::node::DEFAULT_CONF_TARGET;
 
 /// Headers whose times the median time past is taken over.
@@ -142,14 +144,24 @@ impl LatarisNode for HostNode {
 
     fn broadcast(&self, tx: &RawLtrTx) -> Result<()> {
         let t: Transaction = decode(&tx.bytes).map_err(|e| SwapError::Decode(e.to_string()))?;
-        match host(&self.host)?.node().broadcast(&t) {
-            Ok(_) => Ok(()),
-            Err(ClientError::Rpc { message, .. }) if message.contains("already") => Ok(()),
-            Err(ClientError::Rpc { code, message }) => Err(SwapError::Refused(format!(
-                "the node refused it: {code} {message}"
-            ))),
-            Err(e) => Err(node_err(e)),
-        }
+        sent(host(&self.host)?.node().broadcast(&t))
+    }
+
+    fn rebroadcast(&self, tx: &RawLtrTx) -> Result<()> {
+        let t: Transaction = decode(&tx.bytes).map_err(|e| SwapError::Decode(e.to_string()))?;
+        sent(host(&self.host)?.node().rebroadcast(&t))
+    }
+}
+
+/// A send's answer as the engine reads it: one the node already holds is sent.
+fn sent(r: std::result::Result<Txid, ClientError>) -> Result<()> {
+    match r {
+        Ok(_) => Ok(()),
+        Err(ClientError::Rpc { message, .. }) if message.contains("already") => Ok(()),
+        Err(ClientError::Rpc { code, message }) => Err(SwapError::Refused(format!(
+            "the node refused it: {code} {message}"
+        ))),
+        Err(e) => Err(node_err(e)),
     }
 }
 
@@ -211,5 +223,69 @@ impl LatarisWallet for WalletFunds {
             .and_then(|h| h.node().fee_rate(DEFAULT_CONF_TARGET))
             .unwrap_or(1)
             .max(1)
+    }
+
+    /// The wallet's own CPFP child ([`Wallet::create_cpfp_pslt_with`]) of its pending lock,
+    /// spending the lock's change to a change address of the wallet, under the wallet's fee cap and
+    /// `budget`: the rate is lowered until the child's fee fits. Its fee is what the wallet paid for
+    /// the lock (it funded all of it), so no node mempool is asked: this works on the light client.
+    fn lock_child(&self, lock: &RawLtrTx, rate: u64, budget: u64) -> Result<Option<LockChild>> {
+        let parent: Transaction =
+            decode(&lock.bytes).map_err(|e| SwapError::Decode(e.to_string()))?;
+        let txid = parent.txid();
+        let h = host(&self.host)?;
+        let _send = h.send_lock().lock().unwrap_or_else(PoisonError::into_inner);
+        let mut w = lock_wallet(&self.wallet);
+        if w.is_locked() {
+            return Err(SwapError::Locked("the wallet is locked".into()));
+        }
+        let Some(parent_fee) = w
+            .history()
+            .into_iter()
+            .find(|s| s.txid == txid)
+            .and_then(|s| s.fee)
+            .map(Amount::units)
+        else {
+            return Ok(None);
+        };
+        let mut r = rate.max(1);
+        for _ in 0..4 {
+            let mut f = match w.create_cpfp_pslt_with(
+                &txid,
+                parent_fee,
+                parent.vsize(),
+                r,
+                Some(FeeLimits::default()),
+            ) {
+                Ok(f) => f,
+                // No change of the wallet's, too little in it, or over the cap: no child.
+                Err(WalletError::InsufficientFunds { .. } | WalletError::Invalid(_)) => {
+                    return Ok(None);
+                }
+                Err(e) => return Err(wallet_err(e)),
+            };
+            let fee = f.fee().map_or(0, Amount::units);
+            if fee > budget {
+                let lower = u64::try_from(u128::from(r) * u128::from(budget) / u128::from(fee))
+                    .unwrap_or(0);
+                if lower == 0 || lower >= r {
+                    return Ok(None);
+                }
+                r = lower;
+                continue;
+            }
+            w.sign_pslt(&mut f).map_err(wallet_err)?;
+            let tx = f.finalize().map_err(wallet_err)?;
+            w.record_sent(&tx).map_err(wallet_err)?;
+            return Ok(Some(LockChild {
+                tx: RawLtrTx {
+                    txid: *tx.txid().as_bytes(),
+                    bytes: tx.encode(),
+                },
+                fee,
+                parent_fee,
+            }));
+        }
+        Ok(None)
     }
 }

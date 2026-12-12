@@ -12,6 +12,7 @@ import {
   attentionText,
   bestFirst,
   bitcoinUri,
+  bumpText,
   checkAmount,
   checkBtcAddress,
   chosenQuote,
@@ -26,6 +27,7 @@ import {
   headline,
   isBrowserBuild,
   needsUnlock,
+  type LtrBump,
   type Next,
   nextText,
   outsideLimits,
@@ -246,6 +248,7 @@ const CODES: AttentionCode[] = [
   "fees_high",
   "lock_too_small",
   "owed",
+  "fee_capped",
   "other",
 ];
 const maker = { name: "Halden", url: "https://halden.example", source: "added" as const };
@@ -290,7 +293,7 @@ describe("the words for each state", () => {
   });
 
   it("has a reason for every way swaps can be unavailable", () => {
-    const reasons: (UnavailableReason | null)[] = ["main_network", "not_active", "no_bitcoin_sources", "no_wallet", "watch_only", null];
+    const reasons: (UnavailableReason | null)[] = ["not_active", "no_bitcoin_sources", "no_wallet", "watch_only", null];
     const texts = reasons.map(reasonText);
     expect(new Set(texts).size).toBe(texts.length);
   });
@@ -406,5 +409,39 @@ describe("the Ethereum pairs", () => {
     expect(nextText({ next: "send_deposit", maker, direction: "sell_usdc_for_ltr" })).toContain("coins");
     expect(nextText({ next: "send_deposit", maker, direction: "sell_btc_for_ltr" })).toContain("Bitcoin");
     expect(headline({ direction: "sell_ltr_for_eth", pay_units: 100_000_000 })).toBe("1 LTR for ETH");
+  });
+});
+
+describe("the fee bumps of the Lataris side", () => {
+  const bump = (kind: LtrBump["kind"], action: LtrBump["action"], fee: number, fromWallet = 0): LtrBump => ({
+    time: 1_800_000_000,
+    kind,
+    action,
+    txid: "ab".repeat(32),
+    replaces: null,
+    fee_units: fee,
+    fee_before_units: 1_600,
+    from_wallet_units: fromWallet,
+  });
+
+  it("says in its own words what each one did", () => {
+    const texts = [
+      bump("lock", "rebroadcast", 0),
+      bump("claim", "rebroadcast", 0),
+      bump("refund", "rebroadcast", 0),
+      bump("claim", "replaced", 3_200),
+      bump("refund", "replaced", 3_200),
+      bump("lock", "child", 4_800, 2_400),
+      bump("refund", "at_cap", 160_000),
+    ].map(bumpText);
+    expect(texts.every((s) => s.length > 0)).toBe(true);
+    expect(new Set(texts).size).toBe(texts.length);
+  });
+
+  it("names the fee of a replacement and what a child took from the balance", () => {
+    expect(bumpText(bump("claim", "replaced", 3_200_000))).toBe("Your claim was replaced with one paying a higher fee: 0.032 LTR");
+    expect(bumpText(bump("lock", "child", 4_800_000, 2_400_000))).toBe("A fee-paying payment sped up your lock: 0.024 LTR from your balance");
+    expect(bumpText(bump("refund", "at_cap", 160_000))).toBe("The fee reached the most the wallet pays: 0.0016 LTR");
+    expect(en["swap.fees_raised"]).toBe("Fees raised");
   });
 });

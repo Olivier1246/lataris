@@ -247,6 +247,10 @@ Checked 2026-12-11. Each language's safety-critical strings (security, download 
 
 Terms that need native review: Albanian "çip", "kërkesë pagese" and portofol/portofoli; Japanese and Korean UI names of Windows and macOS dialogs and the web wallet's button names ("Move a payment", "Choose coins", "Test a restore") against the wallet's own catalogue; Arabic "نبذة عن هذا الـ Mac"; Turkish phrasing that avoids a suffix on the name (Lataris projesi / uygulaması / ağı); the sentence order of the Russian plural forms of the launch notes.
 
+### Android on the Download page (2026-12-12)
+
+13 new keys in the website catalogue (`download.android.*`, `download.check.android*`, `download.file.android*`, `download.first.android.*`: the Android door, the link to the x86_64 file, the browser wallet as the other way, the check with `SHA256SUMS.android`, the sideload steps). Drafted in twelve languages by the Codex CLI on `gpt-6-luna` (`codex exec -m gpt-6-luna --skip-git-repo-check --ephemeral -s read-only`, one call per language, with 17 existing lines of the same page as the terms and register, and the rules: literal, names unchanged, markup and placeholders kept, the words Android itself shows in that language for the settings). Every draft was checked mechanically for keys, placeholders, `**` and backticks, link targets and the unchanged names (Android, Chromebooks, SHA256SUMS(.android), arm64, x86_64, .apk): no problem. Then a separate fresh-context `gpt-6-luna` call per language gave a back-translation of each of the 13 items and any change of meaning: 5 of 12 languages had one item flagged. Applied: zh-CN `download.first.android.2` (the setting is "允许来自此来源的应用"), fr `download.first.android.intro` (the draft had dropped "once"), ar `download.check.android.note` (the draft read as if the maintainers sign the files; the English says they sign the list). Not applied: ru `download.file.androidX86_64` (the checker's proposal drops "Android" from "Android emulators", which the English says), pt-BR `download.first.android.4` (the English too names the screen "Install unknown apps" there, which is where the switch of step 2 sits). The setting names in the steps are Android's own words in each language as the models gave them: they need a native speaker with a phone in that language before the languages are announced.
+
 ### RandomX texts (2026-12-12)
 
 The proof-of-work change (ADR 0022) rewrote 15 website texts and added 10 (mining page, FAQ, home, how it works,
@@ -257,6 +261,19 @@ block", glossary words for node and test coins, the German catalogue's "minen");
 (12 flagged, all glossary words) and pass 3 (1 flagged, the Chinese mining verb). Two Turkish sentences that declined
 RandomX with an apostrophe were rephrased; `BRAND_NAMES` now holds RandomX, so the completeness check keeps it as
 written in every language.
+
+### Main in the apps (2026-12-12)
+
+The desktop app and the browser wallet run main. New texts: seven in the desktop catalogues (main's line on the
+first-run screen, its peers and RPC port hints, the Developer note, the no-peers status, the Mining card's title
+and hint on main), three in the web wallet's (main's page title, the wrong-file message, an empty history without
+test coins) and five website texts that said the desktop app joins the testnet by default. Drafted in all twelve
+languages by the Codex CLI on `gpt-6-luna` from the English and each catalogue's own texts for the same places
+(its names for Main and Testnet), checked mechanically by the catalogue tests (keys, placeholders, names in Latin
+script), then back-translated by a separate, fresh-context `gpt-6-luna` run: 9 of 180 flagged. Applied: "Main's
+default" written out as the main network's default port (es, fr, it, pt-BR, sq), a neutral status in Italian, and
+memory, not storage, in German (the catalogue's own "davon 3 GB frei"). Kept: the French and Korean mining hints,
+which are the catalogues' existing hints without the testnet sentence (the Korean "내 지갑" is this app's wording).
 
 ### Main network start (2026-12-12)
 
@@ -427,3 +444,32 @@ had "금액", amount), and Korean "holds them for you" made explicit ("사용자
 out again). Declined: Albanian "Tërhiqni tani" (the catalogue's buttons use the singular, "Rimburso tani", "Anuloje
 këmbimin"). Japanese and Chinese set Ethereum apart by a space ("Ethereum ウォレット", "你的 Ethereum 钱包"), as Rule 1
 asks on main.
+
+### Website: the main network first (2026-12-12)
+
+The site now leads with the main network (home, Download, Wallets, Explorer, header and footer) and keeps the testnet
+on a page of its own. 35 keys of the website's catalogue, in the 12 other languages (420 texts): 19 changed
+(`route.testnet.description`, `route.faq.description`, `route.wallets.description`, `dd.first_run`, `home.join.title`,
+`.text` and `.link`, `download.first.after`, `wallets.web.p1`, `node.networks.testnet.use`, `node.start.p1`,
+`testnet.lede`, `testnet.warn`, `security.report.test`, `faq.get.a`, `faq.live.q` and `.a`, `faq.no-peers.a1`,
+`faq.keeps.wallet`) and 16 new (`doc.swaps`, `home.join.testnet`, `download.first.testnet`, the swaps section of Wallets
+`wallets.swaps.*`, `testnet.services.wallet`, and the FAQ's `faq.ltr.*`, `faq.genesis.*`, `faq.networks.*`). The coin
+names Bitcoin, Ether and USDC appear only in `wallets.swaps.p1` and `faq.ltr.a`, where a swap is described, written in
+Latin letters in all 13 languages (the site's tests enforce both: nowhere else, and not transliterated).
+Drafts: the Codex CLI on `gpt-6-luna`, one call per language with the English, the language's current text of each
+changed key and its own wording of the related terms. Check: a separate fresh-context `gpt-6-luna` call per language
+(back-translation, meaning, placeholders, markup, names, the language's own term for the test network); it flagged
+51 texts. Applied: the term for the test network written as a common noun in running text where the draft capitalised
+it (Spanish, Portuguese, Italian), Spanish "te permite iniciar sesión" and the same sign-in sentence in Portuguese,
+Italian and Russian, French "Bitcoin" without an added article, Italian "riscattare" for "taking" a coin, Chinese
+(the Testnet link text, and a sentence the draft had added to the FAQ answer on how to get the software: "you can
+also get LTR by exchange"), Albanian (4 texts), Turkish (4 texts). Declined: Italian "only in the two hours before" for "only from
+two hours before" (it reverses the sentence), German "each to a hash" for "one hash" (the sentence says both coins are
+locked to the same one), and 9 Turkish flags that asked for no ending on the common noun "test ağı" or on "seed" and
+"faucet", whose own corrected texts kept "Lataris’i". My own fixes after the check, by Rule 1: Turkish "Lataris’i",
+"LTR’yi" and "USDC’yi" (5 texts, rephrased with "ile" and "arasında"), Korean particles set directly on Lataris, LTR,
+Bitcoin or USDC (8 texts, a noun now stands between: "LTR 코인을", "Lataris 소프트웨어를"), Japanese names set between
+spaces, German "gegen" for "in" in the swap sentence, and Japanese "only from two hours before". A script
+checked every draft before it was applied: the key set, the placeholders, the link targets, the code spans and bold
+marks equal to the English, and the three names in the two swap texts. The Codex binary of 0.177.1 was replaced by
+0.177.4 during the work; the second half of the checks ran on it.

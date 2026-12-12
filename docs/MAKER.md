@@ -88,5 +88,48 @@ With `demo = true` the kit refuses to start unless the Lataris genesis is the te
 `bitcoind` reports `signet` or `regtest`. No flag overrides it. Its coins are testnet coins, topped up from
 faucets.
 
+## Deploying the demo maker (the testnet)
+The deploy kit runs the demo maker on the testnet (`contrib/deploy/README.md`, "The owner's runbook", steps 8 and 9):
+the role `maker` of `contrib/deploy/site.testnet.env`, at `testnet-maker.<domain>`, and nowhere else: the kit refuses it
+on main, and `demo = true` makes `ltr-maker` refuse to start on main's chains whatever the settings say.
+- **What runs.** `lataris-maker.service` (`ltr-maker`, on loopback behind Caddy), a Bitcoin Core on **signet** of its own
+  (`lataris-bitcoind.service`; `txindex=1`, `blockfilterindex=1`, wallet `maker`; the maker needs its own node because its wallet
+  funds each swap's Bitcoin lock), and the testnet's node. `provision.sh` installs Bitcoin Core from `MAKER_BITCOIND_URL` and
+  refuses a file that does not have the SHA-256 in `MAKER_BITCOIND_SHA256`; the owner reads that digest from the release's
+  `SHA256SUMS` after checking it against Bitcoin Core's builder signatures. Each node has the maker its own RPC user (the
+  Lataris node's role is `wallet`; the Bitcoin node's is an `rpcauth` line); the passwords are root-only files that systemd
+  hands to the unit.
+- **The Ethereum side** is Sepolia, through at least two independent public operators that must agree, and only once
+  SwapLock is deployed and its address is in `MAKER_SWAPLOCK_ADDRESS` (contracts/evm/README.md, "Deploying"; the release pins
+  the same address and block in `crates/ltr-swap/src/eth/release.rs`). Until then the maker trades Bitcoin pairs only.
+- **The inventory words.** `provision.sh` makes the maker's seed with `ltr-maker init --words-file`: the sealed seed file is the
+  maker's; the 24 words go to `/root/lataris-testnet-maker-recovery.json` (root-only, written once, never overwritten). The
+  owner takes them offline with `lataris-take-faucet-words <that file>` in an interactive session (the same tool as the
+  faucet's: it shows them once and shreds the file when `SHRED` is typed), exactly as for the faucet's wallet. The words
+  derive the maker's Lataris, Bitcoin and Ethereum keys; fund the three addresses (`ltr-maker eth-address` prints Ethereum's).
+- **Backups.** `lataris-snapshot` archives `/var/lib/lataris-maker` (the sealed seed and the signed swap records),
+  encrypted to the backup key, with the faucet's wallet and the pool's ledger.
+
+## The maker list
+`contrib/makers/<net>.json` lists the makers a wallet offers (`crates/ltr-swap/src/makerlist.rs`). The wallets read the list
+**built into their release**; a list fetched from elsewhere counts only if every release key signed it (namespace
+`lataris-makers`), and no wallet fetches one yet. The owner's steps for the demo maker:
+1. After provisioning, read `/root/lataris-testnet-maker-entry.json` on the maker's machine. It is the entry: name, URL
+   (`https://testnet-maker.<domain>`), the identity key's hash (`ltr-maker identity`) and its two Bitcoin pairs.
+2. Put it in `contrib/makers/devnet.json`, under `"makers"`, and commit. Check: `cargo test -p ltr-swap makerlist` (a
+   malformed entry fails the list's parse).
+3. Release it (docs/RELEASE.md): the next release carries the entry.
+4. For a signed list served as a file (when wallets fetch one), each release key signs the exact bytes, as for the release's
+   files:
+   ```sh
+   ssh-keygen -Y sign -f ~/.ssh/lataris-release -n lataris-makers contrib/makers/devnet.json
+   mv contrib/makers/devnet.json.sig "contrib/makers/devnet.json.$name.sig"
+   ```
+   and `ssh-keygen -Y verify` with the allowed-signers line of `contrib/release-signers` checks it. The list expires
+   (`expires`): issue a new one before then.
+Changing the maker's seed changes its identity: remove the old entry in the same release.
+
 ## Main network
-Refused in code until a legal opinion is recorded in the build.
+The kit runs on main as on the testnet: a main-network `latarisd`, a `bitcoind` on Bitcoin's main network and,
+for the Ethereum pairs, the main network's `SwapLock` deployment. The demo mode stays testnet-only (above). A
+release lists main's makers in `contrib/makers/main.json` (empty today). The deploy kit does not run a maker on main.

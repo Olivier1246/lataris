@@ -89,8 +89,7 @@ chain c opens when the chain's own median time past exceeds `T_c`.
 | LTR → BTC | 12 h | 6 h | 6 h | 3 h |
 | BTC → LTR | 12 h | 8 h | 4 h | 1 h |
 
-Confirmations: Lataris testnet 10, Bitcoin signet 2, regtest 1 each; main (refused until a legal opinion):
-Lataris 60, Bitcoin 6. Freshness X: a Lataris tip older than 20 blocks of wall-clock time, a Bitcoin tip
+Confirmations: Lataris testnet 10, Bitcoin signet 2, regtest 1 each; main: Lataris 60, Bitcoin 6. Freshness X: a Lataris tip older than 20 blocks of wall-clock time, a Bitcoin tip
 older than 2 hours, is stale.
 
 Each check reads every chain through its sources; a time-left check uses the greater MTP, "is the refund
@@ -186,7 +185,7 @@ address `n` from the memo's maker address at T2 with an empty memo); and every `
 `refundTo` is swap address `n` and whose memo opens with matching T1, asset and maker (the taker sold ETH
 or a token). A copied lock with a bogus memo is ignored.
 
-**Main.** Refused in code until a legal opinion is recorded in the build.
+**Main.** The same protocol, with main's confirmations and timeouts above.
 
 ## Rationale
 - The taker holds the secret, so the party that moves first cannot be robbed by a maker that never locks:
@@ -214,7 +213,6 @@ every failure case, and end to end against `bitcoind` 32.1 regtest and `latarisd
 - A claim stuck in the mempool past `T2` lets the maker refund and still claim C1 with `x`: claims are bumped
   (RBF), the app keeps a "keep open" notice while claiming.
 - Each maker sees the app's IP address, amounts and hashes.
-- Main networks are refused in code until a legal opinion is recorded in the build.
 - Ethereum: a dollar token's issuer can freeze or blacklist the contract or a party, or upgrade the token;
   the immutable per-lock caps bound each lock, and a credited payment is withdrawn by the credited
   address. A bug in `SwapLock` would hit every lock: the contract stays minimal and is tested with fuzz and
@@ -225,6 +223,4 @@ every failure case, and end to end against `bitcoind` 32.1 regtest and `latarisd
 `contracts/evm` (the Ethereum revision), `bins/ltr-maker` (maker kit), `docs/SWAPS.md`, `docs/MAKER.md`.
 
 ## Deployment
-Wallet software only. It runs where the policy tree is active: every network, from genesis. On main the
-swap engine also needs a legal-opinion reference recorded in the build (`LTR_SWAP_LEGAL_OPINION_REF`,
-`docs/SWAPS.md`).
+Wallet software only. It runs where the policy tree is active: every network, main included, from genesis.

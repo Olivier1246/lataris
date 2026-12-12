@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Static checks of the deploy kit (contrib/deploy/README.md, "Checking the kit"): nothing is started or
-# deployed. It renders every machine of site.env (with stand-ins for the operator's values) for both
-# targets and the staging rehearsal, then checks the result with the real tools, through their official
+# deployed. It renders every machine of both networks' settings (site.env is main's, site.testnet.env the
+# testnet's; with stand-ins for the operator's values) for both targets, the testnet on main's machines, and the
+# two staging rehearsals (regtest, and main on its real parameters), then checks the result with the real tools, through their official
 # Docker images where they are not installed:
 #   caddy validate (every Caddyfile), promtool check config and test rules, amtool check-config,
 #   nft -c (every firewall, in a user namespace), systemd-analyze verify (stand-in programs),
@@ -21,7 +22,8 @@
 #   refusing archives with entries outside their directory; render.sh refusing unknown settings; public
 #   images pinned by digest; the single-host kit's RPC users; the desktop release workflow (v* tags, the
 #   release Environment, no cached target/, no secret in GITHUB_ENV, a pinned signing tool, the Apple key imported
-#   non-extractable before any third-party code and its keychain unlocked only to sign, the tag on main, actionlint);
+#   non-extractable before any third-party code and its keychain unlocked only to sign, the tag on main, actionlint),
+#   and the Android one (the four signing secrets required, the keystore written late and deleted, release-mode APK checks);
 #   and, when a built lataris-cli has an `rpcauth` command, that its hash is the one rpc-credentials.sh
 #   computes and that rpc-init's users work with it.
 #
@@ -41,17 +43,40 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 check() { local name="$1"; shift; if "$@" > "$work/log" 2>&1; then echo "ok    $name"; else echo "FAIL  $name"; sed 's/^/      /' "$work/log" | tail -20; failures=$((failures + 1)); fi; }
 
-# Stand-ins for what the operator fills in; the alert thresholds are site.env's defaults, which the rule
-# tests expect.
-sed -e 's/^ACME_EMAIL=$/ACME_EMAIL=ops@example.org/' -e 's/^MONITOR_SOURCES=$/MONITOR_SOURCES=203.0.113.7,2001:db8::7/' \
-    -e 's/^POOL_ADDRESS=$/POOL_ADDRESS=tlt1qexample/' -e 's/^OPERATOR_CONTACT=$/OPERATOR_CONTACT=ops@example.org/' \
-    -e 's/^ALERT_NO_BLOCK_MINUTES=.*/ALERT_NO_BLOCK_MINUTES=20/' -e 's/^ALERT_MIN_PEERS=.*/ALERT_MIN_PEERS=2/' \
-    -e 's/^ALERT_FAUCET_MIN_PAYOUTS=.*/ALERT_FAUCET_MIN_PAYOUTS=50/' "$kit/site.env" > "$work/site.env"
+# Stand-ins for what the operator fills in; the alert thresholds are the settings files' defaults, which the rule
+# tests expect. The testnet's machines are the classic layout here (the website and status page on one machine of
+# its own, the maker with the faucet): the tests below look at those machines.
+btcsha="$(printf 'a%.0s' $(seq 64))"
+stand_in() {
+  sed -e 's/^ACME_EMAIL=$/ACME_EMAIL=ops@example.org/' -e 's/^MONITOR_SOURCES=$/MONITOR_SOURCES=203.0.113.7,2001:db8::7/' \
+      -e "s/^POOL_ADDRESS=\$/POOL_ADDRESS=$1/" -e 's/^OPERATOR_CONTACT=$/OPERATOR_CONTACT=ops@example.org/' \
+      -e 's/^ALERT_NO_BLOCK_MINUTES=.*/ALERT_NO_BLOCK_MINUTES=20/' -e 's/^ALERT_MIN_PEERS=.*/ALERT_MIN_PEERS=2/' \
+      -e 's/^ALERT_FAUCET_MIN_PAYOUTS=.*/ALERT_FAUCET_MIN_PAYOUTS=50/' \
+      -e 's#^MAKER_BITCOIND_URL=$#MAKER_BITCOIND_URL=https://bitcoincore.org/bin/stand-in/bitcoin-0-x86_64-linux-gnu.tar.gz#' \
+      -e "s/^MAKER_BITCOIND_SHA256=\$/MAKER_BITCOIND_SHA256=$btcsha/" "$2"
+}
+stand_in tlt1qexample "$kit/site.testnet.env" | sed -e 's/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer,faucet+maker,pool,website+status/' -e 's/^INSTANCE=testnet/INSTANCE=/' > "$work/site.env"
+# The Docker variant has no real demo maker (only the regtest rehearsal's): the machines without it.
+sed 's/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer,faucet,pool,website+status/' "$work/site.env" > "$work/site-docker.env"
+stand_in lt1qexample "$kit/site.env" > "$work/main-site.env"
 check "render (native)" "$kit/render.sh" --env "$work/site.env" --out "$work/native"
-check "render (docker)" "$kit/render.sh" --env "$work/site.env" --out "$work/docker" --target docker
+check "render (docker)" "$kit/render.sh" --env "$work/site-docker.env" --out "$work/docker" --target docker
+check "render (main, native)" "$kit/render.sh" --env "$work/main-site.env" --out "$work/main-native"
+check "render (main, docker)" "$kit/render.sh" --env "$work/main-site.env" --out "$work/main-docker" --target docker
 check "render (staging)" "$kit/render.sh" --env "$kit/staging/site.env" --out "$work/staging" --target docker
+check "render (staging, main)" "$kit/render.sh" --env "$kit/staging/site.main.env" --out "$work/staging-main" --target docker
 check "render refuses an empty ACME_EMAIL" bash -c "! '$kit/render.sh' --env '$kit/site.env' --out '$work/x'"
-check "render refuses the main network" bash -c "sed 's/^NETWORK=.*/NETWORK=main/' '$work/site.env' > '$work/main.env'; ! '$kit/render.sh' --env '$work/main.env' --out '$work/x'"
+check "render refuses an empty ACME_EMAIL (testnet)" bash -c "! '$kit/render.sh' --env '$kit/site.testnet.env' --out '$work/x'"
+check "render: the web wallet's site is testnet-wallet.<DOMAIN> (testnet) or wallet.<DOMAIN> (main) unless WALLET_HOST names one" bash -c "
+  sed 's/^DOMAIN=.*/DOMAIN=example.org/' '$work/site.env' > '$work/domain.env'
+  '$kit/render.sh' --env '$work/domain.env' --out '$work/domain' >/dev/null &&
+    grep -q '^testnet-wallet\.example\.org {' '$work/domain/explorer/etc/caddy/Caddyfile' &&
+    { cat '$work/domain.env'; echo WALLET_HOST=w.example.org; } > '$work/wallet-host.env' &&
+    '$kit/render.sh' --env '$work/wallet-host.env' --out '$work/wallet-host' >/dev/null &&
+    grep -q '^w\.example\.org {' '$work/wallet-host/explorer/etc/caddy/Caddyfile' &&
+    sed 's/^DOMAIN=.*/DOMAIN=example.org/' '$work/main-site.env' > '$work/main-domain.env' &&
+    '$kit/render.sh' --env '$work/main-domain.env' --out '$work/main-domain' >/dev/null &&
+    grep -q '^wallet\.example\.org {' '$work/main-domain/explorer/etc/caddy/Caddyfile'"
 sed 's/^ADMIN_SOURCES=.*/ADMIN_SOURCES=198.51.100.0\/24,203.0.113.9,2001:db8:1::\/48/' "$work/site.env" > "$work/admin.env"
 check "render (ADMIN_SOURCES set)" "$kit/render.sh" --env "$work/admin.env" --out "$work/admin" seed1 website
 check "render refuses an ADMIN_SOURCES item that is no address" bash -c \
@@ -59,7 +84,8 @@ check "render refuses an ADMIN_SOURCES item that is no address" bash -c \
 
 # shellcheck disable=SC2016 # a bcrypt hash, "$" and all
 hash='$2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG'
-for f in "$work"/native/*/etc/caddy/Caddyfile "$work"/docker/*/etc/caddy/Caddyfile "$work"/staging/*/etc/caddy/Caddyfile; do
+for f in "$work"/native/*/etc/caddy/Caddyfile "$work"/docker/*/etc/caddy/Caddyfile "$work"/staging/*/etc/caddy/Caddyfile \
+         "$work"/main-native/*/etc/caddy/Caddyfile "$work"/main-docker/*/etc/caddy/Caddyfile "$work"/staging-main/*/etc/caddy/Caddyfile; do
   m="${f#"$work"/}"; m="${m%%/etc/*}"
   check "caddy validate $m" docker run --rm -e "LTR_METRICS_HASH=$hash" -v "$f:/etc/caddy/Caddyfile:ro" \
     "$caddy_img" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
@@ -78,6 +104,94 @@ check "Caddy: HSTS two years, subdomains, preload" \
 check "Caddy: /.well-known/security.txt as text/plain" bash -c \
   "grep -q '@security_txt path /.well-known/security.txt' '$work/native/website/etc/caddy/Caddyfile' \
    && grep -q 'header @security_txt Content-Type \"text/plain; charset=utf-8\"' '$work/native/website/etc/caddy/Caddyfile'"
+
+# The desktop app's update notice: /latest.json and /latest.json.<name>.sig at the website's root, with their own
+# content types and no caching (apps/desktop/src-tauri/src/update.rs reads exactly these addresses). Caddy itself
+# serves a stand-in root, with the rendered website site's own lines for them.
+update_notice_served() {
+  local cf="$work/native/website/etc/caddy/Caddyfile" root="$work/notice-root" name="ltr-check-notice-$$" port out ok=0
+  mkdir -p "$root/assets"
+  printf '{"date":"2026-11-23","version":"0.1.0"}\n' >"$root/latest.json"
+  printf -- '-----BEGIN SSH SIGNATURE-----\nstand-in\n-----END SSH SIGNATURE-----\n' >"$root/latest.json.alice.sig"
+  cp "$root/latest.json.alice.sig" "$root/latest.json.bob.sig"
+  printf 'x\n' >"$root/assets/a.js"
+  {
+    printf '{\n\tauto_https off\n\tadmin off\n}\n'
+    awk '/^\(static_cache\) \{/,/^}/' "$cf"
+    printf ':8080 {\n\timport static_cache\n'
+    sed -n '/@update_notice path/,/^\troot \*/p' "$cf" | sed '$d'
+    printf '\troot * /srv\n\tfile_server\n}\n'
+  } >"$work/notice.caddy"
+  grep -q '@update_notice_sig' "$work/notice.caddy" || { echo "the rendered website site has no update-notice lines"; return 1; }
+  chmod -R a+rX "$root"
+  port="$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  docker run -d --rm --name "$name" -p "127.0.0.1:$port:8080" -v "$work/notice.caddy:/etc/caddy/Caddyfile:ro" \
+    -v "$root:/srv:ro" "$caddy_img" >/dev/null || return 1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    curl -fsS -o /dev/null "http://127.0.0.1:$port/latest.json" 2>/dev/null && { ok=1; break; }
+    sleep 1
+  done
+  if [ "$ok" = 1 ]; then
+    ok=0
+    out="$(curl -sS -D - -o /dev/null "http://127.0.0.1:$port/latest.json"; curl -sS -D - -o /dev/null "http://127.0.0.1:$port/latest.json.bob.sig";
+           curl -sS -D - -o /dev/null "http://127.0.0.1:$port/assets/a.js")"
+    python3 -I - "$out" <<'PY' && ok=1
+import re, sys
+resp = [r for r in re.split(r"\r?\n\r?\n", sys.argv[1]) if r.strip()]
+problems = []
+def h(r, name):
+    m = re.search(r"^%s: (.*?)\r?$" % name, r, re.M | re.I)
+    return m.group(1) if m else None
+want = [("latest.json", "application/json; charset=utf-8", "no-cache"),
+        ("latest.json.<name>.sig", "text/plain; charset=utf-8", "no-cache")]
+for r, (what, ctype, cache) in zip(resp, want):
+    if not r.startswith("HTTP/1.1 200"):
+        problems.append("%s: %s" % (what, r.splitlines()[0]))
+    if h(r, "Content-Type") != ctype:
+        problems.append("%s: Content-Type %r, wanted %r" % (what, h(r, "Content-Type"), ctype))
+    if h(r, "Cache-Control") != cache:
+        problems.append("%s: Cache-Control %r, wanted %r" % (what, h(r, "Cache-Control"), cache))
+if len(resp) != 3 or h(resp[2], "Cache-Control") != "public, max-age=31536000, immutable":
+    problems.append("the site's other rules (immutable /assets/) changed")
+if problems:
+    sys.exit("\n".join(problems))
+print("latest.json: application/json, no-cache; latest.json.<name>.sig: text/plain, no-cache")
+PY
+  fi
+  docker rm -f "$name" >/dev/null 2>&1
+  [ "$ok" = 1 ] || { echo "$out"; return 1; }
+}
+check "Caddy: /latest.json and /latest.json.<name>.sig served as JSON and text, never cached (served by Caddy)" update_notice_served
+
+# provision.sh puts the release's latest.json and its signature files at the website's root (the installed release's
+# web/website, which /srv/lataris/website points at): the block is run here with stand-in helpers.
+# shellcheck disable=SC2034,SC2329 # the block under test reads these variables and calls these helpers
+provision_update_notice() {
+  local t="$work/prov" rel="$work/prov/release" site="$work/prov/site" block
+  rm -rf "$t"; mkdir -p "$rel" "$site"
+  block="$(sed -n '/^# The desktop app.s update notice/,/^fi$/p' "$kit/provision.sh")"
+  [ -n "$block" ] || { echo "provision.sh has no update-notice block"; return 1; }
+  printf '{"date":"2026-11-23","version":"0.1.0"}\n' >"$rel/latest.json"
+  printf 'sig a\n' >"$rel/latest.json.alice.sig"; printf 'sig b\n' >"$rel/latest.json.bob.sig"
+  printf 'old\n' >"$site/latest.json.gone.sig"; printf 'old\n' >"$site/latest.json"
+  run() ( has() { [ "$1" = website ]; }; web_dir() { echo "$site"; }; say() { echo "$*"; }; die() { echo "$*" >&2; exit 1; }
+          skip_release="$1" release="$rel" min_signers=2; eval "$block" )
+  run 1 >/dev/null || return 1
+  [ "$(cat "$site/latest.json")" = old ] || { echo "--skip-release changed the installed notice"; return 1; }
+  run 0 >"$t/out" || { cat "$t/out"; return 1; }
+  cmp -s "$rel/latest.json" "$site/latest.json" || { echo "latest.json not installed"; return 1; }
+  [ "$(cat "$site/latest.json.alice.sig")" = "sig a" ] && [ "$(cat "$site/latest.json.bob.sig")" = "sig b" ] || { echo "signatures not installed"; return 1; }
+  [ ! -e "$site/latest.json.gone.sig" ] || { echo "an old signature stayed"; return 1; }
+  [ "$(stat -c %a "$site/latest.json")" = 644 ] || { echo "latest.json is not 0644"; return 1; }
+  ! grep -q WARNING "$t/out" || { echo "warned with two signatures"; return 1; }
+  rm "$rel/latest.json.bob.sig"; run 0 >"$t/out"
+  grep -q WARNING "$t/out" || { echo "no warning with one signature"; return 1; }
+  cp "$rel/latest.json.alice.sig" "$rel/latest.json.bad name.sig"; run 0 >"$t/out" 2>&1 && { echo "a signer name with a space was accepted"; return 1; }
+  rm "$rel/latest.json.bad name.sig" "$rel/latest.json"; printf 'keep\n' >"$site/latest.json"; run 0 >/dev/null
+  [ "$(cat "$site/latest.json")" = keep ] || { echo "a release without latest.json replaced the notice"; return 1; }
+  echo "latest.json and its signature files installed at the site's root, old signatures replaced, none with --skip-release"
+}
+check "provision.sh: the release's latest.json and signatures at the website's root" provision_update_notice
 
 # The website's 404 pages: a missing address under a language prefix gets that language's 404.html, status 404.
 check "Caddy: /<lang>/404.html with status 404 for a missing address under a language prefix" bash -c \
@@ -125,7 +239,7 @@ PY
 }
 check "security.txt (RFC 9116 fields, Expires ahead)" security_txt
 
-for t in native docker staging; do
+for t in native docker staging main-native main-docker staging-main; do
   for d in "$work/$t"/*/etc/prometheus; do
     [ -d "$d" ] || continue
     printf 'stand-in\n' > "$d/lataris-metrics.password"
@@ -133,7 +247,7 @@ for t in native docker staging; do
     check "promtool check config ($t)" docker run --rm --entrypoint promtool -v "$d:/etc/prometheus:ro" \
       "$prometheus_img" check config /etc/prometheus/prometheus.yml
     # The rule tests expect site.env's default thresholds; staging lowers some on purpose.
-    if [ "$t" != staging ]; then
+    if [[ "$t" != staging* ]]; then
       check "promtool test rules ($t)" docker run --rm --entrypoint promtool -w /etc/prometheus/rules \
         -v "$d:/etc/prometheus:ro" "$prometheus_img" test rules lataris.rules.test.yml
     fi
@@ -150,7 +264,8 @@ check "amtool check-config (with mail)" docker run --rm --entrypoint amtool -v "
   "$alertmanager_img" check-config /etc/prometheus/alertmanager.yml
 
 # --- The firewall. ------------------------------------------------------------------------------------------
-for f in "$work"/native/*/etc/nftables.conf "$work"/docker/*/etc/nftables.conf "$work"/admin/*/etc/nftables.conf; do
+for f in "$work"/native/*/etc/nftables.conf "$work"/docker/*/etc/nftables.conf "$work"/admin/*/etc/nftables.conf \
+         "$work"/main-native/*/etc/nftables.conf "$work"/main-docker/*/etc/nftables.conf; do
   m="${f#"$work"/}"; m="${m%%/etc/*}"
   check "nft -c $m" unshare -rn nft -c -f "$f"
 done
@@ -348,7 +463,8 @@ units_credentials() {
       echo "provision.sh or docker-secrets.sh lacks $s"; return 1
     fi
   done
-  grep -qF -- '--conf-out /etc/lataris/lataris.toml --conf-group lataris' "$kit/provision.sh" || { echo "the node's settings are not root:lataris"; return 1; }
+  # shellcheck disable=SC2016 # provision.sh's own text, "$" and all
+  grep -qF -- '--conf-out $etc/lataris.toml --conf-group "lataris$sfx"' "$kit/provision.sh" || { echo "the node's settings are not root:lataris"; return 1; }
 }
 check "units: each client loads its own RPC credential; the admin's is the node's alone" units_credentials
 explorer_user() {
@@ -366,7 +482,7 @@ check "systemd-analyze security: the explorer's unit at most 2.0" bash -c \
 
 root="$work/root"
 mkdir -p "$root/usr/local/bin" "$root/usr/local/sbin" "$root/usr/bin" "$root/usr/sbin" "$root/etc/systemd/system"
-for b in latarisd ltr-walletd ltr-explorer ltr-faucet ltr-pool ltr-miner; do printf '#!/bin/sh\n' > "$root/usr/local/bin/$b"; done
+for b in latarisd ltr-walletd ltr-explorer ltr-faucet ltr-pool ltr-miner ltr-maker bitcoind; do printf '#!/bin/sh\n' > "$root/usr/local/bin/$b"; done
 for b in lataris-snapshot lataris-region-refresh lataris-status-heartbeat; do printf '#!/bin/sh\n' > "$root/usr/local/sbin/$b"; done; cp /usr/bin/python3 "$root/usr/bin/" 2>/dev/null
 printf '#!/bin/sh\n' > "$root/usr/sbin/sshguard"
 chmod +x "$root"/usr/local/bin/* "$root"/usr/local/sbin/* "$root/usr/sbin/sshguard"
@@ -395,7 +511,7 @@ check "the snapshot unit: sandboxed root (read others' state, write the backups 
   grep -qx 'CapabilityBoundingSet=CAP_DAC_READ_SEARCH' \"\$u\" && grep -qx 'ProtectSystem=strict' \"\$u\" \
   && grep -qx 'ReadWritePaths=/var/backups/lataris' \"\$u\" && grep -qx 'NoNewPrivileges=yes' \"\$u\" \
   && grep -qx 'PrivateTmp=yes' \"\$u\" && grep -qx 'PrivateNetwork=yes' \"\$u\" \
-  && grep -q 'install -d -m 0700 /var/backups/lataris' '$kit/provision.sh'"
+  && grep -qF 'install -d -m 0700 \"/var/backups/lataris\$sfx\"' '$kit/provision.sh'"
 
 # --- The Docker variant. ----------------------------------------------------------------------------------
 for m in "$work"/docker/*/compose.env; do
@@ -452,7 +568,7 @@ networks_split() {  # networks_split COMPOSE-COMMAND…
 import json, sys
 d = json.load(open(sys.argv[1]))
 services, networks = d["services"], d.get("networks", {})
-own = {"explorer": "explorer", "walletd": "walletd", "pool": "pool", "miner": "miner", "shop-walletd": "shop"}
+own = {"explorer": "explorer", "walletd": "walletd", "pool": "pool", "miner": "miner", "shop-walletd": "shop", "maker": "maker"}
 # The node's clients, the metrics relays, the rehearsal's P2P relay, and its user (its own node) and shop.
 allowed = set(own) | {"node", "seed", "node-metrics", "seed-metrics", "seed-p2p", "user-node", "user-walletd"}
 nets = {}
@@ -475,6 +591,8 @@ if nets.get("caddy") != {"front"}:
     problems.append("caddy is on %s, not front only" % sorted(nets.get("caddy") or []))
 if "wallet" in networks and not networks["wallet"].get("internal"):
     problems.append("the wallet network is not internal")
+if "btc" in networks and not networks["btc"].get("internal"):
+    problems.append("the maker's Bitcoin network is not internal")
 for name, s in services.items():
     cmd = " ".join(s.get("command") or [])
     vols = s.get("volumes") or []
@@ -486,7 +604,8 @@ for name, s in services.items():
         want = "/rpc/" + own[name]
         if len(creds) != 1 or not creds[0]["source"].endswith(want) or not creds[0].get("read_only"):
             problems.append("%s does not mount its own credential (…%s, read-only)" % (name, want))
-        uses = "--node-cookie=/run/secrets/node-rpc" in cmd or (s.get("environment") or {}).get("NODE_COOKIE") == "/run/secrets/node-rpc"
+        # The maker reads its credential's path from its settings file (maker.toml), the others from their command.
+        uses = name == "maker" or "--node-cookie=/run/secrets/node-rpc" in cmd or (s.get("environment") or {}).get("NODE_COOKIE") == "/run/secrets/node-rpc"
         if not uses:
             problems.append("%s does not use /run/secrets/node-rpc" % name)
     elif creds:
@@ -554,7 +673,7 @@ no_docs() {
   local hits
   [ ! -e "$repo/apps/docs" ] || { echo "apps/docs exists"; return 1; }
   [ ! -e "$kit/templates/caddy/sites/docs.caddy" ] || { echo "the docs Caddy site exists"; return 1; }
-  ! grep -qE '^DOCS_HOST=|^MACHINES=.*docs' "$kit/site.env" "$kit/staging/site.env" || { echo "site.env still has a docs host or role"; return 1; }
+  ! grep -qE '^DOCS_HOST=|^MACHINES=.*docs' "$kit/site.env" "$kit/site.testnet.env" "$kit/staging/site.env" "$kit/staging/site.main.env" || { echo "site.env still has a docs host or role"; return 1; }
   hits="$(grep -rIlE 'docs\.lataris|DOCS_(HOST|ROOT|URL)|apps/docs|docs-site|web/docs' "$kit" "$repo/scripts/release.sh" \
     "$repo/scripts/release-env.sh" "$repo/scripts/staging_smoke.sh" --exclude=check.sh --exclude-dir=out)"
   [ -z "$hits" ] || { echo "still mentioned in: $hits"; return 1; }
@@ -659,7 +778,7 @@ caddy_edge() {
 import re, sys
 def site(path, host):
     text = open(path).read()
-    m = re.search(r"^%s \{\n(.*?)^\}" % re.escape(host), text, re.S | re.M)
+    m = re.search(r"^%s(?:, [a-z0-9.-]+)* \{\n(.*?)^\}" % re.escape(host), text, re.S | re.M)
     if not m:
         sys.exit("%s: no site %s" % (path, host))
     return m.group(1)
@@ -722,8 +841,10 @@ pool_payouts() {
   grep -qx 'StateDirectoryMode=0750' "$pool" && grep -qx 'UMask=0027' "$pool" || { echo "the pool's ledger is not readable by its group"; return 1; }
   grep -qx 'u lataris-pool-payouts - "Lataris testnet pool payouts" /var/lib/lataris-pool-payouts' "$kit/systemd/lataris.sysusers.conf" \
     && grep -qx 'm lataris-pool-payouts lataris-pool' "$kit/systemd/lataris.sysusers.conf" || { echo "no payouts user in the pool's group"; return 1; }
-  grep -qF 'units+=(lataris-pool.service lataris-pool-payouts.service)' "$kit/provision.sh" || { echo "provision.sh does not install the payouts unit"; return 1; }
-  ! grep -qE 'systemctl (enable|start|restart).*lataris-pool-payouts' "$kit/provision.sh" || { echo "provision.sh enables payouts"; return 1; }
+  # shellcheck disable=SC2016 # provision.sh's own text, "$" and all
+  grep -qF 'units+=(lataris$sfx-pool.service lataris$sfx-pool-payouts.service)' "$kit/provision.sh" || { echo "provision.sh does not install the payouts unit"; return 1; }
+  # shellcheck disable=SC2016 # provision.sh's own text, "$" and all
+  ! grep -qE 'systemctl (enable|start|restart).*lataris(\$sfx)?-pool-payouts' "$kit/provision.sh" || { echo "provision.sh enables payouts"; return 1; }
 }
 check "pool payouts: their own unit, user and no listener hold the wallet's login; the pool never does; not enabled by the kit" pool_payouts
 pos_https() {
@@ -832,8 +953,8 @@ recovery_words() {
   : > "$f"
   bash -c "$nw; new_words '$f' echo fresh" || { echo "refused an empty file"; return 1; }
   [ "$(cat "$f")" = fresh ] && [ "$(stat -c %a "$f")" = 600 ] || { echo "the new words are not in the file, mode 0600"; return 1; }
-  grep -qF 'new_words /root/lataris-faucet-recovery.json "${W[@]}" createwallet' "$kit/provision.sh" \
-    && ! grep -qE '>[[:space:]]*/root/lataris-faucet-recovery\.json' "$kit/provision.sh" || { echo "provision.sh writes the file directly"; return 1; }
+  grep -qF 'new_words $words "${W[@]}" createwallet' "$kit/provision.sh" \
+    && ! grep -qE '>[[:space:]]*(\$words|/root/lataris[^ ]*-faucet-recovery\.json)' "$kit/provision.sh" || { echo "provision.sh writes the file directly"; return 1; }
   grep -qF 'if [ -s "$WORDS" ]; then' "$kit/faucet-init.sh" && ! grep -qE '>[[:space:]]*"\$WORDS"' "$kit/faucet-init.sh" \
     || { echo "faucet-init.sh can overwrite the recovery volume's words"; return 1; }
 }
@@ -1028,7 +1149,8 @@ for app in sorted(glob.glob(repo + "/apps/*")):
         base = app if os.path.dirname(f) == app else os.path.dirname(f)
         for m in re.finditer(r"[\"'`]((?:\.\./)+[A-Za-z0-9_./@-]*)[\"'`]", open(f).read()):
             target = os.path.normpath(os.path.join(base, m.group(1)))
-            if os.path.exists(target) and os.path.relpath(target, repo).split("/")[0] != "..":
+            # Build outputs (target/: the wallet cores the browser builds read) are made in the image, never let in.
+            if os.path.exists(target) and os.path.relpath(target, repo).split("/")[0] not in ("..", "target"):
                 nweb += 1
                 need(os.path.relpath(target, repo), "read by " + os.path.relpath(f, repo))
 if not members:
@@ -1157,12 +1279,93 @@ PY
 }
 check "release-desktop.yml: v* tags on main in the release Environment, no cached target/, no secret in GITHUB_ENV, the Apple key non-extractable and locked away, actionlint" release_workflow
 
+# --- The Android release workflow: the signing key in the v*-only Environment, never printed, never kept. ----------------
+release_android_workflow() {
+  local wf="$repo/.github/workflows/release-android.yml"
+  python3 -I - "$wf" "$repo/.github/workflows/check.yml" <<'PY' || return 1
+import re, sys
+text, checks = open(sys.argv[1]).read(), open(sys.argv[2]).read()
+problems = []
+on = re.search(r"^on:\n((?:  .*\n|\n)*)", text, re.M).group(1)
+if "pull_request" in on or "schedule" in on or not re.search(r'tags: \["v\*"\]', on):
+    problems.append("it runs for something other than a v* tag: %r" % on)
+if not re.search(r"^permissions:\n  contents: read\n", text, re.M):
+    problems.append("the workflow's permissions are not contents: read alone")
+jobs = re.split(r"^  (?=[a-z][a-z0-9_-]*:\n)", text.split("\njobs:\n", 1)[1], flags=re.M)[1:]
+if not jobs:
+    problems.append("no job")
+for job in jobs:
+    name = job.split(":", 1)[0]
+    if not re.search(r"^    environment: release$", job, re.M):
+        problems.append("job %s is not in the release Environment" % name)
+    if "refs/tags/v*) ;;" not in job:
+        problems.append("job %s does not stop on anything but a v* tag" % name)
+    if "merge-base --is-ancestor" not in job or "fetch-depth: 0" not in job:
+        problems.append("job %s does not check the tagged commit is on main" % name)
+    for cache in re.findall(r"actions/cache@.*?\n((?:        .*\n)+)", job):
+        if re.search(r"^\s+(apps/mobile/src-tauri/target|target|~/android-sdk|~/.gradle/\S*)\s*$", cache, re.M):
+            problems.append("job %s restores a cached build output, SDK or Gradle cache before signing" % name)
+for use in re.findall(r"uses: (\S+)", text):
+    if not re.search(r"@[0-9a-f]{40}$", use):
+        problems.append("an action is not pinned by commit: " + use)
+# The key: only through the step that writes it, never $GITHUB_ENV, never echoed, deleted whatever happened.
+for step in re.split(r"\n      - ", text):
+    run = step.split("run: |", 1)[1] if "run: |" in step else ""
+    for line in run.splitlines():
+        if "GITHUB_ENV" in line and re.search(r"ANDROID_KEY", line):
+            problems.append("a signing secret goes to $GITHUB_ENV: " + line.strip())
+        if re.match(r"\s*(echo|printf|cat)\b", line) and re.search(r"\$\{?ANDROID_KEY", line) and ">" not in line:
+            problems.append("a signing secret is printed: " + line.strip())
+    if "run: |" in step and re.search(r"set -[a-z]*x", run):
+        problems.append("a step traces its commands (set -x) and could print a secret")
+    if re.search(r"secrets\.ANDROID_", step) and "env:" not in step:
+        problems.append("a signing secret is used outside a step's own env")
+for secret in ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"):
+    if "secrets.%s" % secret not in text:
+        problems.append("%s is not read from the Environment's secrets" % secret)
+    if not re.search(r"HAS_\w+: \$\{\{ secrets\.%s != '' \}\}" % secret, text):
+        problems.append("%s is not required before the build" % secret)
+steps = re.split(r"\n      - ", text)
+def first(pattern):
+    return next((i for i, s in enumerate(steps) if re.search(pattern, s, re.M)), None)
+need, write, build, delete, check = (first(r"missing\+="), first(r"> \"\$GRADLE_ANDROID/keystore.properties\""),
+    first(r"scripts/heavy.sh apps/mobile/scripts/build-apk.sh"), first(r"rm -f .*keystore"), first(r"^\s+apps/mobile/scripts/check-apk.sh "))
+third = [first(p) for p in (r"actions/setup-node@", r"pnpm install", r"rustup toolchain install", r"sdkmanager")]
+if None in (need, write, build, delete, check) or None in third:
+    problems.append("a step is missing: the secrets check, the keystore, the build, its deletion or the APK check")
+else:
+    if not need < write < build < delete < check:
+        problems.append("not: secrets checked, keystore written, build, keystore deleted, APKs checked")
+    if any(t > write for t in third):
+        problems.append("third-party code is installed after the keystore is written")
+    if not re.search(r"^        if: always\(\)", steps[delete], re.M):
+        problems.append("the keystore is not deleted when the build fails")
+    if re.search(r"check-apk.sh[^\n]*--(debug-signed|smoke)", steps[check]):
+        problems.append("the release APKs are checked as test builds")
+    if "build-apk.sh --debug-sign" in text or "build-apk.sh --smoke" in text:
+        problems.append("a release APK is built as a test build")
+if "SHA256SUMS.android" not in text or not re.search(r'lataris-\$VERSION-\$abi\.apk', text):
+    problems.append("no SHA256SUMS.android over lataris-<version>-<abi>.apk")
+# The toolchain is check.yml's.
+for var in ("NODE_VERSION", "PNPM_VERSION", "ANDROID_JAVA_VERSION", "ANDROID_CMDLINE_TOOLS_BUILD", "ANDROID_CMDLINE_TOOLS_SHA256",
+            "ANDROID_PLATFORM", "ANDROID_BUILD_TOOLS", "ANDROID_NDK_VERSION"):
+    a, b = re.search(r"^  %s: (.*)$" % var, text, re.M), re.search(r"^  %s: (.*)$" % var, checks, re.M)
+    if not a or not b or a.group(1) != b.group(1):
+        problems.append("%s differs from check.yml's" % var)
+if problems:
+    sys.exit("\n".join(problems))
+print("v* tags on main only, the release Environment, the key written once and deleted, the toolchain as check.yml's")
+PY
+  docker run --rm -v "$repo:/repo:ro" -w /repo "$actionlint_img" -no-color .github/workflows/release-android.yml
+}
+check "release-android.yml: v* tags on main in the release Environment, the four secrets required, the keystore written late and deleted, release-mode checks, actionlint" release_android_workflow
+
 # --- The wallet service, the web wallet's site and the network settings. ------------------------------------------
 # wallet.caddy: the wallet's own policy (design: page security), the camera for its origin only, no log.
 wallet_site() {
   local f="$work/native/explorer/etc/caddy/Caddyfile" site
-  site="$(awk '/^wallet\.lataris\.com \{/,/^}/' "$f")"
-  [ -n "$site" ] || { echo "no wallet.lataris.com site on the explorer machine"; return 1; }
+  site="$(awk '/^testnet-wallet\.lataris\.com \{/,/^}/' "$f")"
+  [ -n "$site" ] || { echo "no testnet-wallet.lataris.com site on the explorer machine"; return 1; }
   for want in "script-src 'self' 'wasm-unsafe-eval'" "worker-src 'self' blob:" "connect-src 'self'" "frame-ancestors 'none'" \
               "require-trusted-types-for 'script'" "trusted-types lataris-vault lataris-sw" "base-uri 'none'" "object-src 'none'" \
               'Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"' \
@@ -1194,8 +1397,8 @@ PY
   grep -qF '?Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"' "$f" || { echo "the snippet no longer denies the camera"; return 1; }
   [ "$(grep -c 'camera=(self)' "$f")" = 1 ] || { echo "camera=(self) is not on exactly one site"; return 1; }
   # The plain header comes after the snippet's import (so it wins whichever order Caddy applies them).
-  [ "$(awk '/^wallet\.lataris\.com \{/,/^}/' "$f" | grep -n 'import security_headers' | cut -d: -f1)" -lt \
-    "$(awk '/^wallet\.lataris\.com \{/,/^}/' "$f" | grep -n 'Permissions-Policy "camera=(self)' | cut -d: -f1)" ] || { echo "Permissions-Policy is set before the snippet"; return 1; }
+  [ "$(awk '/^testnet-wallet\.lataris\.com \{/,/^}/' "$f" | grep -n 'import security_headers' | cut -d: -f1)" -lt \
+    "$(awk '/^testnet-wallet\.lataris\.com \{/,/^}/' "$f" | grep -n 'Permissions-Policy "camera=(self)' | cut -d: -f1)" ] || { echo "Permissions-Policy is set before the snippet"; return 1; }
   # Staging names it wallet.lataris.test and serves the static build from the Docker caddy image.
   grep -q '^wallet\.lataris\.test {' "$work/staging/website/etc/caddy/Caddyfile" || { echo "staging has no wallet site"; return 1; }
   grep -qF 'root * /srv/wallet' "$work/staging/website/etc/caddy/Caddyfile" || { echo "staging's wallet root"; return 1; }
@@ -1211,7 +1414,7 @@ check "wallet. site: its own CSP and Trusted Types, camera=(self) on it alone, t
 wallet_release() {
   local f site block rel k tab=$'\t'
   for f in "$work/native/explorer/etc/caddy/Caddyfile" "$work/staging/website/etc/caddy/Caddyfile"; do
-    site="$(awk '/^wallet\.lataris\.(com|test) \{/,/^}/' "$f")"
+    site="$(awk '/^(testnet-)?wallet\.lataris\.(com|test) \{/,/^}/' "$f")"
     block="$(awk '/^\thandle \/release\/\* \{/,/^\t\}/' <<< "$site")"
     [ -n "$block" ] || { echo "$f: the wallet site has no handle /release/*"; return 1; }
     for want in 'Cache-Control "no-cache"' 'file_server'; do
@@ -1222,36 +1425,39 @@ wallet_release() {
     [ "$(grep -n "^${tab}handle /release/" <<< "$site" | cut -d: -f1)" -lt "$(grep -n "^${tab}handle {" <<< "$site" | cut -d: -f1)" ] \
       || { echo "$f: handle /release/* comes after the page's handle"; return 1; }
   done
-  # provision.sh: the signatures, only when the release's SHA256SUMS.wallet is the installed release/SHA256SUMS.
-  rel="$(sed -n '/^if has explorer && \[ "\$skip_release" != 1 \] && \[ -f "\$release\/SHA256SUMS.wallet" \]; then$/,/^fi$/p' "$kit/provision.sh")"
+  # provision.sh: the signatures, only when the release's SHA256SUMS.<wallet_name> (wallet-testnet on the testnet)
+  # is the installed release/SHA256SUMS.
+  rel="$(sed -n '/^if has explorer && \[ "\$skip_release" != 1 \] && \[ -f "\$release\/SHA256SUMS.\$wallet_name" \]; then$/,/^fi$/p' "$kit/provision.sh")"
   [ -n "$rel" ] || { echo "provision.sh does not install the browser wallet's signatures"; return 1; }
   # Run that block here, with stand-ins for its helpers: signatures arrive under their names, a stale one goes,
   # a SHA256SUMS.wallet that is not the installed sums stops it, and a bad name is refused.
   k="$work/wr"
   rm -rf "$k"
   mkdir -p "$k/rel" "$k/wallet/release"
-  printf 'sums\n' > "$k/rel/SHA256SUMS.wallet"
+  printf 'sums\n' > "$k/rel/SHA256SUMS.wallet-testnet"
   printf 'sums\n' > "$k/wallet/release/SHA256SUMS"
-  printf 'sig a\n' > "$k/rel/SHA256SUMS.wallet.alice.sig"
-  printf 'sig b\n' > "$k/rel/SHA256SUMS.wallet.bob.sig"
+  printf 'sig a\n' > "$k/rel/SHA256SUMS.wallet-testnet.alice.sig"
+  printf 'sig b\n' > "$k/rel/SHA256SUMS.wallet-testnet.bob.sig"
   printf 'sig main\n' > "$k/rel/SHA256SUMS.carol.sig"
+  # Main's browser wallet sums are another network's: never installed on the testnet.
+  printf 'sig m\n' > "$k/rel/SHA256SUMS.wallet.dave.sig"
   printf 'stale\n' > "$k/wallet/release/SHA256SUMS.old.sig"
   k="$k" bash -c '
     has() { return 0; }
     die() { echo "$*" >&2; exit 1; }
     web_dir() { echo "$k/wallet"; }
-    skip_release=0 release="$k/rel"
+    skip_release=0 release="$k/rel" wallet_name=wallet-testnet
     '"$rel"'
   ' || { echo "the signature block failed on a good release"; return 1; }
   [ "$(find "$k/wallet/release" -type f -printf '%f\n' | LC_ALL=C sort)" = "$(printf 'SHA256SUMS\nSHA256SUMS.alice.sig\nSHA256SUMS.bob.sig')" ] \
     || { echo "the installed release/ holds: $(find "$k/wallet/release" -type f -printf '%f ')"; return 1; }
-  cmp -s "$k/rel/SHA256SUMS.wallet.bob.sig" "$k/wallet/release/SHA256SUMS.bob.sig" || { echo "a signature changed on the way"; return 1; }
-  printf 'other\n' > "$k/rel/SHA256SUMS.wallet"
+  cmp -s "$k/rel/SHA256SUMS.wallet-testnet.bob.sig" "$k/wallet/release/SHA256SUMS.bob.sig" || { echo "a signature changed on the way"; return 1; }
+  printf 'other\n' > "$k/rel/SHA256SUMS.wallet-testnet"
   ! k="$k" bash -c '
     has() { return 0; }
     die() { echo "$*" >&2; exit 1; }
     web_dir() { echo "$k/wallet"; }
-    skip_release=0 release="$k/rel"
+    skip_release=0 release="$k/rel" wallet_name=wallet-testnet
     '"$rel"'
   ' 2>/dev/null || { echo "signatures were installed for sums that are not the release's"; return 1; }
 }
@@ -1351,7 +1557,8 @@ region_units() {
   grep -qxF 'OnCalendar=*-*-05 03:30:00' "$kit/systemd/lataris-region-refresh.timer" || { echo "the timer is not monthly"; return 1; }
   grep -qx 'Persistent=true' "$kit/systemd/lataris-region-refresh.timer" || { echo "the timer is not persistent"; return 1; }
   grep -q 'lataris-region' "$kit/systemd/lataris.sysusers.conf" || { echo "no region user"; return 1; }
-  grep -qF 'systemctl enable --now lataris-region-refresh.timer' "$kit/provision.sh" || { echo "provision does not enable the timer"; return 1; }
+  # shellcheck disable=SC2016 # provision.sh's own text, "$" and all
+  grep -qF 'systemctl enable --now lataris$sfx-region-refresh.timer' "$kit/provision.sh" || { echo "provision does not enable the timer"; return 1; }
 }
 check "the monthly region refresh: its own user, sandboxed unit, persistent timer, installed by provision.sh" region_units
 # Incident notes and the heartbeat (the status machine).
@@ -1374,7 +1581,7 @@ heartbeat() {
 }
 check "heartbeat.sh: pings only while the status file is fresh, the URL never on a command line" heartbeat
 dns_list() {
-  for h in wallet.lataris.com explorer.lataris.com; do grep -qF "\`$h\`" "$kit/README.md" || { echo "README's DNS list lacks $h"; return 1; }; done
+  for h in testnet-wallet.lataris.com explorer.lataris.com; do grep -qF "\`$h\`" "$kit/README.md" || { echo "README's DNS list lacks $h"; return 1; }; done
   grep -q 'WALLET_HOST' "$kit/README.md" || { echo "README does not name WALLET_HOST"; return 1; }
   grep -q '^## Run a listening node' "$kit/README.md" || { echo "README has no relay section"; return 1; }
   python3 -I - "$kit/relay/relay.toml" <<'PY'
@@ -1386,12 +1593,219 @@ PY
 }
 check "README: the wallet. DNS record, the relay preset (Run a listening node)" dns_list
 
+
+# --- Both networks: main, the testnet, and the testnet on main's machines. ----------------------------------------------
+sed -e 's/^INSTANCE=$/INSTANCE=testnet/' -e 's/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer+faucet+maker,pool/' "$work/site.env" > "$work/inst.env"
+stand_in tlt1qexample "$kit/site.testnet.env" > "$work/shipped.env"
+check "the shipped testnet settings render as they are (the instance, with stand-ins)" "$kit/render.sh" --env "$work/shipped.env" --out "$work/shipped"
+sed 's/^TESTNET_ALONGSIDE=.*/TESTNET_ALONGSIDE=yes/' "$work/main-site.env" > "$work/along.env"
+check "render (the testnet on main's machines)" "$kit/render.sh" --env "$work/inst.env" --out "$work/inst"
+check "render (main with the testnet alongside)" "$kit/render.sh" --env "$work/along.env" --out "$work/along"
+refused() { local name="$1" file="$2" expr="$3"; shift 3
+  check "render refuses $name" bash -c "sed $expr '$file' > '$work/ref.env'; ! '$kit/render.sh' --env '$work/ref.env' --out '$work/x' $* 2>/dev/null"; }
+refused "a faucet on main" "$work/main-site.env" "-e 's/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer,faucet,pool,website+status/' -e 's/^FAUCET_HOST=.*/FAUCET_HOST=faucet.lataris.com/'"
+refused "a faucet host on main" "$work/main-site.env" "'s/^FAUCET_HOST=.*/FAUCET_HOST=faucet.lataris.com/'"
+refused "the demo maker on main" "$work/main-site.env" "-e 's/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer,pool,website+status+maker/' -e 's/^NETWORK=.*/NETWORK=main\\nMAKER_HOST=m.lataris.com/'"
+refused "an instance on main" "$work/main-site.env" "'s/^TESTNET_ALONGSIDE=.*/INSTANCE=testnet/'"
+refused "TESTNET_ALONGSIDE on the testnet" "$work/site.env" "'s/^INSTANCE=.*/TESTNET_ALONGSIDE=yes/'"
+refused "an unknown INSTANCE" "$work/site.env" "'s/^INSTANCE=.*/INSTANCE=main/'"
+refused "the testnet on main's machines with the Docker variant" "$work/inst.env" "'s/^NETWORK=.*/NETWORK=devnet/'" --target docker
+refused "a website on a testnet instance" "$work/inst.env" "'s/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer,faucet+maker,pool,website/'"
+refused "the maker without its Bitcoin Core pin" "$work/site.env" "'s/^MAKER_BITCOIND_SHA256=.*/MAKER_BITCOIND_SHA256=/'"
+refused "a Bitcoin Core pin that is not a SHA-256" "$work/site.env" "'s/^MAKER_BITCOIND_SHA256=.*/MAKER_BITCOIND_SHA256=abc/'"
+refused "one Sepolia operator" "$work/site.env" "-e 's/^MAKER_SWAPLOCK_ADDRESS=.*/MAKER_SWAPLOCK_ADDRESS=0x1111111111111111111111111111111111111111/' -e 's/^MAKER_SWAPLOCK_FROM_BLOCK=.*/MAKER_SWAPLOCK_FROM_BLOCK=5/' -e 's#^MAKER_ETH_RPC=.*#MAKER_ETH_RPC=https://a.example#'"
+refused "the maker's Docker variant outside the rehearsal" "$work/site.env" "'s/^MACHINES=.*/MACHINES=seed1,seed2,seed3,explorer,faucet+maker,pool,website+status/'" --target docker
+
+# The ports are the network's own (crates/ltr-primitives/src/network.rs), whichever kit file says them.
+check "ports: render.sh's table is network.rs's (P2P and RPC of main, the testnet and regtest)" python3 -I - "$repo/crates/ltr-primitives/src/network.rs" \
+  "$work/main-docker/seed1/compose.env" "$work/docker/seed1/compose.env" "$work/staging/website/compose.env" "$work/staging-main/website/compose.env" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+def table(fn):
+    body = re.search(r"fn %s\(self\).*?\n    }\n" % fn, src, re.S).group(0)
+    return {n: int(p) for n, p in re.findall(r"Self::(\w+) => (\d+)", body)}
+p2p, rpc = table("default_p2p_port"), table("default_rpc_port")
+for path, net in zip(sys.argv[2:], ["Main", "Devnet", "Regtest", "Main"]):
+    env = dict(l.strip().split("=", 1) for l in open(path) if "=" in l and not l.startswith("#"))
+    assert int(env["P2P_PORT"]) == p2p[net] and int(env["RPC_PORT"]) == rpc[net], (path, net, env["P2P_PORT"], env["RPC_PORT"])
+    assert env["NETWORK"] == {"Main": "main", "Devnet": "devnet", "Regtest": "regtest"}[net]
+print("ok")
+PY
+
+check "main: nothing of the testnet or of the faucet and the maker on main's machines (units, users, scripts, Caddy, firewall), plain names, main's ports" bash -c "
+  cd '$work/main-native' || exit 1
+  ! grep -rIE '^[^#]*(devnet|testnet|faucet\\.lataris)' . | grep . &&
+  ! ls */etc/systemd/system/ */usr/local/sbin/ | grep -E 'faucet|walletd|miner|maker|bitcoind' | grep . &&
+  grep -q -- '--network=main ' seed1/etc/systemd/system/lataris-node.service &&
+  grep -q '^explorer\\.lataris\\.com {' explorer/etc/caddy/Caddyfile && grep -q '^wallet\\.lataris\\.com {' explorer/etc/caddy/Caddyfile &&
+  grep -q '^pool\\.lataris\\.com {' pool/etc/caddy/Caddyfile && grep -q '^status\\.lataris\\.com {' website/etc/caddy/Caddyfile &&
+  grep -q '^seed1\\.lataris\\.com {' seed1/etc/caddy/Caddyfile &&
+  ! grep -qE '^u lataris-(maker|bitcoind|faucet) ' seed1/etc/sysusers.d/lataris.conf &&
+  grep -q 'tcp dport 47333 ' seed1/etc/nftables.conf && ! grep -q 'tcp dport 47433 ' seed1/etc/nftables.conf &&
+  grep -q 'tcp dport 47350 ' pool/etc/nftables.conf &&
+  ! test -e explorer/etc/lataris/faucet.env"
+check "main: the Docker variant builds main's browser wallet and runs main's ports" bash -c "
+  grep -qx 'WALLET_NETWORK=main' '$work/main-docker/explorer/compose.env' && grep -qx 'WALLET_NETWORK=testnet' '$work/docker/explorer/compose.env' &&
+  grep -qx 'NETWORK=main' '$work/main-docker/seed1/compose.env' && grep -qx 'P2P_PORT=47333' '$work/main-docker/seed1/compose.env'"
+check "the testnet: every host takes testnet- (the faucet is faucet.<domain> and also testnet-faucet.<domain>), the seeds keep main's names" bash -c "
+  cd '$work/native' || exit 1
+  grep -q '^testnet-explorer\\.lataris\\.com {' explorer/etc/caddy/Caddyfile && grep -q '^testnet-wallet\\.lataris\\.com {' explorer/etc/caddy/Caddyfile &&
+  grep -q '^faucet\\.lataris\\.com, testnet-faucet\\.lataris\\.com {' faucet/etc/caddy/Caddyfile &&
+  grep -q '^testnet-maker\\.lataris\\.com {' faucet/etc/caddy/Caddyfile && grep -q '^testnet-pool\\.lataris\\.com {' pool/etc/caddy/Caddyfile &&
+  grep -q '^testnet-status\\.lataris\\.com {' website/etc/caddy/Caddyfile && grep -q '^seed1\\.lataris\\.com {' seed1/etc/caddy/Caddyfile &&
+  grep -q -- '--network=devnet ' seed1/etc/systemd/system/lataris-node.service && grep -q 'tcp dport 47433 ' seed1/etc/nftables.conf"
+
+# The testnet beside main on the same machines: names of its own everywhere, main's untouched, main's firewall and
+# Caddy and Prometheus made for it.
+check "an instance: no plain name left in any file (units, users, directories, scripts, settings)" python3 -I - "$work/inst" <<'PY'
+import os, re, sys
+plain = re.compile(r"(/etc/lataris(?!-testnet)\b|/var/lib/lataris(?!-testnet)|/var/backups/lataris(?!-testnet)|/srv/lataris(?!-testnet)\b"
+                   r"|\blataris-(node|explorer|walletd|faucet|miner|pool|snapshot|region|maker|bitcoind|restore|backup-secrets|take-faucet-words)\b"
+                   r"|^(User|Group|StateDirectory)=lataris$|^u lataris )", re.M)
+bad = []
+for root, _, files in os.walk(sys.argv[1]):
+    for f in files:
+        t = open(os.path.join(root, f), errors="replace").read()
+        for m in plain.finditer(t):
+            bad.append("%s: %s" % (os.path.join(root, f)[len(sys.argv[1]):], m.group(0)))
+assert not bad, "\n".join(bad[:10])
+print("ok")
+PY
+check "an instance: its units and users never meet main's (the same machine, two networks)" python3 -I - "$work/inst" "$work/along" <<'PY'
+import os, re, sys
+inst, main = sys.argv[1:]
+def units(d): return {f for f in os.listdir(d + "/etc/systemd/system")}
+def users(d):
+    out = set()
+    for f in os.listdir(d + "/etc/sysusers.d"):
+        out |= {l.split()[1] for l in open(d + "/etc/sysusers.d/" + f) if l.startswith("u ")}
+    return out
+# The status page's units are main's alone and not installed for an instance (provision.sh), so only the rest counts.
+shared = {u for u in units(inst + "/seed1") & units(main + "/seed1") if not u.startswith("lataris-status")}
+assert not shared, shared
+assert not users(inst + "/seed1") & users(main + "/seed1"), users(inst + "/seed1") & users(main + "/seed1")
+assert "lataris-testnet-node.service" in units(inst + "/seed1") and "lataris-node.service" in units(main + "/seed1")
+print("ok")
+PY
+check "an instance: Caddy gets its sites by conf.d (no global block, no seed names, no metrics site), main imports them" bash -c "
+  f='$work/inst/explorer/etc/caddy/conf.d/lataris-testnet.caddy'
+  grep -q '^testnet-explorer\\.lataris\\.com {' \"\$f\" && ! grep -q 'admin ' \"\$f\" && ! grep -q ':9443' \"\$f\" && ! grep -q '^seed' '$work/inst/seed1/etc/caddy/conf.d/lataris-testnet.caddy' &&
+  test ! -e '$work/inst/explorer/etc/caddy/Caddyfile' && test ! -e '$work/inst/explorer/etc/nftables.conf' &&
+  grep -qx 'import /etc/caddy/conf.d/\\*.caddy' '$work/along/explorer/etc/caddy/Caddyfile'"
+check "caddy validate: main with the testnet instance's sites in conf.d" bash -c "
+  d='$work/confd'; rm -rf \"\$d\"; mkdir -p \"\$d/conf.d\"; chmod -R a+rX \"\$d\"
+  echo '# placeholder' > \"\$d/conf.d/00-lataris.caddy\"; cp '$work/inst/explorer/etc/caddy/conf.d/lataris-testnet.caddy' \"\$d/conf.d/\"
+  chmod -R a+rX \"\$d\"
+  docker run --rm -e 'LTR_METRICS_HASH=$hash' -v '$work/along/explorer/etc/caddy/Caddyfile:/etc/caddy/Caddyfile:ro' -v \"\$d/conf.d:/etc/caddy/conf.d:ro\" \
+    '$caddy_img' caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
+check "caddy validate: main's Caddyfile with an empty conf.d (only the placeholder provision.sh writes)" bash -c "
+  d='$work/confd0'; rm -rf \"\$d\"; mkdir -p \"\$d/conf.d\"; echo '# placeholder' > \"\$d/conf.d/00-lataris.caddy\"; chmod -R a+rX \"\$d\"
+  docker run --rm -e 'LTR_METRICS_HASH=$hash' -v '$work/along/seed1/etc/caddy/Caddyfile:/etc/caddy/Caddyfile:ro' -v \"\$d/conf.d:/etc/caddy/conf.d:ro\" \
+    '$caddy_img' caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
+for f in "$work"/along/*/etc/nftables.conf; do check "nft -c along/${f#"$work"/along/}" unshare -rn nft -c -f "$f"; done
+check "alongside: main's firewall opens the testnet's P2P (47433) and pool (47450) ports, its metrics are served and scraped" bash -c "
+  grep -q 'tcp dport 47333 ' '$work/along/seed1/etc/nftables.conf' && grep -q 'tcp dport 47433 ' '$work/along/seed1/etc/nftables.conf' &&
+  grep -q 'tcp dport 47450 ' '$work/along/pool/etc/nftables.conf' &&
+  grep -q 'handle /latarisd-testnet' '$work/along/seed1/etc/caddy/Caddyfile' && grep -q 'job_name: latarisd-testnet' '$work/along/website/etc/prometheus/prometheus.yml' &&
+  ! grep -q 'tcp dport 47433 ' '$work/main-native/seed1/etc/nftables.conf'"
+check "the instance's node listens on the testnet's ports beside main's (no port shared)" python3 -I - "$work/inst/seed1/etc/lataris/lataris.toml" "$work/along/seed1/etc/lataris/lataris.toml" <<'PY'
+import re, sys
+a, b = (open(p).read() for p in sys.argv[1:])
+assert "[devnet]" in a and "[main]" in b and "metricsport = 47436" in a and "metricsport = 47336" in b, (a[:300], b[:300])
+print("ok")
+PY
+check "the units of every rendered deployment verify (main, the testnet, the instance)" bash -c "
+  for d in '$work'/main-native/seed1 '$work'/main-native/explorer '$work'/main-native/pool '$work'/native/faucet '$work'/inst/seed1 '$work'/inst/explorer '$work'/inst/pool; do
+    r=\"$work/vroot-\${d##*/}-\$(basename \$(dirname \$d))\"; rm -rf \"\$r\"; mkdir -p \"\$r/usr/local/bin\" \"\$r/usr/local/sbin\" \"\$r/usr/bin\" \"\$r/etc/systemd/system\"
+    for b in latarisd ltr-walletd ltr-explorer ltr-faucet ltr-pool ltr-miner ltr-maker bitcoind; do printf '#!/bin/sh\n' > \"\$r/usr/local/bin/\$b\"; done
+    for f in \"\$d\"/usr/local/sbin/*; do cp \"\$f\" \"\$r/usr/local/sbin/\"; done
+    cp \"\$d\"/etc/systemd/system/* \"\$r/etc/systemd/system/\"; cp /usr/bin/python3 \"\$r/usr/bin/\" 2>/dev/null
+    printf '#!/bin/sh\n' > \"\$r/usr/local/sbin/lataris-status-heartbeat\"; chmod +x \"\$r\"/usr/local/bin/* \"\$r\"/usr/local/sbin/*
+    ( cd \"\$r/etc/systemd/system\" && systemd-analyze verify --root=\"\$r\" --man=no *.service *.timer ) || { echo \"\$d\"; exit 1; }
+  done"
+check "the demo maker: its unit and Bitcoin Core's are sandboxed like the others, the maker cannot start without both nodes" bash -c "
+  for u in lataris-maker lataris-bitcoind; do
+    f='$kit/systemd/'\$u.service
+    for k in NoNewPrivileges=yes ProtectSystem=strict ProtectHome=yes PrivateTmp=yes CapabilityBoundingSet= MemoryDenyWriteExecute=yes RestrictAddressFamilies='AF_INET AF_INET6 AF_UNIX' UMask=0077 StateDirectoryMode=0700; do
+      grep -qx \"\$k\" \"\$f\" || { echo \"\$u lacks \$k\"; exit 1; }
+    done
+  done
+  grep -qx 'Requires=lataris-node.service lataris-bitcoind.service' '$kit/systemd/lataris-maker.service' &&
+  grep -qx 'LoadCredential=passphrase:/etc/lataris/maker-passphrase' '$kit/systemd/lataris-maker.service' &&
+  ! grep -q 'maker-passphrase' '$work/native/faucet/etc/lataris/maker.toml'"
+check "the demo maker's settings: demo = true on the testnet's chains, Bitcoin signet, the node's RPC user maker" bash -c "
+  f='$work/native/faucet/etc/lataris/maker.toml'
+  grep -qx 'demo = true' \"\$f\" && grep -qx 'network = \"devnet\"' \"\$f\" && grep -q 'listen = \"127.0.0.1:47455\"' \"\$f\" && grep -q ':38332/wallet/maker' \"\$f\" &&
+  grep -q 'url = \"http://127.0.0.1:47432\"' \"\$f\" && ! grep -q '^\\[ethereum\\]' \"\$f\" &&
+  grep -q 'maker:wallet' '$kit/provision.sh' && grep -q 'rpc-credentials.sh' '$kit/provision.sh'"
+# With SwapLock deployed (stand-ins for its address, block and operators), the Ethereum side is Sepolia's.
+sed -e 's/^MAKER_SWAPLOCK_ADDRESS=.*/MAKER_SWAPLOCK_ADDRESS=0x1111111111111111111111111111111111111111/' -e 's/^MAKER_SWAPLOCK_FROM_BLOCK=.*/MAKER_SWAPLOCK_FROM_BLOCK=7000000/' \
+    "$work/site.env" > "$work/eth.env"
+check "the demo maker with SwapLock deployed: Sepolia, three operators, the pinned code hash, Circle's USDC" bash -c "
+  '$kit/render.sh' --env '$work/eth.env' --out '$work/eth' faucet >/dev/null &&
+  f='$work/eth/faucet/etc/lataris/maker.toml'
+  grep -q '^chain_id = 11155111' \"\$f\" && grep -q '^from_block = 7000000' \"\$f\" && grep -q 'usdc = \"0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238\"' \"\$f\" &&
+  [ \"\$(grep '^rpc = ' \"\$f\" | grep -o 'https://' | wc -l)\" -ge 2 ] && grep -q '^\\[evm_pair.sell_ltr_for_usdc\\]' \"\$f\""
+check "the maker's SwapLock code hash in site.testnet.env is the release's pin (crates/ltr-swap/src/eth/release.rs)" python3 -I - \
+  "$repo/crates/ltr-swap/src/eth/release.rs" "$kit/site.testnet.env" <<'PY'
+import re, sys
+rs = open(sys.argv[1]).read()
+block = re.search(r"SEPOLIA_CODE_HASH: \[u8; 32\] = \[(.*?)\];", rs, re.S).group(1)
+pin = "0x" + "".join("%02x" % int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]{2}", block))
+env = dict(l.strip().split("=", 1) for l in open(sys.argv[2]) if "=" in l and not l.startswith("#"))
+assert env["MAKER_SWAPLOCK_CODE_HASH"] == pin, (env["MAKER_SWAPLOCK_CODE_HASH"], pin)
+print("ok")
+PY
+check "provision.sh: the Bitcoin Core download is checked against the pinned SHA-256 before unpacking; the maker's words are shown once and shredded" bash -c "
+  grep -q 'sha256sum -c --status' '$kit/provision.sh' && grep -q 'ltr-maker init --config \"\$mk_cfg\" --words-file' '$kit/provision.sh' &&
+  grep -q 'ltr-maker.*--words-file' '$repo/bins/ltr-maker/src/main.rs' &&
+  grep -q 'lataris\$sfx-take-faucet-words /root/lataris\$sfx-maker-recovery.json' '$kit/provision.sh' &&
+  grep -q 'maker\\*)' '$kit/take-faucet-words.sh'"
+check "provision.sh: an instance leaves the machine's setup (packages, firewall, SSH, Caddy's own file, node exporter) to main, and needs main's firewall to open its ports" bash -c "
+  grep -q '^base_setup()' '$kit/provision.sh' && grep -q 'main.s firewall does not open the testnet' '$kit/provision.sh' &&
+  grep -q 'systemctl reload caddy.service' '$kit/provision.sh' && grep -q 'provision main first' '$kit/provision.sh'"
+check "staging: main's rehearsal has its own project, subnet, output and image tag (it never meets the regtest one's volumes)" bash -c "
+  a=\$(sed -n 's/^DOCKER_PROJECT=//p' '$kit/staging/site.env'); b=\$(sed -n 's/^DOCKER_PROJECT=//p' '$kit/staging/site.main.env')
+  [ -n \"\$a\" ] && [ -n \"\$b\" ] && [ \"\$a\" != \"\$b\" ] &&
+  [ \"\$(sed -n 's/^DOCKER_SUBNET=//p' '$kit/staging/site.env')\" != \"\$(sed -n 's/^DOCKER_SUBNET=//p' '$kit/staging/site.main.env')\" ] &&
+  grep -q 'out-main' '$kit/staging/staging.sh' && grep -q 'local-main' '$kit/staging/staging.sh' &&
+  grep -qx 'noseeds = true' '$work/staging-main/website/etc/lataris/seed.toml' && grep -qx 'noseeds = true' '$work/staging-main/website/etc/lataris/lataris.toml' &&
+  grep -qx 'NETWORK=main' '$work/staging-main/website/compose.env' && ! grep -q faucet '$work/staging-main/website/compose.env'"
+check "staging: the regtest rehearsal runs the demo maker (profile maker), main's does not" bash -c "
+  grep -qx 'COMPOSE_PROFILES=.*maker.*' '$work/staging/website/compose.env' && ! grep -q 'maker' '$work/staging-main/website/compose.env' &&
+  grep -q 'maker.lataris.test {' '$work/staging/website/etc/caddy/Caddyfile' && ! grep -q 'maker' '$work/staging-main/website/etc/caddy/Caddyfile'"
+check "staging_smoke.sh: both networks (--network main) and the maker's quote" bash -c "
+  grep -q -- '--network' '$repo/scripts/staging_smoke.sh' && grep -q 'main-sites' '$repo/scripts/staging_smoke.sh' && grep -q 'step=maker' '$repo/scripts/staging_smoke.sh' &&
+  grep -q '/v1/quote' '$repo/scripts/staging_smoke.sh' && grep -q '83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06' '$repo/scripts/staging_smoke.sh'"
+check "main's genesis hash in the smoke test is the one the node pins (crates/ltr-consensus/src/params.rs)" bash -c "
+  grep -q '83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06' '$repo/docs/LAUNCH.md' &&
+  grep -rq '83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06\\|83826e4b' '$repo/crates/ltr-consensus/src/params.rs'"
+check "the Dockerfile builds main's wallet core by WALLET_NETWORK and carries ltr-maker; no staging-only override exists in a release" bash -c "
+  grep -q 'ARG WALLET_NETWORK' '$kit/Dockerfile' && grep -q -- '-p ltr-maker' '$kit/Dockerfile' &&
+  ! grep -rqE 'staging|rehears' '$repo/crates/ltr-consensus/src' '$repo/crates/ltr-primitives/src' '$repo/bins/latarisd/src'"
+readme_hosts() {
+  python3 -I - "$kit/README.md" "$kit/site.env" "$kit/site.testnet.env" <<'PY'
+import re, sys
+readme = open(sys.argv[1]).read()
+keys = ("DOMAIN", "WEBSITE_HOST", "WWW_HOST", "EXPLORER_HOST", "FAUCET_HOST", "FAUCET_ALIAS_HOST", "STATUS_HOST", "POOL_HOST",
+        "SEED1_HOST", "SEED2_HOST", "SEED3_HOST", "MAKER_HOST")
+for path in sys.argv[2:]:
+    for line in open(path):
+        k, _, v = line.strip().partition("=")
+        if k in keys and v and "`%s`" % v not in readme:
+            sys.exit("README's DNS list lacks %s (%s)" % (v, path))
+PY
+}
+check "README: every host name of both settings files is in the DNS list" readme_hosts
+check "the docs have the owner's runbook, and LAUNCH.md points to it" bash -c "
+  grep -q '^## The owner.s runbook' '$kit/README.md' && grep -q 'contrib/deploy/README.md' '$repo/docs/LAUNCH.md' && grep -qi 'runbook' '$repo/docs/LAUNCH.md'"
+
 check "shellcheck" docker run --rm -v "$repo:/mnt:ro" -w /mnt "$shellcheck_img" -x \
   contrib/deploy/render.sh contrib/deploy/provision.sh contrib/deploy/check.sh contrib/deploy/backup/snapshot.sh \
   contrib/deploy/backup/secrets.sh contrib/deploy/backup/restore.sh contrib/deploy/staging/staging.sh \
   contrib/deploy/faucet-init.sh contrib/deploy/miner.sh contrib/deploy/rpc-init.sh contrib/deploy/rpc-credentials.sh contrib/deploy/docker-secrets.sh \
   contrib/deploy/ssh-guard.sh contrib/deploy/take-faucet-words.sh scripts/staging_smoke.sh \
-  contrib/deploy/region/region-refresh.sh contrib/deploy/status/heartbeat.sh contrib/deploy/fixed-seeds.sh
+  contrib/deploy/region/region-refresh.sh contrib/deploy/status/heartbeat.sh contrib/deploy/fixed-seeds.sh contrib/deploy/staging/seed-memory.sh
 check "status probe tests" python3 -I "$repo/scripts/status_probe_test.py"
 
 echo

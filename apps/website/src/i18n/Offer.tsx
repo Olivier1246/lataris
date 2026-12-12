@@ -13,12 +13,12 @@ import {
 } from "@ltr/ui-kit";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
-import { TESTNET_SERVICES } from "../links";
+import { MAIN_EXPLORER_URL } from "../links";
 import { localePath, splitLocale } from "./paths";
 import { useI18n } from "./use";
 
 /** Where the region hint is asked: the explorer's `/api/region`, which allows this site (CORS). */
-export const REGION_URL = new URL("api/region", TESTNET_SERVICES.explorer).href;
+export const REGION_URL = new URL("api/region", MAIN_EXPLORER_URL).href;
 
 /** The address of the page the reader is on, in `locale`: the same page, its hash and query kept. */
 export function addressIn(locale: Locale, base: string, pathname: string, search: string, hash: string): string {

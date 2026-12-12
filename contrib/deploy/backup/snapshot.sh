@@ -9,6 +9,7 @@
 #   /var/lib/lataris-faucet  the faucet's wallet service and the faucet (lataris-walletd, lataris-faucet,
 #                            and lataris-miner, which pays the wallet)
 #   /var/lib/lataris-pool    the pool's PPLNS ledger (lataris-pool): what miners are owed
+#   /var/lib/lataris-maker   the demo maker's sealed seed and swap records (lataris-maker)
 #   /var/lib/lataris         with --node only: the node's chain and the explorer's index. Both can be
 #                            rebuilt from the network, so by default they are not copied (they are large,
 #                            and the node and everything that follows it stop for the copy)
@@ -72,8 +73,10 @@ snapshot() {
 
 snapshot faucet /var/lib/lataris-faucet lataris-faucet.service lataris-miner.service lataris-walletd.service
 snapshot pool /var/lib/lataris-pool lataris-pool.service
+# The demo maker's sealed seed and its signed swap records (docs/MAKER.md, "Keys and backups").
+snapshot maker /var/lib/lataris-maker lataris-maker.service
 if [ "$with_node" = 1 ]; then
   snapshot node /var/lib/lataris lataris-explorer.service lataris-faucet.service lataris-miner.service \
-    lataris-walletd.service lataris-pool.service lataris-node.service
+    lataris-walletd.service lataris-pool.service lataris-maker.service lataris-node.service
 fi
 exit "$status"

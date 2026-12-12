@@ -279,6 +279,12 @@ main.page-home {
 .hb-close-link-p {
   margin: 0;
 }
+.hb-close-note {
+  max-width: 50ch;
+  margin: 1.25rem 0 0;
+  font-size: 1rem;
+  line-height: 1.5;
+}
 .hb-close-link {
   display: inline-flex;
   align-items: center;

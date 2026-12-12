@@ -7,16 +7,15 @@
 //! runs in a dedicated Web Worker behind [`wasm`]'s bindings; the seed, the keys, the rows' key
 //! and the decrypted rows never leave it.
 //!
-//! **Test network only.** The network is fixed when the crate is built ([`NETWORK`]): the public
-//! test network, `Network::Devnet`. There is no argument that chooses another; create, restore,
-//! open, import and the service's genesis check refuse anything else. The end-to-end tests build
-//! with the `test-net` feature (regtest), which a release never has.
+//! **One network per build.** The network is fixed when the crate is built ([`NETWORK`]): the main
+//! network with the `main` feature (`wallet.lataris.com`), the public test network without it
+//! (`Network::Devnet`, `testnet-wallet.lataris.com`). There is no argument that chooses another;
+//! create, restore, open, import and the service's genesis check refuse anything else. The
+//! end-to-end tests build with the `test-net` feature (regtest), which a release never has.
 #![forbid(unsafe_code)]
 
-#[cfg(all(target_arch = "wasm32", any(feature = "mainnet", feature = "regtest")))]
-compile_error!(
-    "the browser wallet runs on the test network only: build without `mainnet` or `regtest`"
-);
+#[cfg(all(feature = "main", feature = "test-net"))]
+compile_error!("the browser wallet builds for one network: `main` or `test-net`, not both");
 
 pub mod host;
 pub mod service;
@@ -28,8 +27,11 @@ pub use crate::vault::{BROWSER_METHODS, Code, CoreError, VaultCore};
 
 use ltr_primitives::Network;
 
+/// The one network this build's vaults are on: the main network.
+#[cfg(all(feature = "main", not(feature = "test-net")))]
+pub const NETWORK: Network = Network::Main;
 /// The one network this build's vaults are on: the public test network.
-#[cfg(not(feature = "test-net"))]
+#[cfg(not(any(feature = "main", feature = "test-net")))]
 pub const NETWORK: Network = Network::Devnet;
 /// The one network this build's vaults are on: regtest, for the end-to-end tests only.
 #[cfg(feature = "test-net")]

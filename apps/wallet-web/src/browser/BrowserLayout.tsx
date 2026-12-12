@@ -1,7 +1,7 @@
-// The browser wallet's frame: the app rail of the comps (lockup and "Wallet", the Testnet tag, the five
-// pages, the lock at the right), the skip link, main and the footer. It is layout.tsx's frame without the
-// desktop wallet's session and groups, so it works before any wallet exists. During onboarding (`nav`
-// false) the rail holds only the lockup and the Testnet tag.
+// The browser wallet's frame: the app rail of the comps (lockup and "Wallet", the Testnet tag on the testnet's
+// build, the five pages, the lock at the right), the skip link, main and the footer. It is layout.tsx's frame
+// without the desktop wallet's session and groups, so it works before any wallet exists. During onboarding
+// (`nav` false) the rail holds only the lockup and the network tag.
 
 import { formatNumber, Icon, Logo, networkLabel, NetworkMark, SkipLink, Status, VisuallyHidden } from "@ltr/ui-kit";
 import { useQueryClient } from "@tanstack/react-query";
@@ -9,10 +9,8 @@ import { createContext, type ReactNode, useContext, useEffect, useRef } from "re
 import { Link, useLocation } from "react-router";
 import { WalletLanguageMenu, WalletLanguageOffer } from "../i18n/language";
 import { t } from "../i18n/t";
+import { BROWSER_NETWORK, ON_TESTNET } from "./network";
 import { useVault, VaultCode, VaultError } from "./vault";
-
-/** The browser wallet runs on the public test network, whose identifier is `devnet`. */
-const NETWORK = "devnet";
 
 /** An onboarding flow (create, restore, open a file) asks to stay on screen while the vault changes state
  * under it: it ends with a result the person reads, then `release()`. */
@@ -30,10 +28,12 @@ export function useOnboarding(): Onboarding {
   return useContext(OnboardingContext);
 }
 
-/** The page's title: "Send · Lataris Wallet · Testnet". */
+/** The page's title: "Send · Lataris Wallet · Testnet" on the testnet's build, "Send · Lataris Wallet" on main's. */
 export function useBrowserTitle(title: string) {
   useEffect(() => {
-    document.title = t("browserlayout.title_wallet_network", { title, network: networkLabel(NETWORK) });
+    document.title = ON_TESTNET
+      ? t("browserlayout.title_wallet_network", { title, network: networkLabel(BROWSER_NETWORK) })
+      : t("browserlayout.title_wallet", { title });
   }, [title]);
 }
 
@@ -68,7 +68,7 @@ export function vaultErrorText(e: unknown): string {
       case VaultCode.WEAK_FILE:
         return t("browserlayout.this_wallet_file_is_sealed_too");
       case VaultCode.BAD_FILE:
-        return t("browserlayout.this_is_not_a_wallet_file");
+        return ON_TESTNET ? t("browserlayout.this_is_not_a_wallet_file") : t("browserlayout.this_is_not_a_wallet_file_main");
       case VaultCode.BAD_WORDS:
         return t("browserlayout.these_are_not_24_valid_recovery");
       case VaultCode.NOT_THIS_WALLET:
@@ -166,7 +166,7 @@ export function BrowserLayout({ children, nav }: { children: ReactNode; nav: boo
             <VisuallyHidden>{t("browserlayout.lataris")}</VisuallyHidden>
             <span className="brand-sub">{t("browserlayout.wallet")}</span>
           </Link>
-          <NetworkMark network={NETWORK} />
+          <NetworkMark network={BROWSER_NETWORK} />
           {nav && (
             <nav className="nav" aria-label={t("browserlayout.main")}>
               {groups.map((g) => (

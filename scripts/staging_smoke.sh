@@ -2,7 +2,10 @@
 # The staging rehearsal's smoke test (contrib/deploy/README.md, "Staging"). Run it against a rehearsal started
 # with `contrib/deploy/staging/staging.sh up`:
 #
-#   scripts/staging_smoke.sh [--only STEP,STEP…]
+#   scripts/staging_smoke.sh [--network regtest|main] [--only STEP,STEP…]
+#
+# --network main checks the main rehearsal (contrib/deploy/staging/staging.sh --main up): main's real parameters,
+# no chain to mine, so no claim, payment or share: its steps are listed after the regtest ones below.
 #
 # Steps, in order (a later step uses what an earlier one set up; --only runs "setup" first anyway):
 #   setup     the chain: 110 blocks to the faucet's wallet; a user's and a shop's wallets
@@ -24,9 +27,20 @@
 #             region hint, no other /api path, and no request logged by Caddy or the explorer
 #   pwa       each installable app's web manifest is reachable over HTTPS (website, explorer, faucet,
 #             point of sale, the web wallet, the desktop wallet's page) with a name, a start URL, a display mode and icons
+#   maker     the demo swap maker (testnet only): its public /v1/info over HTTPS names it and its pairs, and a quote
+#             for 1 LTR comes back signed; a quote outside its limits is refused. A whole swap is not run here: it
+#             needs a taker's wallet and mined chains on both sides, which scripts/swap-e2e.sh runs
 #   rpcauth   the explorer's own RPC user (role read), from the explorer's container: a read call works,
 #             the admin method `stop` is refused, and the node runs on, not restarted (last: a node that
 #             did stop would end the other steps)
+#
+# Steps of --network main (main's site.main.env: website, status, explorer, wallet service, pool, seed; no faucet):
+#   main-chain     the node is on main: block 0 is main's published genesis, no more, on main's RPC port, and the
+#                  rehearsal's node looks up no real seed
+#   main-sites     the website, the explorer (synced at height 0), the web wallet's page with its own policy and its
+#                  service's tip (network main, the published genesis), the pool's /stats, and the status page with
+#                  every service up and none for a faucet
+#   main-no-faucet no faucet.<domain> and no maker.<domain> site answers on main
 #
 # Each step prints PASS or FAIL and why; the exit status is 0 only when all passed. It changes the
 # rehearsal's own chain and wallets (mines, claims, pays), nothing else. Needs curl and python3.
@@ -39,11 +53,21 @@ port="${STAGING_HTTPS_PORT:-443}"
 NET=regtest
 RPC_PORT=47532
 POOL_PORT=47550
+outdir=out
+main_flag=()
+GENESIS_MAIN=83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06
 BURN=rlt1p35whm2hymh3z099rjy864adhrz3hafujtzydnucednl9p4pnalds4lkcst
 only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) only=",${2:?},"; shift 2 ;;
+    --network)
+      case "${2:-}" in
+        regtest) ;;
+        main) NET=main RPC_PORT=47332 POOL_PORT=47350 outdir=out-main main_flag=(--main) ;;
+        *) echo "staging_smoke.sh: --network is regtest or main" >&2; exit 2 ;;
+      esac
+      shift 2 ;;
     -h|--help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "staging_smoke.sh: unknown argument $1" >&2; exit 2 ;;
   esac
@@ -59,7 +83,8 @@ pass() { echo "PASS  $step: $*"; passed+=("$step"); }
 fail() { echo "FAIL  $step: $*"; failed+=("$step"); }
 note() { echo "      $step: $*"; }
 
-S() { "$staging/staging.sh" compose "$@"; }
+sx() { "$staging/staging.sh" ${main_flag[@]+"${main_flag[@]}"} "$@"; }
+S() { sx compose "$@"; }
 cli() { S exec -T seed lataris-cli --network "$NET" --datadir /data "$@"; }
 wcli() { local svc="$1"; shift; S exec -T "$svc" ltr-wallet-cli --network "$NET" --datadir /data call "$@"; }
 # c URL…: curl over HTTPS to the rehearsal's Caddy, trusting only its CA.
@@ -84,18 +109,65 @@ explorer_synced() {
 }
 want() { [ -z "$only" ] || [[ "$only" == *",$1,"* ]]; }
 
-[ -f "$staging/out/secrets/pos.token" ] || { echo "staging_smoke.sh: no rehearsal (run contrib/deploy/staging/staging.sh up)" >&2; exit 2; }
-if ! "$staging/staging.sh" ca > "$work/ca.crt" 2>/dev/null || ! grep -q "BEGIN CERTIFICATE" "$work/ca.crt"; then
+[ -f "$staging/$outdir/secrets/pos.token" ] || { echo "staging_smoke.sh: no rehearsal (run contrib/deploy/staging/staging.sh ${main_flag[*]:-} up)" >&2; exit 2; }
+if ! sx ca > "$work/ca.crt" 2>/dev/null || ! grep -q "BEGIN CERTIFICATE" "$work/ca.crt"; then
   echo "staging_smoke.sh: cannot read the rehearsal CA's root certificate (is Caddy up?)" >&2; exit 2
 fi
 
 # The test wallets' passwords, kept with the rehearsal's other secrets so a second run can unlock them.
 pw_file() {
-  local f="$staging/out/secrets/$1.password"
+  local f="$staging/$outdir/secrets/$1.password"
   [ -s "$f" ] || ( umask 077; printf 'staging-%s' "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$f" )
   cat "$f"
 }
 USER_PW="$(pw_file user)" SHOP_PW="$(pw_file shop)"
+
+
+# --- main: what a rehearsal on main's real parameters can show ----------------------------------------------
+if [ "$NET" = main ]; then
+  step=main-chain
+  if want main-chain; then
+    h0="$(cli getblockhash 0 | tr -d '[:space:]"')"; n="$(height)"
+    seed_off="$(S exec -T seed grep -c '^noseeds = true' /etc/lataris/lataris.toml | tr -d '[:space:]')"
+    if [ "$h0" = "$GENESIS_MAIN" ] && [ "$n" = 0 ] && [ "$seed_off" = 1 ]; then
+      pass "block 0 is main's genesis ($h0), height $n, no DNS or fixed seed looked up"
+    else fail "genesis '$h0' (want $GENESIS_MAIN), height '$n', noseeds lines '$seed_off'"; fi
+  fi
+  step=main-sites
+  if want main-sites; then
+    ok=1; why=""; bad() { ok=0; why="$why; $*"; }
+    code="$(c -D "$work/h" -o /dev/null -w '%{http_code}' https://lataris.test/)"
+    # shellcheck disable=SC2015 # A && B || C, on purpose: C reports whichever of A and B failed
+    [ "$code" = 200 ] && grep -qi '^strict-transport-security: max-age=63072000; includeSubDomains; preload' "$work/h" || bad "website $code"
+    until_true 90 explorer_synced || bad "the explorer is not synced at height 0"
+    w=https://wallet.lataris.test
+    code="$(c -D "$work/wh" -o /dev/null -w '%{http_code}' "$w/")"
+    # shellcheck disable=SC2015 # A && B || C, on purpose
+    [ "$code" = 200 ] && grep -qi "^content-security-policy: .*require-trusted-types-for 'script'" "$work/wh" \
+      && grep -qi '^permissions-policy: .*camera=(self)' "$work/wh" || bad "the wallet's page $code or its policy"
+    tip="$(c "$w/api/wallet/v1/tip")"
+    [ "$(printf '%s' "$tip" | py 'print(d["network"] == "main" and d["genesis"] == "'"$GENESIS_MAIN"'" and d["height"] == 0)' 2>/dev/null)" = True ] \
+      || bad "the wallet service's tip: ${tip:0:200}"
+    [ "$(c -o /dev/null -w '%{http_code}' https://pool.lataris.test/stats)" = 200 ] || bad "the pool's /stats"
+    st="$(c https://status.lataris.test/status.json)"
+    [ "$(printf '%s' "$st" | py 'print(all(x["status"] == "up" for x in d["services"]) and not any("aucet" in x["name"] or "maker" in x["name"].lower() for x in d["services"]))' 2>/dev/null)" = True ] \
+      || bad "status: $(printf '%s' "$st" | py 'print("; ".join(x["name"] + " " + x["status"] for x in d["services"]))' 2>&1 | head -c 300)"
+    if [ "$ok" = 1 ]; then pass "website, explorer at height 0, web wallet and its tip (main, the published genesis), pool stats, status all up (no faucet)"
+    else fail "${why#; }"; fi
+  fi
+  step=main-no-faucet
+  if want main-no-faucet; then
+    f="$(c -o /dev/null -w '%{http_code}' https://faucet.lataris.test/ 2>/dev/null || true)"
+    m="$(c -o /dev/null -w '%{http_code}' https://maker.lataris.test/v1/info 2>/dev/null || true)"
+    if [ "${f:-000}" != 200 ] && [ "${m:-000}" != 200 ]; then pass "no faucet or maker site (faucet: ${f:-none}, maker: ${m:-none})"
+    else fail "faucet answered ${f:-none}, maker ${m:-none}"; fi
+  fi
+  echo
+  echo "passed: ${#passed[@]} (${passed[*]:-})"
+  echo "failed: ${#failed[@]} (${failed[*]:-})"
+  [ ${#failed[@]} -eq 0 ]
+  exit
+fi
 
 # --- setup -----------------------------------------------------------------------------------------------
 step=setup
@@ -218,7 +290,7 @@ fi
 # --- point of sale ----------------------------------------------------------------------------------------
 step=pos
 if want pos; then
-  token="$(cat "$staging/out/secrets/pos.token")"
+  token="$(cat "$staging/$outdir/secrets/pos.token")"
   o=(-H 'Origin: https://pos.lataris.test' -H 'Content-Type: application/json' -c "$work/jar" -b "$work/jar")
   csrf="$(c "${o[@]}" --data "{\"token\":\"$token\"}" https://pos.lataris.test/api/session | py 'print(d["csrf"])' 2>/dev/null)"
   rpc() { c "${o[@]}" -H "X-CSRF-Token: $csrf" --data "$1" https://pos.lataris.test/api/rpc; }
@@ -248,7 +320,7 @@ fi
 step=pool
 if want pool; then
   before="$(c https://pool.lataris.test/stats | py 'print(d["shares"]["accepted"])' 2>/dev/null)"
-  if timeout 180 "$staging/staging.sh" compose run --rm --no-deps -T node \
+  if timeout 180 "$staging/staging.sh" ${main_flag[@]+"${main_flag[@]}"} compose run --rm --no-deps -T node \
        ltr-miner --network "$NET" --pool "pool:$POOL_PORT" --user "$BURN" --worker smoke --shares 3 --threads 1 \
        > "$work/miner.log" 2>&1; then
     after="$(c https://pool.lataris.test/stats | py 'print(d["shares"]["accepted"])' 2>/dev/null)"
@@ -360,6 +432,21 @@ print(h.group(1) if h else "")')"
     fi
   done
   if [ ${#bad[@]} -eq 0 ]; then pass "six manifests over HTTPS"; else fail "$(printf '%s; ' "${bad[@]}")"; fi
+fi
+
+# --- maker ------------------------------------------------------------------------------------------------
+step=maker
+if want maker; then
+  info="$(c https://maker.lataris.test/v1/info)"
+  info_ok="$(printf '%s' "$info" | py 'print(d["name"] == "Lataris demo maker" and d["paused"] is False and {p["direction"] for p in d["pairs"]} == {"sell_ltr_for_btc", "sell_btc_for_ltr"})' 2>/dev/null)"
+  q="$(c -w '\n%{http_code}' -H 'Content-Type: application/json' --data '{"direction":"sell_ltr_for_btc","amount_c1":100000000}' https://maker.lataris.test/v1/quote)"
+  qcode="${q##*$'\n'}"; qbody="${q%$'\n'*}"
+  big="$(c -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data '{"direction":"sell_ltr_for_btc","amount_c1":1}' https://maker.lataris.test/v1/quote)"
+  if [ "$info_ok" = True ] && [ "$qcode" = 200 ] && [ -n "$qbody" ] && [ "$big" = 409 ]; then
+    pass "/v1/info names the maker and its two pairs; a quote for 1 LTR came back (200, ${#qbody} bytes); one below its minimum is refused (409)"
+  else
+    fail "info $(printf '%s' "$info" | head -c 160), quote $qcode $(printf '%s' "$qbody" | head -c 160), below-minimum $big"
+  fi
 fi
 
 # --- rpcauth ----------------------------------------------------------------------------------------------

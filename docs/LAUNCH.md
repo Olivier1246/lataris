@@ -70,14 +70,16 @@ What the owner does to put the main network live. Each step names the document t
    `scripts/genesis_ceremony.sh --verify contrib/genesis/main-result.json` and publish its hash with the
    source. To change the headline before block 1, follow `docs/GENESIS.md`, "Changing the headline before
    launch".
-5. **Seed nodes.** Run a main node (P2P 47333) on each of the three seed servers whose names main looks up,
+5. **Seed nodes.** Run a main node (P2P 47333, beside the testnet's 47433) on each of the three seed servers whose names main looks up,
    `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com` (`crates/ltr-p2p/src/seeds.rs`). Once
    their addresses are stable, `contrib/deploy/fixed-seeds.sh --network main` prints the fixed seeds for a
    release.
 6. **Publish.** Run `scripts/publish_release.sh --create`, read the draft release on GitHub and publish it
    (`docs/RELEASE.md`, "Publishing").
-7. **Deploy.** Provision the machines and the public services with the kit in `contrib/deploy/`
-   (`contrib/deploy/README.md`) and run `contrib/deploy/check.sh`. The kit deploys the public testnet only and
-   refuses `NETWORK=main` (`contrib/deploy/render.sh`); allowing main is part of this step.
+7. **Deploy.** Follow the owner's runbook, `contrib/deploy/README.md` ("The owner's runbook"): machines and roles,
+   every DNS record of both networks, the settings (`contrib/deploy/site.env` is main's, `site.testnet.env` the
+   testnet's), render and provision in order, the fixed seeds, signing, SwapLock, and the first blocks on main. The
+   kit deploys main and the testnet, on shared servers or separate ones; main has no faucet and no demo maker.
+   `contrib/deploy/check.sh` and the two staging rehearsals (`staging.sh up`, `staging.sh --main up`) come first.
 8. **Check it live.** Load the website, the explorer and the faucet in a browser; confirm the nodes reach the
    same tip and that the genesis hash is the published one.

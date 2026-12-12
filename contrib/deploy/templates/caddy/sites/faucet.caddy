@@ -4,7 +4,7 @@
 # is at most 16 KiB (a claim is far smaller) and Caddy reads it whole before passing the request on, so
 # a client sending its body slowly holds a Caddy connection (cut by the timeouts above), never one of
 # the faucet's.
-${FAUCET_HOST} {
+${FAUCET_HOST}${FAUCET_ALIASES} {
 	import security_headers
 	request_body {
 		max_size 16KB

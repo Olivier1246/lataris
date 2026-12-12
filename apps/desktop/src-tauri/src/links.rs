@@ -18,14 +18,17 @@ pub const DISCUSSIONS: &str = "https://github.com/lataris-network/lataris/discus
 pub const NEW_ISSUE: &str = "https://github.com/lataris-network/lataris/issues/new";
 /// Where test coins are given out.
 pub const FAUCET: &str = "https://faucet.lataris.com/";
-/// The block explorer.
+/// The main network's block explorer.
 pub const EXPLORER: &str = "https://explorer.lataris.com";
+/// The testnet's block explorer (every testnet host carries the `testnet-` prefix; contrib/deploy).
+pub const TESTNET_EXPLORER: &str = "https://testnet-explorer.lataris.com";
 
 /// Every address the app may open starts with one of these.
-pub const ALLOWED_PREFIXES: [&str; 4] = [
+pub const ALLOWED_PREFIXES: [&str; 5] = [
     "https://lataris.com/",
     "https://faucet.lataris.com/",
     "https://explorer.lataris.com/",
+    "https://testnet-explorer.lataris.com/",
     "https://github.com/lataris-network/lataris/",
 ];
 
@@ -45,12 +48,12 @@ pub enum Link {
         /// A receive address of the wallet.
         address: String,
     },
-    /// A transaction in the explorer. Testnet only.
+    /// A transaction in the network's explorer (main or the testnet; none on regtest).
     ExplorerTx {
         /// The transaction id (64 hex digits).
         txid: String,
     },
-    /// An address in the explorer. Testnet only.
+    /// An address in the network's explorer, for that network's addresses.
     ExplorerAddress {
         /// An address of this network.
         address: String,
@@ -81,13 +84,35 @@ impl Facts {
 
 /// An address of the test network, as far as it can be told without the checksum.
 fn testnet_address(a: &str) -> bool {
+    address_with(a, "tlt1")
+}
+
+fn main_address(a: &str) -> bool {
+    address_with(a, "lt1")
+}
+
+/// A lower-case address of the network whose prefix is `hrp1`, in letters and digits only.
+fn address_with(a: &str, hrp1: &str) -> bool {
     let lower = a.to_ascii_lowercase();
     a == lower
         && a.len() <= 200
-        && a.starts_with("tlt1")
+        && a.starts_with(hrp1)
         && a.len() >= 12
         && a.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// An explorer's address, and the check that an address belongs to its network.
+type Explorer = (&'static str, fn(&str) -> bool);
+
+/// The explorer of `network`, and whether `address` belongs to it: main's at explorer.lataris.com,
+/// the testnet's at testnet-explorer.lataris.com; none for regtest.
+fn explorer_of(network: Option<Network>) -> Option<Explorer> {
+    match network {
+        Some(Network::Main) => Some((EXPLORER, main_address)),
+        Some(Network::Devnet) => Some((TESTNET_EXPLORER, testnet_address)),
+        Some(Network::Regtest) | None => None,
+    }
 }
 
 fn txid(t: &str) -> bool {
@@ -117,22 +142,22 @@ pub fn url(link: &Link, facts: &Facts, network: Option<Network>) -> Result<Strin
             Ok(format!("{FAUCET}?address={}", percent_encode(address)))
         }
         Link::ExplorerTx { txid: t } => {
-            if !on_testnet {
-                return Err("the explorer is offered on Testnet only".to_owned());
-            }
+            let Some((explorer, _)) = explorer_of(network) else {
+                return Err("there is no public explorer for this network".to_owned());
+            };
             if !txid(t) {
                 return Err("that is not a transaction id".to_owned());
             }
-            Ok(format!("{EXPLORER}/tx/{}", t.to_ascii_lowercase()))
+            Ok(format!("{explorer}/tx/{}", t.to_ascii_lowercase()))
         }
         Link::ExplorerAddress { address } => {
-            if !on_testnet {
-                return Err("the explorer is offered on Testnet only".to_owned());
+            let Some((explorer, of_network)) = explorer_of(network) else {
+                return Err("there is no public explorer for this network".to_owned());
+            };
+            if !of_network(address) {
+                return Err("that is not an address of this network".to_owned());
             }
-            if !testnet_address(address) {
-                return Err("that is not a Testnet address".to_owned());
-            }
-            Ok(format!("{EXPLORER}/address/{}", percent_encode(address)))
+            Ok(format!("{explorer}/address/{}", percent_encode(address)))
         }
     }
 }
@@ -258,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn test_coin_and_explorer_links_exist_on_testnet_only() {
+    fn test_coins_on_the_testnet_only_and_each_network_has_its_own_explorer() {
         let t = Some(Network::Devnet);
         assert_eq!(
             url(
@@ -273,7 +298,7 @@ mod tests {
         );
         assert_eq!(
             url(&Link::ExplorerTx { txid: TXID.into() }, &facts(), t).unwrap(),
-            format!("https://explorer.lataris.com/tx/{TXID}")
+            format!("https://testnet-explorer.lataris.com/tx/{TXID}")
         );
         assert_eq!(
             url(
@@ -284,9 +309,39 @@ mod tests {
                 t
             )
             .unwrap(),
-            format!("https://explorer.lataris.com/address/{ADDR}")
+            format!("https://testnet-explorer.lataris.com/address/{ADDR}")
         );
-        for other in [Some(Network::Main), Some(Network::Regtest), None] {
+        // Main has an explorer of its own, for main's addresses only.
+        let m = Some(Network::Main);
+        assert_eq!(
+            url(&Link::ExplorerTx { txid: TXID.into() }, &facts(), m).unwrap(),
+            format!("https://explorer.lataris.com/tx/{TXID}")
+        );
+        let main_addr = ADDR.replacen("tlt1", "lt1", 1);
+        assert_eq!(
+            url(
+                &Link::ExplorerAddress {
+                    address: main_addr.clone()
+                },
+                &facts(),
+                m
+            )
+            .unwrap(),
+            format!("https://explorer.lataris.com/address/{main_addr}")
+        );
+        assert!(
+            url(
+                &Link::ExplorerAddress {
+                    address: ADDR.into()
+                },
+                &facts(),
+                m
+            )
+            .is_err()
+        );
+        // Test coins are given out on the testnet only.
+        assert!(url(&Link::Faucet { address: main_addr }, &facts(), m).is_err());
+        for other in [Some(Network::Regtest), None] {
             for link in [
                 Link::Faucet {
                     address: ADDR.into(),

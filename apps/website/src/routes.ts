@@ -37,10 +37,10 @@ const ROUTE_TABLE: readonly { path: string; group: Group | null }[] = [
   { path: "/wallets", group: "Use" },
   { path: "/run-a-node", group: "Use" },
   { path: "/mining", group: "Use" },
-  { path: "/testnet", group: "Use" },
   { path: "/developers", group: "Build" },
   { path: "/status", group: null },
   { path: "/faq", group: null },
+  { path: "/testnet", group: null },
 ];
 
 /** The part of the catalogue keys that names a page: `why`, `how-it-works`, `home` for "/". */
@@ -62,7 +62,7 @@ export const NOT_FOUND = {
   title: en["route.notfound.title"],
 } as const;
 
-/** The main navigation's groups. Status and the FAQ are in the footer only. */
+/** The main navigation's groups. Status, the FAQ and Testnet are in the footer only. */
 export const GROUPS: readonly Group[] = ["Learn", "Use", "Build"];
 
 /** Sections of a page that the navigation also names under a group: Build lists the specification, the

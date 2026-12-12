@@ -1,7 +1,7 @@
 // The overview (wallet-dashboard and wallet-ready comps): the available balance on its name plate with
 // what is pending on the plate's own line, the three actions, the recent activity by day on a recessed
 // sheet, the address book beside it (after the activity on a phone) and a Swap card that points to the
-// desktop app. An empty wallet's one key tag is "Get test coins".
+// desktop app. On the testnet's build an empty wallet's one key tag is "Get test coins"; main's has no faucet.
 
 import { Amount, EmptyState, Hash, Icon, Loading, NamePlate, VisuallyHidden } from "@ltr/ui-kit";
 import { useQuery } from "@tanstack/react-query";
@@ -14,6 +14,7 @@ import { SwapCard } from "../../pages/SwapCard";
 import { displayLabel } from "../../text";
 import { useLoaded } from "../../wallet";
 import { useBrowserTitle, useFocusHeading } from "../BrowserLayout";
+import { ON_TESTNET } from "../network";
 
 /** Set by the end of a create, read once by the overview: "Your wallet is ready". */
 let justCreated = false;
@@ -124,7 +125,7 @@ function ActivityBlock({ rows, labels, loading }: { rows: HistoryTx[]; labels: M
         <Loading what={t("dashboard.recent_activity_lower")} />
       ) : rows.length === 0 ? (
         <div className="sheet empty-sheet">
-          <EmptyState>{t("dashboard.no_payments_yet_your_test_coins")}</EmptyState>
+          <EmptyState>{ON_TESTNET ? t("dashboard.no_payments_yet_your_test_coins") : t("dashboard.no_payments_yet")}</EmptyState>
         </div>
       ) : (
         <div className="sheet activity">
@@ -262,11 +263,11 @@ export function Dashboard() {
         {t("dashboard.send")}
       </Link>
       {receive}
-      {coins}
+      {ON_TESTNET && coins}
     </div>
   ) : (
     <div className="actions balance-actions">
-      {coins}
+      {ON_TESTNET && coins}
       {receive}
       <button type="button" className="button-secondary" disabled>
         {t("dashboard.send")}
@@ -300,7 +301,7 @@ export function Dashboard() {
           <div className="balance">
             <NamePlate label={t("dashboard.available")} units={b.confirmed_units} source={pending || undefined} />
             {actions}
-            {!canSend && <p className="hint first-hint">{t("dashboard.test_coins_arrive_in_about_a_minute")}</p>}
+            {!canSend && ON_TESTNET && <p className="hint first-hint">{t("dashboard.test_coins_arrive_in_about_a_minute")}</p>}
             {!empty && <ActivityBlock rows={rows} labels={labels} loading={recent.isPending} />}
           </div>
           <div className="dash-side">

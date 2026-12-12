@@ -3,7 +3,7 @@
 //! - [`config`]: the TOML file (pairs, rates, spreads, limits, risk, kill switch).
 //! - [`pricing`]: what the maker gives for what the taker locks.
 //! - [`risk`]: concurrency, reservations, per-asset exposure, daily caps, per-IP rates.
-//! - [`guard`]: the legal gate, the demo maker's testnet-only lock, the kill switch.
+//! - [`guard`]: the demo maker's testnet-only lock, the kill switch.
 //! - [`store`]: swap records in redb, durable before every broadcast.
 //! - [`funder`]: the maker's Bitcoin wallet in `bitcoind` builds its HTLC funding.
 //! - Ethereum pairs (`[ethereum]`, `[evm_pair.*]`, `[evm_risk]`): the same kit runs

@@ -30,7 +30,7 @@ services:
         ipv4_address: ${DOCKER_CADDY_IP:?}
         aliases: [lataris.test, www.lataris.test, explorer.lataris.test, faucet.lataris.test,
                   status.lataris.test, pool.lataris.test, pos.lataris.test, wallet.lataris.test,
-                  desktop.lataris.test]
+                  desktop.lataris.test, maker.lataris.test]
 
   seed:
     ports: !reset []
@@ -157,6 +157,60 @@ services:
     networks: [front, shop]
     depends_on: [shop-walletd]
 
+  # --- The demo swap maker (testnet only: profile "maker", which the regtest rehearsal's machine has and main's does
+  # not). Its Bitcoin side is a regtest Bitcoin Core (the maker's own node, as on the real machine, where it is
+  # signet's); the maker reads its cookie from the node's volume. ltr-maker makes its seed on first start (the
+  # password is out/secrets/maker-passphrase) and refuses to run if either chain is not a test one (demo = true).
+  bitcoind:
+    image: lataris-bitcoind:${LTR_IMAGE_TAG:-local}
+    profiles: [maker]
+    build:
+      context: ../..
+      dockerfile: contrib/deploy/Dockerfile
+      target: bitcoind
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: [bitcoind, -regtest, -datadir=/data, -server=1, -txindex=1, -blockfilterindex=1, -listen=0,
+              -fallbackfee=0.0001, -rpcbind=0.0.0.0, -rpcallowip=0.0.0.0/0]
+    volumes: [bitcoind:/data]
+    # Its own network, shared with the maker alone: the node's RPC network (back) is not its.
+    networks: [btc]
+    # Healthy once it answers and the maker's wallet "maker" exists (made here on the first check).
+    healthcheck:
+      test: ["CMD-SHELL", "bitcoin-cli -regtest -datadir=/data getblockcount >/dev/null && { bitcoin-cli -regtest -datadir=/data listwallets | grep -q '\"maker\"' || bitcoin-cli -regtest -datadir=/data createwallet maker >/dev/null; }"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  maker:
+    <<: *runtime
+    profiles: [maker]
+    entrypoint: [sh, -c]
+    command:
+      - '[ -e /data/maker.ltw ] || ltr-maker init --config /etc/lataris/maker.toml; exec ltr-maker run --config /etc/lataris/maker.toml'
+    volumes:
+      - maker:/data
+      - bitcoind:/btc:ro
+      - ${LTR_RENDERED:?}/etc/lataris/maker.toml:/etc/lataris/maker.toml:ro
+      - type: bind
+        source: ${LTR_SECRETS_DIR:?}/maker-passphrase
+        target: /run/secrets/maker-passphrase
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${LTR_SECRETS_DIR:?}/rpc/maker
+        target: /run/secrets/node-rpc
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [front, back, btc]
+    depends_on:
+      node: { condition: service_healthy }
+      bitcoind: { condition: service_healthy }
+
   # --- A second client, with an address of its own (the explorer's limit per client). -------------------
   client:
     image: ${CURL_IMAGE:-curlimages/curl:8.17.0@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40}
@@ -172,8 +226,13 @@ networks:
   # The shop's point of sale and its wallet service only.
   shop:
     internal: true
+  # The demo maker and its Bitcoin Core only.
+  btc:
+    internal: true
 
 volumes:
   user-node: {}
   user-wallet: {}
   shop-wallet: {}
+  bitcoind: {}
+  maker: {}

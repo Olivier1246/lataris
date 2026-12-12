@@ -63,6 +63,12 @@ describe("checkRelease", () => {
     expect(await check({})).toBe("signed");
     expect(await check({ swHash: SW.toUpperCase(), currentHash: CURRENT.toUpperCase() })).toBe("signed");
     expect(await check({ minBuild: 1 })).toBe("signed");
+    // The sums name main's folder (wallet/): the default, and main's build's own.
+    expect(await check({ dir: "wallet" })).toBe("signed");
+  });
+
+  it("is unsigned for the testnet's build when the signed sums are main's (wallet/, not wallet-testnet/)", async () => {
+    expect(await check({ dir: "wallet-testnet" })).toBe("unsigned");
   });
 
   it("refuses an older signed release: the build must not be below the running worker's", async () => {

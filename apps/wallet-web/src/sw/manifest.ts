@@ -23,10 +23,12 @@ export type ReleaseStatus = "signed" | "unsigned" | "no-keys" | "unsupported";
 export const RELEASE_NAMESPACE = "lataris-release";
 /** Distinct keys a release needs (docs/RELEASE.md: `--verify` asks the same). */
 export const MIN_SIGNERS = 2;
-/** The service worker's name in SHA256SUMS: its path in the release's web/ folder. */
-export const SW_NAME = "wallet/sw.js";
-/** The signed notice's name in SHA256SUMS. */
-export const CURRENT_NAME = "wallet/release/current.json";
+/** The main network's build's folder in the release's web/ folder; the testnet's is `wallet-testnet`. */
+export const MAIN_DIR = "wallet";
+/** The service worker's name in SHA256SUMS: its path in the release's web/ folder (main's build). */
+export const SW_NAME = `${MAIN_DIR}/sw.js`;
+/** The signed notice's name in SHA256SUMS (main's build). */
+export const CURRENT_NAME = `${MAIN_DIR}/release/current.json`;
 const VERSION = /^[0-9A-Za-z.+-]{1,40}$/;
 
 export interface SumsLine {
@@ -78,10 +80,13 @@ export interface ReleaseInput {
   build: number | null;
   /** The running build's own number: nothing older is signed. */
   minBuild: number;
+  /** The build's folder in the release's web/ folder (`wallet`, or `wallet-testnet`): its names' prefix. */
+  dir?: string;
 }
 
 export async function checkRelease(input: ReleaseInput): Promise<ReleaseStatus> {
   const { sums, sigs, keys, swHash, currentHash, build, minBuild } = input;
+  const dir = input.dir ?? MAIN_DIR;
   if (keys.length === 0) return "no-keys";
   const signers = new Set<string>();
   try {
@@ -105,6 +110,6 @@ export async function checkRelease(input: ReleaseInput): Promise<ReleaseStatus> 
   }
   const lines = parseSums(text);
   const listed = (name: string, hash: string) => hash !== "" && lines.some((l) => l.hash === hash.toLowerCase() && l.name === name);
-  if (!listed(SW_NAME, swHash) || !listed(CURRENT_NAME, currentHash)) return "unsigned";
+  if (!listed(`${dir}/sw.js`, swHash) || !listed(`${dir}/release/current.json`, currentHash)) return "unsigned";
   return build !== null && build >= minBuild ? "signed" : "unsigned";
 }

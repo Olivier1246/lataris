@@ -192,14 +192,54 @@ started again on the same files) until the page unlocks the wallet. It needs `bi
 
 ### Release signing (the owner's step)
 
-1. Make the release key once and keep it (and a copy) offline:
+The release APKs are built by the `release-android` workflow (`.github/workflows/release-android.yml`, docs/RELEASE.md,
+"Android") from a keystore held in the GitHub Environment `release`. Making and keeping the key is done once:
+
+1. **Make the key** on your own machine (not on a build machine), and choose two long passwords:
    `keytool -genkeypair -v -keystore lataris-release.jks -alias lataris -keyalg EC -groupname secp256r1 -validity 10000`
-2. Create `apps/mobile/src-tauri/gen/android/keystore.properties` (git-ignored) with `storeFile=/abs/path/lataris-release.jks`,
-   `storePassword=…`, `keyAlias=lataris`, `keyPassword=…`.
-3. `scripts/heavy.sh apps/mobile/scripts/build-apk.sh` signs with it (APK signature scheme v2/v3). For Google Play,
-   build an `.aab` (`tauri android build --aab`) and enrol in Play App Signing.
-4. Publish the APKs with their SHA-256 in the release's `SHA256SUMS` and the signing certificate's SHA-256
-   (`apksigner verify --print-certs`), so a download can be checked.
+   (10000 days is about 27 years; Android wants a key that outlives every update). `keytool` asks for the store password,
+   then the key password (it may offer to reuse the store's), and the certificate's name fields. A key of this kind
+   cannot be replaced later without breaking updates: an APK signed by another key cannot update an installed one, the
+   owner would have to ask everyone to uninstall first.
+2. **Note its certificate fingerprint** and keep it with this file's text, so anyone can compare a download with it:
+   `keytool -list -v -keystore lataris-release.jks -alias lataris | grep 'SHA256:'`. After a build,
+   `apksigner verify --print-certs lataris-<version>-arm64.apk` prints the same digest (the workflow's run summary shows it).
+3. **Back it up** before it is used: at least two copies of `lataris-release.jks` on separate offline media (an encrypted
+   USB stick, kept apart from the one holding the release signing keys' backup), and the two passwords and the alias on
+   paper or in a password manager, not beside the file. A lost keystore cannot be recovered. `keytool -list -keystore
+   lataris-release.jks` on the copy proves it opens.
+4. **Add the four secrets to the Environment** in GitHub: Settings, Environments, `release` (the Environment of docs/RELEASE.md,
+   "The desktop installers' signing secrets", with its required reviewers and `v*` rule), Environment secrets, "Add
+   environment secret": **not** the repository's own secrets, which any workflow can read.
+
+   | Secret | Value |
+   |---|---|
+   | `ANDROID_KEYSTORE_BASE64` | `base64 -w0 lataris-release.jks` (macOS: `base64 -i lataris-release.jks`), one line |
+   | `ANDROID_KEYSTORE_PASSWORD` | the store password |
+   | `ANDROID_KEY_ALIAS` | `lataris` |
+   | `ANDROID_KEY_PASSWORD` | the key password |
+
+   With the GitHub CLI, from the folder holding the file, the values never touch the shell history or a screen
+   (zsh or bash; `gh` asks for the value on the terminal):
+   `base64 -w0 lataris-release.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env release --repo lataris-network/lataris`, then
+   `gh secret set ANDROID_KEYSTORE_PASSWORD --env release --repo lataris-network/lataris` (and the same for the alias and the
+   key password). Use passwords without backslashes or line breaks.
+   The workflow stops before building if any of the four is missing, and checks that the keystore opens with the
+   alias and store password.
+5. **Release**: push the `v<version>` tag; the Environment's reviewers approve the run; it writes the artifact
+   `lataris-android` (`lataris-<version>-arm64.apk`, `lataris-<version>-x86_64.apk`, `SHA256SUMS.android`).
+   Add them to the release directory, sign `SHA256SUMS.android` with the release keys, and `scripts/publish_release.sh`
+   puts them on the release (docs/RELEASE.md, "Signing"). The website's download page links to
+   `releases/download/v<version>/lataris-<version>-arm64.apk`.
+
+On your own machine, `scripts/heavy.sh apps/mobile/scripts/build-apk.sh` signs with `apps/mobile/src-tauri/gen/android/keystore.properties`
+(git-ignored: `storeFile=/abs/path/lataris-release.jks`, `storePassword=…`, `keyAlias=lataris`, `keyPassword=…`; the workflow
+writes the same file at build time and deletes it afterwards). A build signed that way is for testing; the release is the
+workflow's. For Google Play, build an `.aab` (`tauri android build --aab`) and enrol in Play App Signing; Play is not used
+today.
+
+Publishing the certificate's SHA-256 beside the release lets a user check an APK offline:
+`apksigner verify --print-certs lataris-<version>-arm64.apk` must show the digest from step 2.
 
 ## Smoke test on an emulator
 
@@ -306,12 +346,13 @@ beside the build number) together with this page.
 **Not in CI**: the emulator smoke test. It needs the main workspace's debug binaries, a second app build and a KVM emulator
 with a 16 KB-page system image, which does not fit the job's budget; it stays a local, one-at-a-time job.
 
-**Not done yet** (the release stream's): signing with the release key from a secret (written to
-`gen/android/keystore.properties`), and adding `lataris-<version>-arm64.apk` and `-x86_64.apk` to a release's `SHA256SUMS`.
+**Release builds**: `release-android.yml` signs with the release key from the `release` Environment's secrets (written to
+`gen/android/keystore.properties` for the build, then deleted) and writes `SHA256SUMS.android` for
+`lataris-<version>-arm64.apk` and `-x86_64.apk`; `publish_release.sh` attaches them (docs/RELEASE.md, "Android").
 
 ## Open points
 
-- **Release key**: until the owner makes it, only debug-signed test builds exist (`--debug-sign`, see "Release signing"). Google Play needs an `.aab` and an account.
+- **Release key**: until the owner makes it and adds the four secrets ("Release signing"), the release workflow refuses to build and only debug-signed test builds exist (`--debug-sign`). Google Play needs an `.aab` and an account.
 - **Per-screen `FLAG_SECURE`**: not built (see "Security").
 - **RandomX on a phone**: measured on the x86_64 emulator only; an arm64 phone's JIT (secure mode under its SELinux
   policy) and timings are estimates (see "Proof of work"). Giving the cache back in the background is tested on the host

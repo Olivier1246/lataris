@@ -1403,7 +1403,7 @@ details[open] > summary {
   color: var(--c-text-2);
 }
 
-/* The three systems as a row of box doors, numbered as the page's first sections. The visitor's own
+/* The four systems as a row of box doors, numbered as the page's first sections. The visitor's own
    system is the chosen one: an ink edge (as a chosen option plate), "This computer" engraved on a small
    plate, and its first file as the view's one key tag. Below 56 rem the doors stack, the visitor's first. */
 .lockers {
@@ -1413,7 +1413,12 @@ details[open] > summary {
 }
 @media (min-width: 56rem) {
   .lockers {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 80rem) {
+  .lockers {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 .lockers > .section.locker {
@@ -1453,6 +1458,14 @@ details[open] > summary {
 .locker-more {
   margin-top: auto !important;
   padding-top: var(--s-2);
+}
+.locker-alt {
+  font-size: var(--t-small);
+  line-height: var(--lh-small);
+  color: var(--c-text-2);
+}
+.locker-more + .locker-alt {
+  margin-top: 0;
 }
 .here-badge {
   color: var(--c-text);
@@ -1511,7 +1524,12 @@ details[open] > summary {
 }
 @media (min-width: 64rem) {
   .firstrun {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 80rem) {
+  .firstrun {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 .firstrun-os {
@@ -1550,6 +1568,9 @@ details[open] > summary {
 .after-run {
   margin: var(--s-8) 0 0;
   max-width: var(--read-measure);
+}
+.after-run + .after-run {
+  margin-top: var(--s-3);
 }
 
 /* The shared download block on Run a node and Wallets (components.tsx <DesktopDownload>): the three systems,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lataris-take-faucet-words: show the faucet wallet's 24 recovery words once, then shred the file
+# lataris-take-faucet-words: show the faucet wallet's (or, given its file, the demo maker's) 24 recovery words once, then shred the file
 # (contrib/deploy/README.md, "Backups"). provision.sh installs it as /usr/local/sbin/lataris-take-faucet-words
 # on the faucet machine; it writes the words to /root/lataris-faucet-recovery.json when it creates the wallet.
 #
@@ -15,7 +15,11 @@ f="${1:-/root/lataris-faucet-recovery.json}"
 [ -e "$f" ] || { echo "lataris-take-faucet-words: no $f: the words were taken already (or this is not the faucet machine)" >&2; exit 1; }
 [ -t 0 ] && [ -t 1 ] || { echo "lataris-take-faucet-words: run it in an interactive terminal (ssh -t), never into a file or a pipe" >&2; exit 1; }
 
-echo "The faucet wallet's recovery words ($f). Whoever has them can spend the faucet's coins."
+case "$f" in
+  *maker*) what="demo swap maker's inventory"; owns="the maker's Bitcoin and Ethereum coins" ;;
+  *) what="faucet wallet's"; owns="the faucet's coins" ;;
+esac
+echo "The $what recovery words ($f). Whoever has them can spend $owns."
 echo
 python3 -I - "$f" <<'EOF'
 import json, sys

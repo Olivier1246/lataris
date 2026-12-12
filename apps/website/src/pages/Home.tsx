@@ -5,6 +5,7 @@ import { usePageTitle } from "../components";
 import { type I18n, LLink, useI18n } from "../i18n/use";
 import { EXPLORER_URL } from "../links";
 import { MAIN, totalSupply, yearsFor } from "../monetary";
+import { net } from "../networks";
 import { HomeWall } from "./HomeWall";
 import boxPlateUrl from "../../assets/plates/box-plate.webp";
 import doorsLowerUrl from "../../assets/plates/doors-lower.webp";
@@ -154,12 +155,13 @@ export function HomePage() {
         </Box>
 
         <Box id="join" n={1042} title={x.t("home.join.title")} className="hb-close">
-          <p className="hb-close-text">{x.t("home.join.text")}</p>
+          <p className="hb-close-text">{x.t("home.join.text", { date: x.date(net("main").genesisTime) })}</p>
           <p className="hb-close-link-p">
-            <LLink className="hb-close-link" to="/testnet">
+            <LLink className="hb-close-link" to="/download">
               {x.t("home.join.link")}
             </LLink>
           </p>
+          <p className="hb-close-note">{x.rich("home.join.testnet")}</p>
         </Box>
       </div>
     </article>

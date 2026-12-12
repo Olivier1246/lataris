@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision one machine of the Lataris public testnet on a fresh Debian 12 server (contrib/deploy/README.md).
+# Provision one machine of a Lataris network (main or the public testnet) on a fresh Debian 12 server (contrib/deploy/README.md).
 # Run as root on the server, from a copy of the repository (it uses contrib/deploy and scripts/), after
 # rendering this machine's configuration with contrib/deploy/render.sh. Running it again is safe: it
 # brings the machine to the same state, and with a newer --release it upgrades (contrib/deploy/README.md).
@@ -37,6 +37,7 @@
 # /usr/local/bin links), the configuration and its secrets (each service's own RPC user), the units, and
 # the faucet's wallet on first run. It never prints a secret, except the faucet wallet's 24 words, which go
 # to a root-only file for the operator to take offline (lataris-take-faucet-words; README.md, "Backups").
+# shellcheck disable=SC2086,SC2206 # $etc, $lib, $srv and $sfx are paths this script builds from fixed names: no space, no glob
 set -euo pipefail
 
 # Caddy's apt signing key, as https://dl.cloudsmith.io/public/caddy/stable/gpg.key serves it: the primary
@@ -129,15 +130,24 @@ if [ "${M[TARGET]}" = docker ]; then
   docker compose version >/dev/null 2>&1 \
     || die "the Docker variant needs Docker Engine with the compose plugin (https://docs.docker.com/engine/install/debian/)"
 else
-  [ "${M[NETWORK]}" = devnet ] || die "the native units run the devnet network only"
+  case "${M[NETWORK]}" in main|devnet) ;; *) die "the native units run main or the testnet (devnet), not ${M[NETWORK]}" ;; esac
   [ "$skip_release" = 1 ] || [ -n "$release" ] || die "--release DIR is needed (or --skip-release)"
 fi
+# The names of this deployment: the plain ones, or "-testnet" ones for the testnet on main's machines (render.sh's
+# xf, INSTANCE=testnet): $sfx follows "lataris" in every unit, user and directory.
+instance="${M[INSTANCE]:-}"; sfx=""; base=1
+if [ -n "$instance" ]; then sfx="-$instance"; base=0; fi
+etc="/etc/lataris$sfx" lib="/var/lib/lataris$sfx" srv="/srv/lataris$sfx" net_flag="${M[NET_FLAG]:-devnet}"
+case "$net_flag" in main) net_base=473 ;; devnet) net_base=474 ;; *) net_base=475 ;; esac
 mapfile -t roles < "$rendered/roles"
 has() { [[ " ${roles[*]} " == *" $1 "* ]]; }
 has_seed() { has seed1 || has seed2 || has seed3; }
 has_node() { has_seed || has explorer || has faucet || has pool; }
 say "machine ${M[MACHINE]} (${M[MACHINE_HOST]}): ${roles[*]}"
 
+# The machine's own setup (packages, firewall, SSH, updates, time): once per machine, by main's provisioning (or the
+# testnet's when it has the machine alone). A testnet instance on main's machines leaves it as main made it.
+base_setup() {
 if [ "${M[METRICS]}" = yes ]; then
   [ -n "$metrics_pw_file" ] && [ -s "$metrics_pw_file" ] \
     || die "MONITOR_SOURCES is set: give --metrics-password-file (the same password on every machine)"
@@ -298,6 +308,22 @@ systemctl restart systemd-journald
 say "time sync (chrony)"
 systemctl disable --now systemd-timesyncd.service 2>/dev/null || true
 systemctl enable --now chrony.service
+}
+if [ "$base" = 1 ]; then
+  base_setup
+else
+  # The instance is added to a machine main has provisioned: Caddy reads conf.d, and main's firewall has its ports.
+  grep -q 'import /etc/caddy/conf.d/' /etc/caddy/Caddyfile 2>/dev/null \
+    || die "this machine has no main provisioning (no /etc/caddy/Caddyfile importing conf.d): provision main first, with TESTNET_ALONGSIDE=yes"
+  if has_seed; then
+    grep -q "tcp dport $((net_base * 100 + 33)) " /etc/nftables.conf \
+      || die "main's firewall does not open the testnet's P2P port $((net_base * 100 + 33)): TESTNET_ALONGSIDE=yes in main's site.env, render and provision main again"
+  fi
+  if has pool; then
+    grep -q "tcp dport $((net_base * 100 + 50)) " /etc/nftables.conf \
+      || die "main's firewall does not open the testnet's pool port $((net_base * 100 + 50)): TESTNET_ALONGSIDE=yes in main's site.env, render and provision main again"
+  fi
+fi
 
 # --- The Docker variant: its secrets, then the containers. ------------------------------------------------
 if [ "$docker_mode" = 1 ]; then
@@ -327,8 +353,9 @@ EOF
 fi
 
 # --- Users, programs. ------------------------------------------------------------------------------
+words="/root/lataris$sfx-faucet-recovery.json"
 say "system users"
-install -m 0644 "$kit/systemd/lataris.sysusers.conf" /etc/sysusers.d/lataris.conf
+install -m 0644 "$rendered/etc/sysusers.d/lataris$sfx.conf" "/etc/sysusers.d/lataris$sfx.conf"
 systemd-sysusers
 
 if [ "$skip_release" != 1 ]; then
@@ -362,65 +389,92 @@ web_dir() {
   for d in "$@"; do [ -d "/opt/lataris/current/$d" ] && { echo "/opt/lataris/current/$d"; return 0; }; done
   die "the release has none of: $*"
 }
-install -d -m 0755 /usr/local/share/lataris /srv/lataris
+install -d -m 0755 /usr/local/share/lataris "$srv"
 has explorer && ln -sfn "$(web_dir web/explorer explorer-web)" /usr/local/share/lataris/explorer-web
-# The web wallet's browser build (apps/wallet-web, VITE_WALLET_BACKEND=browser), served by wallet.<domain>.
-has explorer && ln -sfn "$(web_dir web/wallet wallet-web-browser)" /srv/lataris/wallet
+# The web wallet's browser build of the network this machine serves (apps/wallet-web, VITE_WALLET_BACKEND=browser),
+# served by WALLET_HOST: web/wallet-testnet on the testnet (testnet-wallet.<domain>), web/wallet on main
+# (wallet.<domain>). Each build holds that network's wallet core only.
+wallet_name=wallet-testnet
+[ "${M[NETWORK]}" != main ] || wallet_name=wallet
+has explorer && ln -sfn "$(web_dir "web/$wallet_name")" $srv/wallet
 # The browser wallet's service worker checks a new build against /release/SHA256SUMS and one signature of it per
 # maintainer, SHA256SUMS.<name>.sig (docs/RELEASE.md, "The browser wallet"). The release holds the signatures as
-# SHA256SUMS.wallet.<name>.sig, which --verify checked against SHA256SUMS.wallet, the very bytes of
-# web/wallet/release/SHA256SUMS: they go beside it, in the installed release (nothing else of it changes).
-if has explorer && [ "$skip_release" != 1 ] && [ -f "$release/SHA256SUMS.wallet" ]; then
-  wallet_root="$(web_dir web/wallet wallet-web-browser)"
-  cmp -s "$release/SHA256SUMS.wallet" "$wallet_root/release/SHA256SUMS" ||
-    die "$release/SHA256SUMS.wallet is not $wallet_root/release/SHA256SUMS"
+# SHA256SUMS.<wallet_name>.<name>.sig, which --verify checked against SHA256SUMS.<wallet_name>, the very bytes of
+# web/<wallet_name>/release/SHA256SUMS: they go beside it, in the installed release (nothing else of it changes).
+if has explorer && [ "$skip_release" != 1 ] && [ -f "$release/SHA256SUMS.$wallet_name" ]; then
+  wallet_root="$(web_dir "web/$wallet_name")"
+  cmp -s "$release/SHA256SUMS.$wallet_name" "$wallet_root/release/SHA256SUMS" ||
+    die "$release/SHA256SUMS.$wallet_name is not $wallet_root/release/SHA256SUMS"
   rm -f "$wallet_root"/release/SHA256SUMS.*.sig
-  for sig in "$release"/SHA256SUMS.wallet.*.sig; do
+  for sig in "$release"/SHA256SUMS."$wallet_name".*.sig; do
     [ -e "$sig" ] || continue
-    signer="${sig##*/SHA256SUMS.wallet.}"
+    signer="${sig##*/SHA256SUMS."$wallet_name".}"
     signer="${signer%.sig}"
     [[ "$signer" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "a signer's name with other characters: ${sig##*/}"
     install -m 0644 "$sig" "$wallet_root/release/SHA256SUMS.$signer.sig"
   done
 fi
 has faucet && ln -sfn "$(web_dir web/faucet faucet-web)" /usr/local/share/lataris/faucet-web
-has website && ln -sfn "$(web_dir web/website website site)" /srv/lataris/website
-if has status; then
+has website && ln -sfn "$(web_dir web/website website site)" $srv/website
+# The desktop app's update notice (apps/desktop/src-tauri/src/update.rs) reads https://<website>/latest.json and
+# https://<website>/latest.json.<name>.sig for each signer, at the website's root (docs/RELEASE.md, "The update
+# notice"). The release holds them beside the tarball; --verify checked the signatures (namespace lataris-update)
+# when there are any. They go into the installed release's website directory, which $srv/website points
+# at, replacing the signatures of an earlier provisioning of this release (nothing else of it changes).
+if has website && [ "$skip_release" != 1 ] && [ -f "$release/latest.json" ]; then
+  site_root="$(web_dir web/website website site)"
+  install -m 0644 "$release/latest.json" "$site_root/latest.json"
+  rm -f "$site_root"/latest.json.*.sig
+  nsig=0
+  for sig in "$release"/latest.json.*.sig; do
+    [ -e "$sig" ] || continue
+    signer="${sig##*/latest.json.}"
+    signer="${signer%.sig}"
+    [[ "$signer" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "a signer's name with other characters: ${sig##*/}"
+    install -m 0644 "$sig" "$site_root/latest.json.$signer.sig"
+    nsig=$((nsig + 1))
+  done
+  [ "$nsig" -ge "$min_signers" ] ||
+    say "WARNING: latest.json has $nsig signature file(s), $min_signers needed: the desktop app ignores the notice until it has them"
+  say "website: latest.json and $nsig signature file(s) at the site's root"
+fi
+if has status && [ "$base" = 1 ]; then
   install -m 0644 "$repo/scripts/status_probe.py" /usr/local/share/lataris/status_probe.py
   install -m 0755 "$kit/status/incident.py" /usr/local/sbin/lataris-incident
   install -m 0755 "$kit/status/heartbeat.sh" /usr/local/sbin/lataris-status-heartbeat
 fi
-has explorer && install -m 0755 "$kit/region/region-refresh.sh" /usr/local/sbin/lataris-region-refresh
-install -m 0755 "$kit/backup/snapshot.sh" /usr/local/sbin/lataris-snapshot
-install -m 0755 "$kit/backup/restore.sh" /usr/local/sbin/lataris-restore
-if has faucet; then
-  install -m 0755 "$kit/backup/secrets.sh" /usr/local/sbin/lataris-backup-secrets
-  install -m 0755 "$kit/take-faucet-words.sh" /usr/local/sbin/lataris-take-faucet-words
+# The scripts as this deployment names them (render.sh's xf: they hold its paths and units).
+has explorer && install -m 0755 "$rendered/usr/local/sbin/lataris$sfx-region-refresh" /usr/local/sbin/
+install -m 0755 "$rendered/usr/local/sbin/lataris$sfx-snapshot" "$rendered/usr/local/sbin/lataris$sfx-restore" /usr/local/sbin/
+has faucet && install -m 0755 "$rendered/usr/local/sbin/lataris$sfx-backup-secrets" /usr/local/sbin/
+# Shows the faucet's or the demo maker's recovery words once (the file is named on its command line).
+if has faucet || has maker; then
+  install -m 0755 "$rendered/usr/local/sbin/lataris$sfx-take-faucet-words" /usr/local/sbin/
 fi
 
 # --- Configuration and secrets. ------------------------------------------------------------------------
 say "configuration"
-install -d -m 0755 /etc/lataris
-for f in explorer.env faucet.env pool.env backup.env status-probe.json; do
-  [ -f "$rendered/etc/lataris/$f" ] && install -m 0644 "$rendered/etc/lataris/$f" "/etc/lataris/$f"
+install -d -m 0755 "$etc"
+for f in explorer.env faucet.env pool.env backup.env maker.toml status-probe.json; do
+  [ -f "$rendered/etc/lataris/$f" ] && install -m 0644 "$rendered/etc/lataris/$f" "$etc/$f"
 done
 # A secret: drawn once, kept (root-only), never printed.
 draw() { printf 'ltr-%s' "$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"; }
 # Earlier versions of this kit shared the node's one RPC password with every service (node-client.env):
 # that file goes, and the administrator's password, which every service could read, is drawn again.
-if [ -e /etc/lataris/node-client.env ]; then
-  shred -u /etc/lataris/node-client.env
-  rm -f /etc/lataris/node-rpc.env
+if [ -e $etc/node-client.env ]; then
+  shred -u $etc/node-client.env
+  rm -f $etc/node-rpc.env
   say "retired the RPC password the services shared; the administrator's is drawn again"
 fi
 # The node's administrator: a fixed user and password, root-only (systemd hands it to the node; the
 # operator uses it with lataris-cli as root). No service has it.
-if has_node && [ ! -s /etc/lataris/node-rpc.env ]; then
-  ( umask 077; printf 'LTR_RPCUSER=lataris\nLTR_RPCPASSWORD=%s\n' "$(draw)" > /etc/lataris/node-rpc.env )
+if has_node && [ ! -s $etc/node-rpc.env ]; then
+  ( umask 077; printf 'LTR_RPCUSER=lataris\nLTR_RPCPASSWORD=%s\n' "$(draw)" > $etc/node-rpc.env )
 fi
 # Each service that calls the node: an RPC user of its own with the least role that works, its password
-# in /etc/lataris/rpc/<name> (root, 0600: systemd's LoadCredential hands it to that service alone), the
-# node's settings only the salted hashes (/etc/lataris/lataris.toml, root:lataris, 0640).
+# in $etc/rpc/<name> (root, 0600: systemd's LoadCredential hands it to that service alone), the
+# node's settings only the salted hashes ($etc/lataris.toml, root:lataris, 0640).
 if has_node; then
   clients=()
   # The explorer reads with role read; its wallet service broadcasts with a credential of its own, role wallet.
@@ -428,30 +482,42 @@ if has_node; then
   has faucet && clients+=(walletd:wallet)
   if has faucet && [ "${M[MINER_THREADS]:-0}" != 0 ]; then clients+=(miner:mining); fi
   has pool && clients+=(pool:mining)
+  # The demo maker reads the chain and broadcasts its swap transactions: role wallet, like the wallet service.
+  has maker && clients+=(maker:wallet)
   say "RPC users: ${clients[*]:-none}"
-  "$kit/rpc-credentials.sh" --dir /etc/lataris/rpc --conf-in "$rendered/etc/lataris/lataris.toml" \
-    --conf-out /etc/lataris/lataris.toml --conf-group lataris "${clients[@]}"
+  "$kit/rpc-credentials.sh" --dir $etc/rpc --conf-in "$rendered/etc/lataris/lataris.toml" \
+    --conf-out $etc/lataris.toml --conf-group "lataris$sfx" "${clients[@]}"
 fi
-if has faucet && [ ! -s /etc/lataris/faucet-wallet.password ]; then
-  ( umask 077; draw > /etc/lataris/faucet-wallet.password )
+if has faucet && [ ! -s $etc/faucet-wallet.password ]; then
+  ( umask 077; draw > $etc/faucet-wallet.password )
 fi
 for f in node-rpc.env faucet-wallet.password caddy.env miner.env; do
-  if [ -e "/etc/lataris/$f" ]; then chown root:root "/etc/lataris/$f"; chmod 0600 "/etc/lataris/$f"; fi
+  if [ -e "$etc/$f" ]; then chown root:root "$etc/$f"; chmod 0600 "$etc/$f"; fi
 done
 
 say "Caddy"
-install -m 0644 "$rendered/etc/caddy/Caddyfile" /etc/caddy/Caddyfile
-install -d /etc/systemd/system/caddy.service.d
-install -m 0644 "$kit/systemd/caddy-lataris.conf" /etc/systemd/system/caddy.service.d/lataris.conf
 hash=""
-if [ "${M[METRICS]}" = yes ]; then
-  # bcrypt: "$2a$14$…". Single quotes keep systemd (and anything else) from reading the "$" signs.
-  hash="$(tr -d '\r\n' < "$metrics_pw_file" | caddy hash-password)"
-  [[ "$hash" =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]] || die "caddy hash-password gave no bcrypt hash"
-  ( umask 077; printf "LTR_METRICS_HASH='%s'\n" "$hash" > /etc/lataris/caddy.env )
+if [ "$base" = 1 ]; then
+  install -m 0644 "$rendered/etc/caddy/Caddyfile" /etc/caddy/Caddyfile
+  # The testnet instance's sites (conf.d) are imported; the directory is never empty, so the import always matches.
+  install -d /etc/caddy/conf.d
+  [ -e /etc/caddy/conf.d/00-lataris.caddy ] || echo "# Sites of other networks on this machine are added here (contrib/deploy/README.md)." > /etc/caddy/conf.d/00-lataris.caddy
+  install -d /etc/systemd/system/caddy.service.d
+  install -m 0644 "$kit/systemd/caddy-lataris.conf" /etc/systemd/system/caddy.service.d/lataris.conf
+  if [ "${M[METRICS]}" = yes ]; then
+    # bcrypt: "$2a$14$…". Single quotes keep systemd (and anything else) from reading the "$" signs.
+    hash="$(tr -d '\r\n' < "$metrics_pw_file" | caddy hash-password)"
+    [[ "$hash" =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]] || die "caddy hash-password gave no bcrypt hash"
+    ( umask 077; printf "LTR_METRICS_HASH='%s'\n" "$hash" > /etc/lataris/caddy.env )
+  fi
+else
+  # The instance adds its sites to main's Caddy; main's own settings stay as main wrote them.
+  install -m 0644 "$rendered/etc/caddy/conf.d/lataris$sfx.caddy" "/etc/caddy/conf.d/lataris$sfx.caddy"
+  hash="$(sed -n "s/^LTR_METRICS_HASH='\(.*\)'\$/\1/p" /etc/lataris/caddy.env 2>/dev/null || true)"
 fi
 LTR_METRICS_HASH="$hash" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 
+if [ "$base" = 1 ]; then
 say "node exporter"
 textfile=/var/lib/prometheus/node-exporter
 has status && textfile=/var/lib/lataris-status/metrics
@@ -459,8 +525,9 @@ cat > /etc/default/prometheus-node-exporter <<EOF
 # Written by contrib/deploy/provision.sh: on loopback only (Caddy's metrics site passes it on).
 ARGS="--web.listen-address=127.0.0.1:9100 --collector.textfile.directory=$textfile"
 EOF
+fi
 
-if has status; then
+if has status && [ "$base" = 1 ]; then
   say "Prometheus and Alertmanager (status machine)"
   install -d /etc/prometheus/rules
   install -m 0644 "$rendered/etc/prometheus/prometheus.yml" /etc/prometheus/prometheus.yml
@@ -493,55 +560,139 @@ fi
 # --- Units. ---------------------------------------------------------------------------------------------
 say "units"
 units=()
-has_node && units+=(lataris-node.service)
-has explorer && units+=(lataris-explorer.service lataris-region-refresh.service lataris-region-refresh.timer)
-has faucet && units+=(lataris-walletd.service lataris-faucet.service)
+has_node && units+=(lataris$sfx-node.service)
+has explorer && units+=(lataris$sfx-explorer.service lataris$sfx-region-refresh.service lataris$sfx-region-refresh.timer)
+has faucet && units+=(lataris$sfx-walletd.service lataris$sfx-faucet.service)
 # The payouts unit is installed, never enabled here: docs/POOL.md §8.4, contrib/deploy/README.md ("The pool").
-has pool && units+=(lataris-pool.service lataris-pool-payouts.service)
+has pool && units+=(lataris$sfx-pool.service lataris$sfx-pool-payouts.service)
 has status && units+=(lataris-status-probe.service lataris-status-probe.timer)
 if has status && [ -n "$heartbeat_file" ]; then units+=(lataris-status-heartbeat.service lataris-status-heartbeat.timer); fi
-if has faucet && [ "${M[MINER_THREADS]:-0}" != 0 ]; then units+=(lataris-miner.service); fi
-if has faucet || has pool; then
-  units+=(lataris-snapshot.service lataris-snapshot.timer)
+if has faucet && [ "${M[MINER_THREADS]:-0}" != 0 ]; then units+=(lataris$sfx-miner.service); fi
+has maker && units+=(lataris$sfx-bitcoind.service lataris$sfx-maker.service)
+if has faucet || has pool || has maker; then
+  units+=(lataris$sfx-snapshot.service lataris$sfx-snapshot.timer)
   # The snapshot service may write here and nowhere else (ReadWritePaths): it must exist.
-  install -d -m 0700 /var/backups/lataris
+  install -d -m 0700 "/var/backups/lataris$sfx"
 fi
-for u in "${units[@]}"; do install -m 0644 "$kit/systemd/$u" "/etc/systemd/system/$u"; done
+for u in "${units[@]}"; do install -m 0644 "$rendered/etc/systemd/system/$u" "/etc/systemd/system/$u"; done
 systemctl daemon-reload
 
-if has_node; then systemctl enable lataris-node.service; systemctl restart lataris-node.service; fi
+if has_node; then systemctl enable lataris$sfx-node.service; systemctl restart lataris$sfx-node.service; fi
 if has explorer; then
   # The language hint's country file first (the explorer starts without it and picks it up within a
   # minute, so a failed download here is a warning, not a stop; the monthly timer tries again).
-  systemctl enable --now lataris-region-refresh.timer
-  systemctl start lataris-region-refresh.service || say "WARNING: the DB-IP country file was not fetched (no region hint until it is: journalctl -u lataris-region-refresh)"
-  systemctl enable lataris-explorer.service; systemctl restart lataris-explorer.service
+  systemctl enable --now lataris$sfx-region-refresh.timer
+  systemctl start lataris$sfx-region-refresh.service || say "WARNING: the DB-IP country file was not fetched (no region hint until it is: journalctl -u lataris$sfx-region-refresh)"
+  systemctl enable lataris$sfx-explorer.service; systemctl restart lataris$sfx-explorer.service
 fi
 if has faucet; then
-  systemctl enable lataris-walletd.service
-  systemctl restart lataris-walletd.service
-  W=(runuser -u lataris-faucet -- /usr/local/bin/ltr-wallet-cli --network devnet --datadir /var/lib/lataris-faucet call --rpcwait 120)
+  systemctl enable lataris$sfx-walletd.service
+  systemctl restart lataris$sfx-walletd.service
+  W=(runuser -u lataris$sfx-faucet -- /usr/local/bin/ltr-wallet-cli --network $net_flag --datadir $lib-faucet call --rpcwait 120)
   if grep -q '"loaded": *true' <<< "$("${W[@]}" getwalletinfo)"; then
     say "the faucet's wallet exists"
   else
-    say "creating the faucet's wallet (its 24 words go to /root/lataris-faucet-recovery.json)"
-    new_words /root/lataris-faucet-recovery.json "${W[@]}" createwallet - < /etc/lataris/faucet-wallet.password \
-      || die "the faucet's wallet is not loaded and none was created. /root/lataris-faucet-recovery.json may hold the only copy of earlier words: take them offline (lataris-take-faucet-words), find out why the wallet service has no wallet loaded, then run again"
+    say "creating the faucet's wallet (its 24 words go to $words)"
+    new_words $words "${W[@]}" createwallet - < $etc/faucet-wallet.password \
+      || die "the faucet's wallet is not loaded and none was created. $words may hold the only copy of earlier words: take them offline (lataris$sfx-take-faucet-words), find out why the wallet service has no wallet loaded, then run again"
   fi
   if [ "${M[MINER_THREADS]:-0}" != 0 ]; then
-    if [ ! -s /etc/lataris/miner.env ]; then
+    if [ ! -s $etc/miner.env ]; then
       addr="$("${W[@]}" getnewaddress Mining | tr -d '"[:space:]')"
-      ( umask 077; printf 'LTR_MINER_ADDRESS=%s\nLTR_MINER_THREADS=%s\n' "$addr" "${M[MINER_THREADS]}" > /etc/lataris/miner.env )
+      ( umask 077; printf 'LTR_MINER_ADDRESS=%s\nLTR_MINER_THREADS=%s\n' "$addr" "${M[MINER_THREADS]}" > $etc/miner.env )
     fi
-    systemctl enable lataris-miner.service; systemctl restart lataris-miner.service
+    systemctl enable lataris$sfx-miner.service; systemctl restart lataris$sfx-miner.service
   else
     # MINER_THREADS is 0 now: no miner, and its RPC user is gone (rpc-credentials.sh above).
-    if systemctl cat lataris-miner.service >/dev/null 2>&1; then systemctl disable --now lataris-miner.service; fi
+    if systemctl cat lataris$sfx-miner.service >/dev/null 2>&1; then systemctl disable --now lataris$sfx-miner.service; fi
   fi
-  systemctl enable lataris-faucet.service; systemctl restart lataris-faucet.service
+  systemctl enable lataris$sfx-faucet.service; systemctl restart lataris$sfx-faucet.service
 fi
-if has pool; then systemctl enable lataris-pool.service; systemctl restart lataris-pool.service; fi
-if has status; then
+if has maker; then
+  # --- The demo swap maker (testnet only: render.sh refuses it on main, and ltr-maker's demo mode on main's chains). ---
+  say "the demo maker's Bitcoin Core (signet)"
+  btc_url="${M[MAKER_BITCOIND_URL]}" btc_sha="${M[MAKER_BITCOIND_SHA256]}"
+  [[ "$btc_sha" =~ ^[0-9a-f]{64}$ ]] && [[ "$btc_url" == https://*.tar.gz ]] || die "MAKER_BITCOIND_URL and MAKER_BITCOIND_SHA256 are needed (site.testnet.env)"
+  btc_name="$(basename "$btc_url" .tar.gz)"
+  if [ ! -x "/opt/lataris-bitcoin/$btc_name/bin/bitcoind" ]; then
+    install -d -m 0755 /opt/lataris-bitcoin
+    btc_tmp="$(mktemp -d /opt/lataris-bitcoin/.unpack.XXXXXX)"
+    curl -fsSL --proto '=https' --tlsv1.2 "$btc_url" -o "$btc_tmp/core.tar.gz"
+    # The pinned digest decides: nothing of a download that does not match it is unpacked.
+    echo "$btc_sha  $btc_tmp/core.tar.gz" | sha256sum -c --status || { rm -rf "$btc_tmp"; die "$btc_url does not have the SHA-256 MAKER_BITCOIND_SHA256 pins: nothing installed"; }
+    tar -xzf "$btc_tmp/core.tar.gz" -C "$btc_tmp" --no-same-owner
+    inner="$(find "$btc_tmp" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | head -1)"
+    [ -n "$inner" ] && [ -x "$btc_tmp/$inner/bin/bitcoind" ] || die "$btc_url holds no bin/bitcoind"
+    chmod -R go-w "$btc_tmp/$inner"
+    mv "$btc_tmp/$inner" "/opt/lataris-bitcoin/$btc_name"
+    rm -rf "$btc_tmp"
+  fi
+  ln -sfn "/opt/lataris-bitcoin/$btc_name/bin/bitcoind" /usr/local/bin/bitcoind
+  ln -sfn "/opt/lataris-bitcoin/$btc_name/bin/bitcoin-cli" /usr/local/bin/bitcoin-cli
+  # Its RPC user "maker": a password of its own (kept), the hash in bitcoin.conf as Bitcoin Core wants it
+  # (rpcauth=user:salt$HMAC-SHA256(key = the salt's hex text, message = the password)); the maker reads the
+  # password as a credential, "maker:<password>".
+  if [ ! -s "$etc/rpc/maker-bitcoind" ]; then
+    ( umask 077; printf 'maker:%s' "$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')" > "$etc/rpc/maker-bitcoind" )
+  fi
+  rpcauth="$(python3 -I -c 'import hashlib, hmac, os, sys
+salt = os.urandom(16).hex()
+pw = open(sys.argv[1]).read().split(":", 1)[1]
+print("maker:%s$%s" % (salt, hmac.new(salt.encode(), pw.encode(), hashlib.sha256).hexdigest()))' "$etc/rpc/maker-bitcoind")"
+  ( umask 027; cat > "$etc/bitcoin.conf" <<CONF
+# Written by contrib/deploy/provision.sh for the demo maker's Bitcoin Core: signet, the indexes the maker needs,
+# RPC on loopback for the user "maker", no inbound peers.
+signet=1
+server=1
+txindex=1
+blockfilterindex=1
+listen=0
+[signet]
+rpcbind=127.0.0.1
+rpcallowip=127.0.0.1
+rpcport=38332
+fallbackfee=0.0001
+rpcauth=$rpcauth
+CONF
+  )
+  chown "root:lataris$sfx-bitcoind" "$etc/bitcoin.conf"; chmod 0640 "$etc/bitcoin.conf"
+  chmod 0600 "$etc/rpc/maker-bitcoind"
+  systemctl enable "lataris$sfx-bitcoind.service"; systemctl restart "lataris$sfx-bitcoind.service"
+  BC=(bitcoin-cli -conf="$etc/bitcoin.conf" -datadir="$lib-bitcoind" -rpcwait -rpcclienttimeout=120)
+  if ! grep -q '"maker"' <<< "$("${BC[@]}" listwallets)"; then
+    "${BC[@]}" -named createwallet wallet_name=maker load_on_startup=true >/dev/null 2>&1 || "${BC[@]}" loadwallet maker >/dev/null
+  fi
+
+  say "the demo maker's seed"
+  [ -s "$etc/maker-passphrase" ] || ( umask 077; draw > "$etc/maker-passphrase" )
+  chown root:root "$etc/maker-passphrase"; chmod 0600 "$etc/maker-passphrase"
+  install -d -m 0700 -o "lataris$sfx-maker" -g "lataris$sfx-maker" "$lib-maker"
+  # The settings point at systemd's credential path, which exists only inside the unit: for these commands the
+  # password is read from its file.
+  mk_cfg="$(mktemp)"
+  sed "s#^passphrase_file = .*#passphrase_file = \"$etc/maker-passphrase\"#" "$etc/maker.toml" > "$mk_cfg"
+  maker_words="/root/lataris$sfx-maker-recovery.json"
+  if [ ! -e "$lib-maker/maker.ltw" ]; then
+    say "creating the maker's seed (its 24 words go to $maker_words)"
+    ltr-maker init --config "$mk_cfg" --words-file "$maker_words" \
+      || die "the maker's seed was not created. $maker_words may hold words of an earlier attempt: take them offline, remove it, run again"
+    chown "lataris$sfx-maker:lataris$sfx-maker" "$lib-maker/maker.ltw"
+  fi
+  # What the owner needs for the maker list (docs/MAKER.md, "The maker list") and the inventory addresses to fund.
+  key_hash="$(ltr-maker identity --config "$mk_cfg" | sed -n 's/^key_hash //p')"
+  [[ "$key_hash" =~ ^[0-9a-f]{64}$ ]] || die "ltr-maker identity gave no key hash"
+  maker_host="${M[MAKER_HOST]}"
+  ( umask 077; printf '{"name": "Lataris demo maker", "url": "https://%s", "key_hash": "%s", "pairs": ["sell_ltr_for_btc", "sell_btc_for_ltr"]}\n' \
+      "$maker_host" "$key_hash" > "/root/lataris$sfx-maker-entry.json" )
+  say "the maker's list entry is in /root/lataris$sfx-maker-entry.json (key_hash $key_hash)"
+  if grep -q '^\[ethereum\]' "$etc/maker.toml"; then
+    say "the maker's Ethereum inventory address (Sepolia ETH and USDC, and gas): $(ltr-maker eth-address --config "$mk_cfg")"
+  fi
+  rm -f "$mk_cfg"
+  systemctl enable "lataris$sfx-maker.service"; systemctl restart "lataris$sfx-maker.service"
+fi
+if has pool; then systemctl enable lataris$sfx-pool.service; systemctl restart lataris$sfx-pool.service; fi
+if has status && [ "$base" = 1 ]; then
   # The incident notes the status page shows (lataris-incident): an empty file until the operator adds one.
   if [ ! -e /var/lib/lataris-status/public/incidents.json ]; then
     install -d -m 0755 -o lataris-status -g lataris-status /var/lib/lataris-status /var/lib/lataris-status/public
@@ -551,31 +702,45 @@ if has status; then
     if [ ! -s "$heartbeat_file" ] || ! grep -qE '^https://[^[:space:]"]+$' "$heartbeat_file"; then
       die "--heartbeat-url-file must hold one https:// URL"
     fi
-    install -m 0600 -o root -g root "$heartbeat_file" /etc/lataris/heartbeat.url
+    install -m 0600 -o root -g root "$heartbeat_file" $etc/heartbeat.url
     systemctl enable --now lataris-status-heartbeat.timer
   else
     systemctl disable --now lataris-status-heartbeat.timer 2>/dev/null || true
-    rm -f /etc/lataris/heartbeat.url
+    rm -f $etc/heartbeat.url
   fi
   systemctl enable --now lataris-status-probe.timer
   systemctl enable prometheus.service prometheus-alertmanager.service
   systemctl restart prometheus.service prometheus-alertmanager.service
 fi
-if has faucet || has pool; then systemctl enable --now lataris-snapshot.timer; fi
-systemctl enable prometheus-node-exporter.service; systemctl restart prometheus-node-exporter.service
-systemctl enable caddy.service; systemctl restart caddy.service
+if has faucet || has pool || has maker; then systemctl enable --now lataris$sfx-snapshot.timer; fi
+if [ "$base" = 1 ]; then
+  systemctl enable prometheus-node-exporter.service; systemctl restart prometheus-node-exporter.service
+  systemctl enable caddy.service; systemctl restart caddy.service
+else
+  # main's Caddy keeps running: it reads the new sites without dropping a connection.
+  systemctl reload caddy.service
+fi
 
 say "done. Check this machine as contrib/deploy/README.md says for its roles: ${roles[*]}"
-systemctl --no-pager --plain list-units 'lataris-*' caddy.service prometheus-node-exporter.service sshguard.service | sed -n '1,20p'
-if [ -e /root/lataris-faucet-recovery.json ]; then
-  cat <<'EOF'
+systemctl --no-pager --plain list-units 'lataris*' caddy.service prometheus-node-exporter.service sshguard.service | sed -n '1,20p'
+if [ -e "$words" ]; then
+  cat <<EOF
 
-==> TO DO NOW: the faucet wallet's 24 recovery words are in /root/lataris-faucet-recovery.json (root
+==> TO DO NOW: the faucet wallet's 24 recovery words are in $words (root
     only). Whoever has them can spend the faucet's coins. Copy them offline, then shred the file:
-      lataris-take-faucet-words      shows them once and shreds the file when you type SHRED (ssh -t), or
-      lataris-backup-secrets         from your machine: ssh root@<this machine> lataris-backup-secrets >
+      lataris$sfx-take-faucet-words      shows them once and shreds the file when you type SHRED (ssh -t), or
+      lataris$sfx-backup-secrets         from your machine: ssh root@<this machine> lataris$sfx-backup-secrets >
                                      faucet-secrets.tar.age (encrypted, with the wallet's password); check
-                                     it offline, then here: shred -u /root/lataris-faucet-recovery.json
+                                     it offline, then here: shred -u $words
     (contrib/deploy/README.md, "Backups"). This reminder repeats on every run while the file is here.
+EOF
+fi
+if has maker && [ -e "/root/lataris$sfx-maker-recovery.json" ]; then
+  cat <<EOF
+
+==> TO DO NOW: the demo maker's 24 recovery words are in /root/lataris$sfx-maker-recovery.json (root only).
+    They derive its Bitcoin and Ethereum inventory keys. Copy them offline, then:
+      lataris$sfx-take-faucet-words /root/lataris$sfx-maker-recovery.json    shows them once and shreds the file when you type SHRED (ssh -t)
+    Its entry for the maker list is /root/lataris$sfx-maker-entry.json (docs/MAKER.md, "The maker list").
 EOF
 fi

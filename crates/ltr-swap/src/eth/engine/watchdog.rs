@@ -22,6 +22,7 @@ use crate::eth::engine::{
 use crate::eth::quorum::Fees;
 use crate::eth::record::{EthTx, EthTxKind, EvmSwapRecord};
 use crate::eth::terms::{EvmDirection, EvmTerms};
+use crate::lataris::bump::LtrTxKind;
 use crate::record::{Role, State};
 use crate::timeouts::refund_open;
 
@@ -173,15 +174,21 @@ impl EvmEngine {
             let Some(raw) = rec.ltr_claim.clone() else {
                 return Err(SwapError::Store("claiming without a claim".into()));
             };
-            let conf = self.resend_ltr(rec, &raw)?;
-            // Final at the Lataris K: a reorganisation of fewer blocks could take the claim back
-            // and let the counterparty's refund win; until then it is sent again.
+            // Final at the Lataris K (any version of it): a reorganisation of fewer blocks could
+            // take the claim back and let the counterparty's refund win; until then it is sent
+            // again.
             let k = u64::from(self.ltr_confirmations()).max(DONE_CONFIRMATIONS);
+            if self.ltr_versions_confirmed(rec, LtrTxKind::Claim)? >= k {
+                self.set_state(rec, State::Done, "claim confirmed");
+                return Ok(());
+            }
+            let conf = self.resend_ltr(rec, &raw)?;
             if conf.is_some_and(|c| u64::from(c) >= k) {
                 self.set_state(rec, State::Done, "claim confirmed");
             } else if let Some(op) = rec.ltr_outpoint
                 && let Some(spend) = self.ltr.find_spend(&op)?
                 && spend.txid != raw.txid
+                && !rec.ltr_fees.is_ours(&spend.txid)
             {
                 if rec.role == Role::Taker {
                     // The maker refunded its LTR first: the taker's own lock (ETH or a token)
@@ -196,6 +203,12 @@ impl EvmEngine {
                 rec.attention.push(
                     "the lock was spent by another transaction (a refund won the race)".into(),
                 );
+            } else {
+                let x = match rec.role {
+                    Role::Taker => self.keys.preimage(rec.n).ok().map(|x| *x),
+                    Role::Maker => rec.preimage,
+                };
+                self.ltr_fee_step(rec, LtrTxKind::Claim, &raw, x)?;
             }
             return Ok(());
         }
@@ -284,9 +297,16 @@ impl EvmEngine {
             return Ok(());
         };
         if let Some(raw) = rec.ltr_refund.clone() {
+            if self.ltr_versions_confirmed(rec, LtrTxKind::Refund)? >= DONE_CONFIRMATIONS {
+                self.set_state(rec, State::Refunded, "refund confirmed");
+                return Ok(());
+            }
             let conf = self.resend_ltr(rec, &raw)?;
             if conf.is_some_and(|c| u64::from(c) >= DONE_CONFIRMATIONS) {
                 self.set_state(rec, State::Refunded, "refund confirmed");
+            } else {
+                // Sent again, then replaced at a higher fee, even while locked.
+                self.ltr_fee_step(rec, LtrTxKind::Refund, &raw, None)?;
             }
             return Ok(());
         }
@@ -326,7 +346,17 @@ impl EvmEngine {
             Role::Taker => self.taker_leaf(rec, terms)?,
             Role::Maker => terms.lataris_tree(&*self.rules)?.maker,
         };
-        let raw = self.ltr_leaf_spend(rec, op, terms.ltr_amount()?, &leaf, None, t)?;
+        let amount = terms.ltr_amount()?;
+        let (raw, plan) = self.ltr_leaf_spend(rec, op, amount, &leaf, None, t)?;
+        // Against the counterparty's claim: confirmed within R of T.
+        self.follow_ltr(
+            rec,
+            LtrTxKind::Refund,
+            &raw,
+            Some(&plan),
+            amount,
+            t.saturating_add(crate::eth::terms::TIMEOUTS_EVM.r),
+        );
         rec.ltr_refund = Some(raw.clone());
         self.set_state(rec, State::Refunding, "refund open: refund sent");
         self.send_ltr(rec, &raw, "refund")

@@ -28,9 +28,11 @@ trying the software, not for keeping anything.
   (`contrib/deploy/fixed-seeds.sh`).
   Main looks up the same three names and dials them on its own port, 47333 ([P2P-23]).
 - **Public faucet, explorer and web wallet.** The deploy kit (`contrib/deploy`, contrib/deploy/README.md) runs
-  the explorer at explorer.lataris.com, the faucet at faucet.lataris.com, the web wallet at
-  wallet.lataris.com, a mining pool at pool.lataris.com, the website and a status page. The documentation is in the public
-  repository, https://github.com/lataris-network/lataris.
+  the explorer at testnet-explorer.lataris.com, the faucet at faucet.lataris.com (also testnet-faucet.lataris.com), the web
+  wallet at testnet-wallet.lataris.com, a mining pool at testnet-pool.lataris.com and a demo swap maker at
+  testnet-maker.lataris.com (docs/MAKER.md); every testnet host takes the `testnet-` prefix, and the unprefixed names
+  (explorer.lataris.com, wallet.lataris.com, pool.lataris.com, status.lataris.com) are the main network's. The website is
+  main's. The documentation is in the public repository, https://github.com/lataris-network/lataris.
 - **Mining** is open to anyone with `ltr-miner` (`docs/NODE.md`, "Mining on the devnet", and `docs/MINING.md`).
   A local devnet (`devnet/up.sh` and its compose file) runs its nodes with `--noseeds`, so it stays apart
   from the public testnet, which uses the same network.
@@ -202,8 +204,8 @@ Paid claims are forgotten after 7 days.
 
 ## The public deployment
 The project's own servers for the testnet (seeds, explorer, faucet, pool, website, status) are deployed with
-the kit in `contrib/deploy`, from one settings file, `contrib/deploy/site.env`: contrib/deploy/README.md is
-its operator guide. The wallet at wallet.lataris.com, its wallet service and the language hint are part of it (docs/EXPLORER.md).
+the kit in `contrib/deploy`, from one settings file, `contrib/deploy/site.testnet.env`: contrib/deploy/README.md is
+its operator guide. The wallet at testnet-wallet.lataris.com, its wallet service and the language hint are part of it (docs/EXPLORER.md).
 The faucet's page links to the web wallet and to the download page, and takes `?address=<address>` to fill
 its address field. The two sections below are the smaller kit for anyone who runs a faucet and an explorer
 of their own on one machine.

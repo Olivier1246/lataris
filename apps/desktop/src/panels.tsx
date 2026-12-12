@@ -1,5 +1,5 @@
 // The app's own panels besides setup and the programs' plate: help, About, the update notice, the
-// preferences, the peer list, payments and testnet mining. Every text is in the catalogue (i18n/en.ts).
+// preferences, the peer list, payments and mining. Every text is in the catalogue (i18n/en.ts).
 
 import { Amount, Badge, Card, Digits, ErrorMessage, Field, formatDateL, formatRelativeL, Icon, Ledger, type LedgerRow, Table, useAnnounce, useLocale } from "@ltr/ui-kit";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import {
   pingText,
   standingText,
   testnetServices,
+  explorerOffered,
   updateLine,
 } from "./model";
 
@@ -400,6 +401,7 @@ export function PeersCard({ peers }: { peers: Peer[] }) {
 export function PaymentsCard({ status }: { status: AppStatus }) {
   const { error, act } = useAct();
   const testnet = testnetServices(status.settings?.network);
+  const explorer = explorerOffered(status.settings?.network);
   const ready = status.phase === "running" && status.wallet_info?.loaded === true;
   const rows: LedgerRow[] = status.payments.map((p) => ({
     key: p.txid,
@@ -418,7 +420,7 @@ export function PaymentsCard({ status }: { status: AppStatus }) {
     sub: (
       <>
         {standingText(p)}
-        {testnet && (
+        {explorer && (
           <>
             {" · "}
             <button type="button" className="link-button" onClick={() => act(() => desktop.openLink({ kind: "explorer_tx", txid: p.txid }))}>
@@ -455,6 +457,7 @@ export function PaymentsCard({ status }: { status: AppStatus }) {
 /** "Mine testnet coins": start and stop the bundled CPU miner, and how much of the processor it may use. */
 export function MiningCard({ status }: { status: AppStatus }) {
   const { error, act } = useAct();
+  const main = status.settings?.network === "main";
   const m = status.mining;
   const prefs = status.preferences;
   const on = m.state !== "off";
@@ -464,8 +467,8 @@ export function MiningCard({ status }: { status: AppStatus }) {
     { label: tr("panels.mining_threads"), value: <Digits value={m.threads} /> },
   ];
   return (
-    <Card title={tr("panels.mining_title")} id="mining-title">
-      <p className="hint">{tr("panels.mining_hint")}</p>
+    <Card title={main ? tr("panels.mining_title_main") : tr("panels.mining_title")} id="mining-title">
+      <p className="hint">{main ? tr("panels.mining_hint_main") : tr("panels.mining_hint")}</p>
       <Ledger rows={rows} />
       <Field id="mine-share" label={tr("panels.mining_share")} hint={tr("panels.mining_share_hint")}>
         {(c) => (

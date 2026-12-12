@@ -41,7 +41,7 @@ enters the container. A maintainer whose key lives on an offline machine signs t
 
 | File | What |
 |---|---|
-| `lataris-VERSION-x86_64-unknown-linux-gnu.tar.gz` | The server release, which `contrib/deploy/provision.sh` installs. `bin/`: latarisd, lataris-cli, ltr-miner, ltr-walletd, ltr-wallet-cli, ltr-explorer, ltr-faucet, ltr-pool (`RELEASE_BINS`, every binary of the workspace; `release_test.sh` checks that). `web/walletd`, `web/explorer`, `web/faucet`: the pages `ltr-walletd`, `ltr-explorer` and `ltr-faucet` serve with `--web-dir` (`web/walletd` is also what the desktop installers carry). `web/wallet`: the web wallet's browser build (`apps/wallet-web` built with `VITE_WALLET_BACKEND=browser` into `dist-browser/`, from the wallet core `scripts/build-wallet-wasm.sh` builds in the same run), with `release/current.json` and `release/SHA256SUMS` added (below, "The browser wallet"); `provision.sh` serves it as `wallet.<domain>`; once `apps/wallet-web` reads that variable the build fails without it, and until then the release leaves it out and its log says so. `web/website`: the website's static build (`apps/website`, served at `/`, one HTML file per page), its addresses from `contrib/deploy/site.env` (below, "The addresses"); its documentation links point into the public repository. README.md, SECURITY.md, and LICENSE files when the commit has them |
+| `lataris-VERSION-x86_64-unknown-linux-gnu.tar.gz` | The server release, which `contrib/deploy/provision.sh` installs. `bin/`: latarisd, lataris-cli, ltr-miner, ltr-walletd, ltr-wallet-cli, ltr-explorer, ltr-faucet, ltr-pool (`RELEASE_BINS`, every binary of the workspace; `release_test.sh` checks that). `web/walletd`, `web/explorer`, `web/faucet`: the pages `ltr-walletd`, `ltr-explorer` and `ltr-faucet` serve with `--web-dir` (`web/walletd` is also what the desktop installers carry). `web/wallet` and `web/wallet-testnet`: the web wallet's browser builds for main and for the testnet (`apps/wallet-web` built with `VITE_WALLET_BACKEND=browser` and `VITE_WALLET_NETWORK` into `dist-browser-main/` and `dist-browser/`, each from its network's wallet core, which `scripts/build-wallet-wasm.sh` builds in the same run), each with `release/current.json` and `release/SHA256SUMS` added (below, "The browser wallet"); `provision.sh` serves the one of the network it deploys as `wallet.<domain>` (main) or `testnet-wallet.<domain>`; once `apps/wallet-web` reads that variable the build fails without it, and until then the release leaves it out and its log says so. `web/website`: the website's static build (`apps/website`, served at `/`, one HTML file per page), its addresses from `contrib/deploy/site.env` (below, "The addresses"); its documentation links point into the public repository. README.md, SECURITY.md, and LICENSE files when the commit has them |
 | `lataris-VERSION-x86_64-pc-windows-gnu.zip` | The Windows programs: `bin/` latarisd.exe, lataris-cli.exe, ltr-walletd.exe, ltr-wallet-cli.exe (`RELEASE_WINDOWS_BINS`); `web/walletd` (served by `ltr-walletd --web-dir`); README.md, SECURITY.md and LICENSE files. No miner (below, "Windows") |
 | `lataris-pos-VERSION.tar.gz` | The point-of-sale server and its page: `server/dist/` (the server), `dist/` (the page it serves), `node_modules/@ltr/sdk/` (its one run-time dependency, dependency-free itself), a `package.json` with `"start": "node server/dist/main.js"`, and `POS.md`. Node.js 22 or newer runs it: `node server/dist/main.js --network …` (docs/POS.md). The build fails if the server imports any other package |
 | `Lataris_DVERSION_amd64.deb` | The desktop app for Debian and Ubuntu (DVERSION: the desktop app's own version, `apps/desktop/src-tauri/tauri.conf.json`), with latarisd, ltr-walletd, ltr-wallet-cli and the CPU miner ltr-miner; it registers `lataris:` links (the `.desktop` file's `MimeType`). docs/DESKTOP.md, "Installers" |
@@ -49,10 +49,12 @@ enters the container. A maintainer whose key lives on an offline machine signs t
 | `Lataris_DVERSION_x64-setup.exe` | The desktop app's Windows installer: per user, no administrator, no miner; it registers `lataris:` links for the user (below, "Windows") |
 | `lataris-VERSION.cdx.json` | Software bill of materials (CycloneDX 1.5): every Rust crate of the workspace and of the desktop app, and the JS apps with their npm packages (below) |
 | `latest.json` | The desktop app's update notice: the version and the date (below, "The update notice") |
-| `SHA256SUMS.wallet` | The browser wallet's own sums: the SHA-256 of every file of the tarball's `web/wallet`, `sw.js` among them, byte for byte the tarball's `web/wallet/release/SHA256SUMS` (below, "The browser wallet"). Present whenever the release has `web/wallet` |
+| `SHA256SUMS.wallet` | The main network's browser wallet's own sums: the SHA-256 of every file of the tarball's `web/wallet`, `sw.js` among them, byte for byte the tarball's `web/wallet/release/SHA256SUMS` (below, "The browser wallet"). Present whenever the release has `web/wallet` |
+| `SHA256SUMS.wallet-testnet` | The same for the testnet's browser wallet, `web/wallet-testnet` (names under `wallet-testnet/`) |
 | `SHA256SUMS` | SHA-256 of every file above |
 | `SHA256SUMS.<name>.sig` | One SSH signature of `SHA256SUMS` per maintainer, namespace `lataris-release` |
 | `SHA256SUMS.wallet.<name>.sig` | One SSH signature of `SHA256SUMS.wallet` per maintainer, namespace `lataris-release` |
+| `SHA256SUMS.wallet-testnet.<name>.sig` | One SSH signature of `SHA256SUMS.wallet-testnet` per maintainer, namespace `lataris-release` |
 | `latest.json.<name>.sig` | One SSH signature of `latest.json` per maintainer, namespace `lataris-update` |
 
 The build stops if `dist/` does not end up holding exactly these files. Added from the macOS build
@@ -65,12 +67,22 @@ The build stops if `dist/` does not end up holding exactly these files. Added fr
 | `SHA256SUMS.macos` | SHA-256 of the four macOS files |
 | `SHA256SUMS.macos.<name>.sig` | One SSH signature of `SHA256SUMS.macos` per maintainer, namespace `lataris-release` |
 
+And from the Android build (release-android.yml), which every release needs (`publish_release.sh` refuses
+one without them):
+
+| File | What |
+|---|---|
+| `lataris-VERSION-arm64.apk` | The Android app for phones and tablets (arm64-v8a), signed with the project's release key |
+| `lataris-VERSION-x86_64.apk` | The same for emulators and Chromebooks (x86_64) |
+| `SHA256SUMS.android` | SHA-256 of the two APKs |
+| `SHA256SUMS.android.<name>.sig` | One SSH signature of `SHA256SUMS.android` per maintainer, namespace `lataris-release` |
+
 **The addresses.** The website is built with `LTR_SITE_BASE=/`, `VITE_LTR_SOURCE_BASE` (where its
 documentation links point: the public repository's files, `https://github.com/lataris-network/lataris/blob/main/`),
 `VITE_LTR_EXPLORER_URL`, `VITE_LTR_STATUS_URL` (the status probe's `status.json`, which its status page
 reads) and `LTR_WEBSITE_URL` (the website's own canonical address, from `WEBSITE_HOST`: each page's
 canonical link and link-preview card, `sitemap.xml` and `robots.txt`, `apps/website/src/seo.ts`).
-They come from `contrib/deploy/site.env` of the commit, the deploy kit's one settings file
+They come from `contrib/deploy/site.env` of the commit, the deploy kit's settings file for main (the testnet's is `site.testnet.env`)
 (contrib/deploy/README.md): `https://<EXPLORER_HOST>/`, `https://<STATUS_HOST>/status.json` and
 `https://<WEBSITE_HOST>/`, or the four variables themselves (`VITE_LTR_SOURCE_BASE`, `VITE_LTR_EXPLORER_URL`,
 `VITE_LTR_STATUS_URL`, `LTR_WEBSITE_URL`) if the file sets them. Without the file:
@@ -83,8 +95,14 @@ release is built for one set of addresses: to deploy under other names, change `
 build again. A release builds no documentation site: the documentation is the repository itself.
 
 ## The browser wallet
-`wallet.<domain>` runs a service worker that pins the build it installed (docs/WALLET.md, "Pinned builds"). It
-offers a newer build only when the release files of the site vouch for it, so a release ships them:
+A release carries two browser wallets, one per network, each built with that network's wallet core
+(`scripts/build-wallet-wasm.sh --network main|testnet`; the main core exports `ltr_main_build`, which the build
+and the scripts check): `web/wallet`, main's, served as `wallet.<domain>`, and `web/wallet-testnet`, the testnet's,
+served as `testnet-wallet.<domain>`. Each runs a service worker that pins the build it installed (docs/WALLET.md,
+"Pinned builds"). It offers a newer build only when the release files of its site vouch for it, so a release ships
+them for each (below, for main's; the testnet's are the same under `wallet-testnet/`, signed as
+`SHA256SUMS.wallet-testnet`). Each worker accepts only names under its own folder, so one network's signed sums
+never pass for the other's:
 
 | URL | What | Where it comes from |
 |---|---|---|
@@ -101,9 +119,10 @@ take a signed release of anything else for its own. The build refuses the regtes
 Everything but the signatures is a function of the commit: the wallet core is built in the same pinned image
 with the source and cargo paths remapped (`release_build_wasm`, as the binaries), `apps/wallet-web` is built
 from it with `LTR_WALLET_WASM_DIR`, and the sums depend on the files' contents only. `--verify` checks the
-wallet like the macOS files: `SHA256SUMS.wallet` needs two valid signatures (`SHA256SUMS.wallet.<name>.sig`;
-no signer may be called `wallet`), must be the tarball's `web/wallet/release/SHA256SUMS`, and every file of
-the tarball's `web/wallet` must match it, with no other file there, a `current.json` whose build is the
+wallet like the macOS files: `SHA256SUMS.wallet` and `SHA256SUMS.wallet-testnet` each need two valid signatures
+(`SHA256SUMS.wallet.<name>.sig`, `SHA256SUMS.wallet-testnet.<name>.sig`; no signer may be called `wallet` or
+`wallet-testnet`), each must be the tarball's `web/wallet/release/SHA256SUMS` or `web/wallet-testnet/release/SHA256SUMS`,
+and every file of that folder must match it, with no other file there, a `current.json` whose build is the
 worker's own number, and no regtest core. The build runs the same check on what it
 stages (`release_wallet_check`).
 
@@ -111,7 +130,8 @@ Until the release keys exist the build embeds none, and the worker answers "no k
 build counts as unsigned, as designed, and `--verify` fails for want of keys. The site serves `/release/*`
 from the wallet's root with `Cache-Control: no-cache`; a file that is not there is a 404, never the page
 (`templates/caddy/sites/wallet.caddy`). `scripts/release.sh --wallet-only [--in-image]` builds only this part
-(`dist/wallet/` and `dist/SHA256SUMS.wallet`), which is the quick way to build it twice and compare.
+(`dist/wallet/`, `dist/wallet-testnet/`, `dist/SHA256SUMS.wallet` and `dist/SHA256SUMS.wallet-testnet`), which is the
+quick way to build it twice and compare.
 
 ## Windows
 The Windows files are cross-built on Linux in the pinned image, which carries the `x86_64-pc-windows-gnu`
@@ -163,6 +183,20 @@ signed and notarised only when the Apple secrets are set (below, "The desktop in
 secrets"); unsigned, macOS asks once before the app opens (Control-click the app, Open, or System Settings,
 Privacy & Security, "Open Anyway"). Put the artifact's files into the release directory beside what
 `release.sh` wrote, before signing.
+
+## Android
+`.github/workflows/release-android.yml` builds the Android app for a pushed `v*` tag (or by hand on one) in
+the GitHub Environment `release`: `apps/mobile/scripts/build-apk.sh` makes the arm64 and x86_64 APKs signed
+with the release key, `check-apk.sh` checks both in release mode (signature not the Android debug key, 16 KB
+alignment, permissions, no backup, not debuggable, no smoke override), and the job uploads
+`lataris-VERSION-arm64.apk`, `lataris-VERSION-x86_64.apk` and `SHA256SUMS.android` as the artifact
+`lataris-android`. The job stops before it builds anything unless the Environment holds all four Android
+secrets (below, "The Android signing secrets"), and unless the tag names the version `Cargo.toml` and
+`apps/mobile/src-tauri/tauri.conf.json` declare. The APKs are not reproducible from the pinned image: the
+signature carries the key, and Gradle's output is not byte for byte stable. What the signatures cover are the
+bytes the workflow built. Put the artifact's files into the release directory beside what `release.sh` wrote,
+before signing. The release key's certificate SHA-256 (`apksigner verify --print-certs`) is in the run's
+summary and in docs/ANDROID.md: an APK from another key cannot update this one.
 
 ## The update notice: latest.json
 The desktop app checks once a day whether a newer release exists: it reads `latest.json` from the website
@@ -235,16 +269,17 @@ host's compiler), `scripts/repro_containers.sh` (two distributions with one pinn
 ```sh
 scripts/release.sh --verify <dir>                  # [--signers FILE] [--min-signers N]
 ```
-`--verify` passes only if every file named in `SHA256SUMS` (and in `SHA256SUMS.macos`, when it is there) is
-in `<dir>` with that hash, `<dir>` holds no other file (besides the sums files and the `.sig` files: an
+`--verify` passes only if every file named in `SHA256SUMS` (and in `SHA256SUMS.macos` and `SHA256SUMS.android`, when
+they are there) is in `<dir>` with that hash, `<dir>` holds no other file (besides the sums files and the `.sig` files: an
 unnamed file is covered by no signature), **and** the `SHA256SUMS.<name>.sig` files hold valid signatures
 (`ssh-keygen -Y verify`, namespace `lataris-release`) from **at least two distinct keys** listed in
-`contrib/release-signers`, as do the `SHA256SUMS.macos.<name>.sig` files for `SHA256SUMS.macos`. `SHA256SUMS.wallet`, when
+`contrib/release-signers`, as do the `SHA256SUMS.macos.<name>.sig` files for `SHA256SUMS.macos` and the `SHA256SUMS.android.<name>.sig` files
+for `SHA256SUMS.android`. `SHA256SUMS.wallet`, when
 there (every release with a browser wallet), needs two such signatures too (`SHA256SUMS.wallet.<name>.sig`), is
 compared with the tarball's `web/wallet/release/SHA256SUMS`, and the tarball's `web/wallet` must match it
 (above, "The browser wallet"). When
 `latest.json.<name>.sig` files are there, they must hold two such signatures of `latest.json`, namespace
-`lataris-update`. No signer may be called `macos` or `wallet`. Each signature is checked against each
+`lataris-update`. No signer may be called `macos`, `android` or `wallet`. Each signature is checked against each
 listed key on its own, so a key listed under two names, or one key signing twice under two file names,
 counts once; a key whose line allows another namespace only does not count. It fails, saying why, while
 `contrib/release-signers` lists no key, which is the case today: no release can be verified yet, and none
@@ -257,6 +292,9 @@ ssh-keygen -Y verify -f contrib/release-signers -I <name> -n lataris-release \
 sha256sum -c SHA256SUMS.macos                    # macOS: shasum -a 256 -c SHA256SUMS.macos
 ssh-keygen -Y verify -f contrib/release-signers -I <name> -n lataris-release \
   -s SHA256SUMS.macos.<name>.sig < SHA256SUMS.macos
+sha256sum -c SHA256SUMS.android                  # only the APK you downloaded: --ignore-missing
+ssh-keygen -Y verify -f contrib/release-signers -I <name> -n lataris-release \
+  -s SHA256SUMS.android.<name>.sig < SHA256SUMS.android
 ssh-keygen -Y verify -f contrib/release-signers -I <name> -n lataris-release \
   -s SHA256SUMS.wallet.<name>.sig < SHA256SUMS.wallet
 ```
@@ -327,19 +365,22 @@ the first two fields of the `.pub` file. Keep a copy of the private key and its 
 second offline medium: a lost key cannot be recovered, only replaced (`contrib/release-signers-next`, above).
 
 ## Signing
-The keys never meet the build machine. After `release.sh --in-image` (and the macOS artifact added), copy
-four files to the signing machine, on a USB stick for an offline one: `SHA256SUMS`, `SHA256SUMS.macos`,
-`SHA256SUMS.wallet` and `latest.json`. There, check that `SHA256SUMS` is the one you built or compared (its
+The keys never meet the build machine. After `release.sh --in-image` (and the macOS and Android artifacts added), copy
+five files to the signing machine, on a USB stick for an offline one: `SHA256SUMS`, `SHA256SUMS.macos`,
+`SHA256SUMS.android`, `SHA256SUMS.wallet` and `latest.json`. There, check that `SHA256SUMS` is the one you built or compared (its
 SHA-256, read aloud or side by side; `SHA256SUMS.wallet` is named in it, so `sha256sum -c` of the two together
 with the others settles it), then sign each (bash or zsh):
 ```sh
 name=<name>; key=~/.ssh/lataris-release
 ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS       && mv SHA256SUMS.sig "SHA256SUMS.$name.sig"
 ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS.macos && mv SHA256SUMS.macos.sig "SHA256SUMS.macos.$name.sig"
+ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS.android && mv SHA256SUMS.android.sig "SHA256SUMS.android.$name.sig"
 ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS.wallet && mv SHA256SUMS.wallet.sig "SHA256SUMS.wallet.$name.sig"
 ssh-keygen -Y sign -f "$key" -n lataris-update latest.json      && mv latest.json.sig "latest.json.$name.sig"
 ```
-Copy the four `.sig` files back into the release directory; once two maintainers have,
+Before signing `SHA256SUMS.android`, check that its two lines are the two APKs of the run you approved
+(`sha256sum -c SHA256SUMS.android` beside the artifact's files, and the certificate digest in the run's summary
+against the one in docs/ANDROID.md). Copy the five `.sig` files back into the release directory; once two maintainers have,
 `scripts/release.sh --verify dist` passes. `provision.sh --release dist` then serves the wallet's
 signatures as `https://wallet.<domain>/release/SHA256SUMS.<name>.sig` (it takes them from the release
 directory, beside the installed `release/SHA256SUMS`). The website gets `latest.json` and its two `latest.json.<name>.sig`
@@ -353,7 +394,8 @@ scripts/publish_release.sh                 # dry run: checks dist/, lists every 
 scripts/publish_release.sh --create        # gh release create v<version> --draft --verify-tag …
 ```
 It checks before anything: the notes exist; the directory is a release of that version; every file matches
-`SHA256SUMS` and `SHA256SUMS.macos`; nothing else is there besides them and their signatures; and
+`SHA256SUMS`, `SHA256SUMS.macos` (when it is there) and `SHA256SUMS.android` (required, with both APKs
+`lataris-<version>-arm64.apk` and `-x86_64.apk`); nothing else is there besides them and their signatures; and
 `release.sh --verify` passes (two valid signatures by distinct keys of `contrib/release-signers`, or of the
 file `--signers` names). A release nobody signed, or one key alone, is refused, dry run or not: nothing
 reaches GitHub, not even a draft. It uploads every file, the `.sig` files included. `--verify-tag`: the tag
@@ -390,6 +432,17 @@ kept from it: the certificate is imported before any of that runs, with its priv
 locked (`tauri build --no-bundle`); it is unlocked only for signing and Tauri's bundling, then locked and
 deleted, also when a step fails. Code that ran earlier in the job could still ask for a signature while it is
 unlocked, but cannot take the key.
+
+## The Android signing secrets
+`release-android.yml` runs in the same `release` Environment as the desktop workflow, with the same
+protections (required reviewers, no administrator bypass, deployment tags `v*`; above). Its four secrets go
+into that Environment too, never into the repository's own secrets: `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. How the owner makes the keystore
+and adds them: docs/ANDROID.md, "Release signing". Unlike the Apple secrets they are not optional: the
+workflow refuses to build without them. The keystore is written to the runner's temporary directory after
+every tool and package is installed, right before the build, and deleted after it, also when a step fails.
+Gradle (third-party code) reads it during the build, so the Environment's reviewers and the `v*` rule are
+the protection that matters: nobody but a maintainer can start a run that sees the key.
 
 ## Not yet
 - **Release keys.** `contrib/release-signers` is empty; the first two maintainers' keys are added before

@@ -6,6 +6,7 @@ use crate::error::Result;
 use crate::eth::contract::LockParams;
 use crate::eth::terms::EvmTerms;
 use crate::eth::{Address, address_hex, opt_address_hex};
+use crate::lataris::bump::LtrFees;
 use crate::lataris::{LtrOutPoint, RawLtrTx};
 use crate::record::{LogEntry, Role, State};
 use crate::terms::{Signed, hex_bytes};
@@ -135,6 +136,10 @@ pub struct EvmSwapRecord {
     /// payment credited was withdrawn, review E, M4).
     #[serde(default)]
     pub owed_checked: bool,
+    /// The fees of its Lataris transactions: what is followed until it confirms, and every
+    /// rebroadcast, replacement and child ([`crate::lataris::bump`]).
+    #[serde(default)]
+    pub ltr_fees: LtrFees,
 }
 
 impl EvmSwapRecord {

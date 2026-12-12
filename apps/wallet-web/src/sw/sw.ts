@@ -40,6 +40,8 @@ interface Pin {
   number: number;
   /** The release keys: name (the .sig file's) and key line `ssh-ed25519 AAAA… name`. */
   signers: { name: string; key: string }[];
+  /** The build's folder in the release's web/ folder: `wallet` (main) or `wallet-testnet`. */
+  dir: string;
 }
 
 declare const __LTR_PIN__: Pin;
@@ -171,6 +173,7 @@ async function release(): Promise<ReleaseAnswer> {
     currentHash: current === null ? "" : hex(await crypto.subtle.digest("SHA-256", current)),
     build: notice?.build ?? null,
     minBuild: PIN.number,
+    dir: PIN.dir,
   });
   return status === "signed" && notice?.version !== undefined
     ? { type: "release", status, version: notice.version }

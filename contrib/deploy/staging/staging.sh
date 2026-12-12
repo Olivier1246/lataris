@@ -4,12 +4,16 @@
 # RPC users with their roles (explorer: read, pool: mining, walletd: wallet, miner: mining; the shop's
 # wallet service: wallet), drawn by the same contrib/deploy/docker-secrets.sh as a real deployment.
 #
-#   contrib/deploy/staging/staging.sh up         render, build the images (through scripts/heavy.sh), start
+#   contrib/deploy/staging/staging.sh [--main] up   render, build the images (through scripts/heavy.sh), start
 #   contrib/deploy/staging/staging.sh smoke      scripts/staging_smoke.sh against the running rehearsal
 #   contrib/deploy/staging/staging.sh down       stop it and delete its containers, volumes, network and output
 #   contrib/deploy/staging/staging.sh config     the merged compose configuration (also checks it)
 #   contrib/deploy/staging/staging.sh ca         print the rehearsal CA's root certificate (PEM)
 #   contrib/deploy/staging/staging.sh compose …  any docker compose command, on the rehearsal
+#
+# --main rehearses the main network instead (site.main.env: main's real parameters, no chain to mine, its own
+# project, output directory and image tag, so it can sit beside the regtest rehearsal's files; both use the same
+# Caddy ports, so run one at a time). Every command takes it first: staging.sh --main smoke.
 #
 # Caddy listens on 127.0.0.1:443 and :80 (STAGING_HTTPS_PORT, STAGING_HTTP_PORT move them). A browser on
 # this machine reaches the sites with the names mapped to 127.0.0.1 (for Chromium:
@@ -19,12 +23,15 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 deploy="$(dirname "$here")"
 repo="$(cd "$deploy/../.." && pwd)"
-out="$here/out"
+variant=regtest
+if [ "${1:-}" = --main ]; then variant=main; shift; fi
+out="$here/out"; envfile="$here/site.env"
+if [ "$variant" = main ]; then out="$here/out-main"; envfile="$here/site.main.env"; export LTR_IMAGE_TAG="${LTR_IMAGE_TAG:-local-main}"; fi
 machine=website
 # The rehearsal's one Compose project name (site.env's DOCKER_PROJECT, which render.sh also writes into
 # compose.env): up, down, the smoke test and a docker compose run by hand with compose.env all name it.
-project="$(sed -n 's/^DOCKER_PROJECT=//p' "$here/site.env")"
-[ -n "$project" ] || { echo "staging.sh: no DOCKER_PROJECT in $here/site.env" >&2; exit 2; }
+project="$(sed -n 's/^DOCKER_PROJECT=//p' "$envfile")"
+[ -n "$project" ] || { echo "staging.sh: no DOCKER_PROJECT in $envfile" >&2; exit 2; }
 
 export LTR_SECRETS_DIR="$out/secrets"
 # The country file the rehearsal's explorer reads for /api/region (make-region-db.py), in place of a download.
@@ -78,15 +85,16 @@ down() {
 }
 
 render() {
-  "$deploy/render.sh" --env "$here/site.env" --out "$out" --target docker "$machine"
+  "$deploy/render.sh" --env "$envfile" --out "$out" --target docker "$machine"
   # The rehearsal's secrets, in out/secrets (0700; never committed: out/ is ignored), written as a real
   # deployment's are, but without root: what a container reads is 0644 inside the 0700 directory (a bind
   # mount does not traverse it), where provision.sh gives it to the container's group, 0640. The node's
   # settings are 0640 in this user's group, which the node's container joins (LTR_SECRETS_GID, written to
   # compose.env so a docker compose run by hand has it too). The miner
   # (MINER_THREADS is 0 here) gets its RPC user all the same, so the node is set up as on a faucet machine.
-  "$deploy/docker-secrets.sh" --rendered "$out/$machine" --sec "$out/secrets" --unprivileged \
-    --client miner:mining --client shop:wallet
+  if [ "$variant" = main ]; then clients=(--client shop:wallet)
+  else clients=(--client miner:mining --client shop:wallet --client maker:wallet); fi
+  "$deploy/docker-secrets.sh" --rendered "$out/$machine" --sec "$out/secrets" --unprivileged "${clients[@]}"
   echo "LTR_SECRETS_GID=$(id -g)" >> "$out/$machine/compose.env"
   mkdir -p "$out/region"
   python3 -I "$here/make-region-db.py" "$out/region/country.mmdb"
@@ -95,6 +103,12 @@ render() {
     ( umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$out/secrets/pos.token" )
   fi
   STAGING_POS_TOKEN="$(cat "$out/secrets/pos.token")"; export STAGING_POS_TOKEN
+  # The demo maker's seed password (regtest rehearsal only): a file in the 0700 secrets directory, which is
+  # mounted into the maker alone.
+  if [ "$variant" = regtest ] && [ ! -s "$out/secrets/maker-passphrase" ]; then
+    ( umask 077; head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$out/secrets/maker-passphrase" )
+    chmod 0644 "$out/secrets/maker-passphrase"
+  fi
 }
 
 case "${1:-}" in
@@ -107,7 +121,8 @@ case "${1:-}" in
     echo "staging.sh: up (project $project). Next: contrib/deploy/staging/staging.sh smoke"
     ;;
   render) render ;;
-  smoke) shift; exec "$repo/scripts/staging_smoke.sh" "$@" ;;
+  smoke) shift; if [ "$variant" = main ]; then exec "$repo/scripts/staging_smoke.sh" --network main "$@"; fi
+         exec "$repo/scripts/staging_smoke.sh" "$@" ;;
   down) down ;;
   config) render >/dev/null; compose config ;;
   ca) compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt ;;

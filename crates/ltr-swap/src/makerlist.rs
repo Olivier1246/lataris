@@ -87,12 +87,12 @@ pub fn parse(bytes: &[u8], network: Network, now: u64) -> Result<MakerList> {
     Ok(list)
 }
 
-/// The list built into this release for `network` (from `contrib/makers/`); none for main.
+/// The list built into this release for `network` (from `contrib/makers/`).
 pub fn builtin(network: Network, now: u64) -> Result<MakerList> {
     let bytes: &[u8] = match network {
+        Network::Main => include_bytes!("../../../contrib/makers/main.json"),
         Network::Devnet => include_bytes!("../../../contrib/makers/devnet.json"),
         Network::Regtest => include_bytes!("../../../contrib/makers/regtest.json"),
-        Network::Main => return Err(SwapError::Network("no maker list on main".into())),
     };
     parse(bytes, network, now)
 }
@@ -220,6 +220,7 @@ mod tests {
     fn builtin_parses() {
         assert!(builtin(Network::Devnet, 1_800_000_000).is_ok());
         assert!(builtin(Network::Regtest, 1_800_000_000).is_ok());
-        assert!(builtin(Network::Main, 0).is_err());
+        let main = builtin(Network::Main, 1_800_000_000).unwrap();
+        assert_eq!(main.network, "main");
     }
 }

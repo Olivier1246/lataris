@@ -227,6 +227,7 @@ mod tests {
             attention: Vec::new(),
             log: Vec::new(),
             version: 0,
+            ltr_fees: ltr_swap::lataris::bump::LtrFees::default(),
         };
         SwapStore::put(&s, &base).unwrap();
         assert!(SwapStore::put(&s, &base).is_err(), "created once");

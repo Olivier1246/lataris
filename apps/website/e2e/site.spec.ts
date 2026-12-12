@@ -128,7 +128,7 @@ test("the footer: the page groups, then the project's links", async ({ page }) =
   const pages = footer.getByRole("navigation", { name: "Pages" });
   for (const g of ["Learn", "Use", "Build"]) await expect(pages.getByRole("heading", { name: g })).toBeVisible();
   const project = footer.getByRole("navigation", { name: "Project" });
-  await expect(project.getByRole("link")).toHaveText(["GitHub", "Releases", "Documentation", "Community", "Report a vulnerability", "Status", "FAQ"]);
+  await expect(project.getByRole("link")).toHaveText(["GitHub", "Releases", "Documentation", "Community", "Report a vulnerability", "Testnet", "Status", "FAQ"]);
   await expect(project.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/lataris-network/lataris");
   await expect(project.getByRole("link", { name: "Releases" })).toHaveAttribute("href", "https://github.com/lataris-network/lataris/releases");
   await expect(project.getByRole("link", { name: "Documentation" })).toHaveAttribute(
@@ -306,19 +306,23 @@ test("Monetary policy: the era table folded away, and what a payment weighs and 
 test("the testnet page: the warning first, the public services, the parameters as a table, readable at 320 px", async ({ page }) => {
   await page.goto("/testnet");
   const main = page.getByRole("main");
-  // The warning comes before any instruction, and carries no no-value wording.
+  // The page is the test network's alone: it says its coins have no value, and the warning comes before any
+  // instruction.
   const warning = main.getByText("can be reset at any time");
   await expect(warning).toBeVisible();
-  await expect(main.getByText(/no value|worthless/i)).toHaveCount(0);
+  await expect(main.getByText("Testnet coins are for testing and have no value.")).toBeVisible();
+  await expect(main.getByText(/worthless/i)).toHaveCount(0);
   const join = main.getByRole("heading", { level: 2, name: "Join" });
   const warnBox = await warning.boundingBox();
   const joinBox = await join.boundingBox();
   expect(warnBox && joinBox && warnBox.y < joinBox.y).toBe(true);
-  // The public services: the seeds, the explorer, the faucet and the pool.
+  // The public services: the seeds, the explorer and the wallet of the testnet (hosts of their own), the faucet and the pool.
   const services = main.locator('dl[aria-label="The testnet’s public services"]');
-  for (const s of ["seed1.lataris.com", "explorer.lataris.com", "faucet.lataris.com", "pool.lataris.com"]) {
+  for (const s of ["seed1.lataris.com", "testnet-explorer.lataris.com", "testnet-wallet.lataris.com", "faucet.lataris.com", "pool.lataris.com"]) {
     await expect(services).toContainText(s);
   }
+  await expect(services.getByRole("link", { name: "testnet-explorer.lataris.com" })).toHaveAttribute("href", "https://testnet-explorer.lataris.com/");
+  await expect(services.getByRole("link", { name: "testnet-wallet.lataris.com" })).toHaveAttribute("href", "https://testnet-wallet.lataris.com");
   await expect(services.getByRole("link", { name: "faucet.lataris.com" })).toHaveAttribute("href", "https://faucet.lataris.com/");
   // The parameters, from the same values the unit tests check against docs/TESTNET.md.
   const params = main.getByRole("table", { name: "The testnet’s parameters" });
@@ -352,7 +356,7 @@ test("the desktop download: the same block on Run a node and Wallets, every syst
     await page.goto(path);
     const section = page.locator("section#desktop");
     await expect(section).toBeVisible();
-    await expect(section).toContainText("joins the public testnet by default");
+    await expect(section).toContainText("joins the main network by default");
     for (const [name, id] of [
       ["Download for Windows", "windowsInstaller"],
       ["Apple silicon", "macArm"],
@@ -378,10 +382,16 @@ test("the desktop download: the same block on Run a node and Wallets, every syst
   await accessible(page);
 });
 
-test("the home page opens the web wallet, and links the Download page for the desktop app", async ({ page }) => {
+test("the home page leads with the main network: its wallet, its explorer, the app; Testnet apart", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Open your wallet" })).toHaveAttribute("href", WEB_WALLET_URL);
   await expect(page.getByRole("link", { name: "Download it" })).toHaveAttribute("href", "/download");
+  await expect(page.getByRole("link", { name: "Open the explorer" })).toHaveAttribute("href", /^https:\/\/explorer\.lataris\.com\/$/);
+  const close = page.locator("#join");
+  await expect(close).toContainText("The main network starts at 15 Dec 2026, 00:00 UTC");
+  await expect(close.getByRole("link", { name: "Download the app" })).toHaveAttribute("href", "/download");
+  await expect(close.getByRole("link", { name: "Testnet", exact: true })).toHaveAttribute("href", "/testnet");
+  await expect(page.getByRole("heading", { name: "Join the testnet" })).toHaveCount(0);
   await expect(page.getByText(/runs a node and the wallet together on Linux/i)).toHaveCount(0);
 });
 
@@ -389,6 +399,10 @@ test("the FAQ answers the troubleshooting questions, what the services keep, and
   await page.goto("/faq");
   const main = page.getByRole("main");
   for (const q of [
+    "Where do I get LTR?",
+    "When does the main network start?",
+    "What is the main network’s genesis block?",
+    "What is the difference between the main network and Testnet?",
     "The app shows no peers. What now?",
     "Why is syncing slow?",
     "I forgot my wallet password.",

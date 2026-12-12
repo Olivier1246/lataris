@@ -77,7 +77,7 @@ pub const fn freshness(chain: ChainId, networks: SwapNetworks) -> u64 {
 pub const fn confirmations(chain: ChainId, networks: SwapNetworks) -> u32 {
     match chain {
         ChainId::Lataris => match networks.lataris {
-            // ADR 0014's rent cost (LIP only: main is refused until the legal opinion).
+            // ADR 0014's rent cost.
             Network::Main => 60,
             Network::Devnet => 10,
             Network::Regtest => 1,

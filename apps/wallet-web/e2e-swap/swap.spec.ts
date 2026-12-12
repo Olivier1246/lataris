@@ -431,14 +431,14 @@ test("@flow the Swap group sits between Receive and History, with its two pages"
 });
 
 test("@flow the Swap group is left out when swaps are not available, and the page says why", async ({ page }) => {
-  await mock(page, { getswapinfo: () => swapInfo({ available: false, reason: "main_network" }) });
+  await mock(page, { getswapinfo: () => swapInfo({ available: false, reason: "no_bitcoin_sources" }) });
   await page.goto("/swap");
-  await expect(page.getByText(en["swap.swaps_are_not_available_on_the_main"])).toBeVisible();
+  await expect(page.getByText(en["swap.swaps_need_a_way_to_read_the_bitcoin"])).toBeVisible();
   const main = page.getByRole("navigation", { name: "Main" });
   await expect(main.getByRole("link")).toHaveText(["Overview", "Send", "Receive", "History", "Settings"]);
   await expect(page.locator(".app-rail .nav")).toHaveAttribute("data-groups", "5");
   await page.goto("/swaps");
-  await expect(page.getByText(en["swap.swaps_are_not_available_on_the_main"])).toBeVisible();
+  await expect(page.getByText(en["swap.swaps_need_a_way_to_read_the_bitcoin"])).toBeVisible();
 });
 
 test("@flow the Swap group is left out when the service does not answer getswapinfo", async ({ page }) => {

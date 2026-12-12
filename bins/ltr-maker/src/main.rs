@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! ltr-maker example                     print an example configuration
-//! ltr-maker init     --config maker.toml   make the maker's own seed (sealed, mode 0600)
+//! ltr-maker init     --config maker.toml [--words-file F]   make the maker's own seed (sealed, mode 0600)
 //! ltr-maker identity --config maker.toml   the identity key hash for the maker list
 //! ltr-maker eth-address --config maker.toml   the Ethereum inventory address (fund it)
 //! ltr-maker run      --config maker.toml   serve quotes and run swaps
@@ -56,6 +56,11 @@ enum Cmd {
         /// The configuration file.
         #[arg(long)]
         config: PathBuf,
+        /// Also write the 24 recovery words to this new file (mode 0600, JSON like the wallet
+        /// service's `revealmnemonic`), for the operator to copy offline and then shred
+        /// (`contrib/deploy/provision.sh` does this on the demo maker's machine). Never overwritten.
+        #[arg(long)]
+        words_file: Option<PathBuf>,
     },
     /// Print the identity key's hash (for `contrib/makers/<net>.json`).
     Identity {
@@ -114,11 +119,19 @@ fn keys(c: &Config) -> Result<SwapKeys> {
     SwapKeys::from_mnemonic(&m, &secrets.passphrase, networks)
 }
 
-fn init(c: &Config) -> Result<()> {
+fn init(c: &Config, words_file: Option<&Path>) -> Result<()> {
     if c.seed_file.exists() {
         return Err(SwapError::Config(format!(
             "{} exists: not overwriting a seed",
             c.seed_file.display()
+        )));
+    }
+    if let Some(w) = words_file
+        && w.exists()
+    {
+        return Err(SwapError::Config(format!(
+            "{} exists: it may hold the only copy of earlier words, not overwriting it",
+            w.display()
         )));
     }
     let networks = c.networks()?;
@@ -136,6 +149,11 @@ fn init(c: &Config) -> Result<()> {
     ltr_wallet::perms::create_private_file(&c.seed_file)
         .map_err(|e| SwapError::Config(e.to_string()))?;
     std::fs::write(&c.seed_file, sealed).map_err(|e| SwapError::Config(e.to_string()))?;
+    if let Some(w) = words_file {
+        ltr_wallet::perms::create_private_file(w).map_err(|e| SwapError::Config(e.to_string()))?;
+        let body = format!("{{\"mnemonic\": \"{}\", \"passphrase\": \"\"}}\n", m.phrase());
+        std::fs::write(w, body).map_err(|e| SwapError::Config(e.to_string()))?;
+    }
     println!(
         "seed written to {} (mode 0600); back it up with swaps.redb",
         c.seed_file.display()
@@ -291,7 +309,9 @@ fn main() -> ExitCode {
             println!("{}", to_checksum(&k.address()));
             Ok(())
         }),
-        Cmd::Init { config } => load(&config).and_then(|c| init(&c)),
+        Cmd::Init { config, words_file } => {
+            load(&config).and_then(|c| init(&c, words_file.as_deref()))
+        }
         Cmd::Identity { config } => load(&config).and_then(|c| {
             let pk = keys(&c)?.maker_identity()?.public_key();
             println!("key_hash {}", hex::encode(key_hash(&pk)));

@@ -23,6 +23,8 @@ const ALLOWED: { file: RegExp; figure: string; why: string }[] = [
   // facts.ts keeps the documents' own sentences as quotes, which facts.test finds in those documents.
   { file: /\/src\/facts\.ts$/, figure: formatInt(MAIN.launchFreeBlocks), why: "docs/LAUNCH.md quoted verbatim (STATUS.launchPeriod)" },
   { file: /\/src\/facts\.ts$/, figure: formatInt(MAIN.launchUntil), why: "docs/LAUNCH.md quoted verbatim (STATUS.launchPeriod)" },
+  { file: /\/src\/facts\.ts$/, figure: "60 s", why: "docs/SWAPS.md quoted verbatim (STATUS.swapQuote)" },
+  { file: /\/src\/facts\.ts$/, figure: "47333", why: "docs/LAUNCH.md quoted verbatim (STATUS.mainSeeds)" },
 ];
 
 function escape(s: string): string {

@@ -23,6 +23,14 @@ export const VISITORS = {
     mobile: true,
     touchPoints: 5,
   },
+  // A phone that is not an Android one (the page never names it): it is pointed to the wallet in the browser.
+  iphone: {
+    name: "iphone",
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    platform: "iPhone",
+    mobile: true,
+    touchPoints: 5,
+  },
   chromeos: { name: "chromeos", userAgent: `Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) ${CHROME}`, platform: "Linux x86_64", mobile: false, touchPoints: 0 },
 } as const satisfies Record<string, Visitor>;
 

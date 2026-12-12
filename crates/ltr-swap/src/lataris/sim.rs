@@ -26,6 +26,10 @@ use crate::lataris::{
 pub const FEE_PER_BYTE: u64 = 1;
 /// Fee of a funding transaction in the double.
 pub const FUND_FEE: u64 = 1_000;
+/// Size of a funding transaction in the double (its fee is 1 unit per byte).
+pub const FUND_VSIZE: u64 = 1_000;
+/// Size of a lock's child in the double.
+pub const CHILD_VSIZE: u64 = 500;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum SimTxKind {
@@ -38,6 +42,12 @@ enum SimTxKind {
     Spend {
         plan: LeafSpendPlan,
         sigs: Vec<Option<Vec<u8>>>,
+    },
+    /// A wallet's payment of `fee` for its pending funding `parent` (CPFP, [POL-8]).
+    Child {
+        wallet: String,
+        parent: [u8; 32],
+        fee: u64,
     },
 }
 
@@ -79,6 +89,43 @@ struct State {
     balances: BTreeMap<String, u64>,
     addresses: BTreeMap<String, String>,
     counter: u64,
+    /// The rate wallets price at (units per byte).
+    fee_rate: u64,
+    /// Refused below this rate.
+    relay_floor: u64,
+    /// Left in the mempool below this rate (with children).
+    mining_floor: u64,
+}
+
+impl SimTx {
+    /// Its size in bytes (the double's vsize).
+    fn vsize(&self) -> u64 {
+        match &self.kind {
+            SimTxKind::Fund { .. } => FUND_VSIZE,
+            SimTxKind::Child { .. } => CHILD_VSIZE,
+            SimTxKind::Spend { plan, sigs } => {
+                spend_bytes(plan.leaf.len(), sigs.iter().filter(|s| s.is_some()).count())
+            }
+        }
+    }
+
+    /// Its fee.
+    fn fee(&self) -> u64 {
+        match &self.kind {
+            SimTxKind::Fund { .. } => FUND_FEE,
+            SimTxKind::Child { fee, .. } => *fee,
+            SimTxKind::Spend { plan, .. } => plan.fee,
+        }
+    }
+}
+
+/// The double's size of a leaf spend with `signers` signatures and a leaf of `leaf_len` bytes.
+fn spend_bytes(leaf_len: usize, signers: usize) -> u64 {
+    let bytes = signers
+        .saturating_mul(ltr_crypto::SIGNATURE_LEN)
+        .saturating_add(leaf_len)
+        .saturating_add(400);
+    u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
 impl State {
@@ -130,6 +177,7 @@ impl State {
                 SimTxKind::Fund {
                     wallet: w, amount, ..
                 } if w == wallet => amount.checked_add(FUND_FEE),
+                SimTxKind::Child { wallet: w, fee, .. } if w == wallet => Some(*fee),
                 _ => None,
             })
             .fold(0u64, u64::saturating_add)
@@ -157,6 +205,24 @@ impl State {
                 Ok(())
             }
             SimTxKind::Spend { plan, sigs } => self.check_spend(plan, sigs),
+            SimTxKind::Child {
+                wallet,
+                parent,
+                fee,
+            } => {
+                let funds_it = self.txs.get(parent).is_some_and(
+                    |e| matches!(&e.tx.kind, SimTxKind::Fund { wallet: w, .. } if w == wallet),
+                );
+                if !funds_it {
+                    return Err(SwapError::Refused("not a funding of this wallet".into()));
+                }
+                let balance = self.balances.get(wallet).copied().unwrap_or(0);
+                let need = fee.saturating_add(self.pending_debits(wallet));
+                if balance < need {
+                    return Err(SwapError::Refused(format!("{wallet}: insufficient funds")));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -165,7 +231,12 @@ impl State {
         let Some((root, value)) = self.tree_output(&plan.outpoint) else {
             return refuse("not a policy-tree output");
         };
-        if self.spends.contains_key(&plan.outpoint) {
+        if self
+            .spends
+            .get(&plan.outpoint)
+            .and_then(|t| self.txs.get(t))
+            .is_some_and(|e| e.height.is_some())
+        {
             return refuse("already spent");
         }
         if plan.value != value || plan.fee > value {
@@ -215,7 +286,49 @@ impl State {
         let time = self.next_time.max(mtp.saturating_add(1));
         let height = u64::try_from(self.blocks.len()).map_err(|_| SwapError::overflow("height"))?;
         self.blocks.push(time);
-        for id in std::mem::take(&mut self.mempool) {
+        let pool = std::mem::take(&mut self.mempool);
+        // A funding counts with its children's fees and sizes ([POL-8]); a child is mined with its
+        // parent, or after it.
+        let package = |s: &Self, id: &[u8; 32]| -> (u64, u64) {
+            let Some(e) = s.txs.get(id) else {
+                return (0, 1);
+            };
+            let mut fee = e.tx.fee();
+            let mut size = e.tx.vsize();
+            for c in &pool {
+                if let Some(SimTxKind::Child { parent, .. }) = s.txs.get(c).map(|x| &x.tx.kind)
+                    && parent == id
+                    && let Some(ce) = s.txs.get(c)
+                {
+                    fee = fee.saturating_add(ce.tx.fee());
+                    size = size.saturating_add(ce.tx.vsize());
+                }
+            }
+            (fee, size)
+        };
+        let mut mined: Vec<[u8; 32]> = Vec::new();
+        for id in &pool {
+            let Some(e) = self.txs.get(id) else { continue };
+            let ok = match &e.tx.kind {
+                SimTxKind::Child { parent, .. } => {
+                    mined.contains(parent)
+                        || self.txs.get(parent).is_some_and(|p| p.height.is_some())
+                }
+                SimTxKind::Fund { .. } => {
+                    let (fee, size) = package(self, id);
+                    fee >= self.mining_floor.saturating_mul(size)
+                }
+                SimTxKind::Spend { .. } => {
+                    e.tx.fee() >= self.mining_floor.saturating_mul(e.tx.vsize())
+                }
+            };
+            if ok {
+                mined.push(*id);
+            } else {
+                self.mempool.push(*id);
+            }
+        }
+        for id in mined {
             let Some(e) = self.txs.get_mut(&id) else {
                 continue;
             };
@@ -225,6 +338,11 @@ impl State {
                     let debit = amount.saturating_add(FUND_FEE);
                     let b = self.balances.entry(wallet.clone()).or_insert(0);
                     *b = b.saturating_sub(debit);
+                }
+                SimTxKind::Child { wallet, fee, .. } => {
+                    let fee = *fee;
+                    let b = self.balances.entry(wallet.clone()).or_insert(0);
+                    *b = b.saturating_sub(fee);
                 }
                 SimTxKind::Spend { plan, .. } => {
                     let credit = plan.value.saturating_sub(plan.fee);
@@ -273,6 +391,9 @@ impl SimLataris {
                 balances: BTreeMap::new(),
                 addresses: BTreeMap::new(),
                 counter: 0,
+                fee_rate: FEE_PER_BYTE,
+                relay_floor: 0,
+                mining_floor: 0,
             })),
         }
     }
@@ -340,6 +461,26 @@ impl SimLataris {
     /// How many transactions wait in the mempool.
     pub fn mempool_len(&self) -> Result<usize> {
         Ok(self.lock()?.mempool.len())
+    }
+
+    /// The fee rate wallets price leaf spends at and report ([`LatarisChain::fee_rate_now`]),
+    /// units per byte.
+    pub fn set_fee_rate(&self, rate: u64) -> Result<()> {
+        self.lock()?.fee_rate = rate;
+        Ok(())
+    }
+
+    /// The relay floor: a transaction paying less per byte is refused ([POL-1]).
+    pub fn set_relay_floor(&self, rate: u64) -> Result<()> {
+        self.lock()?.relay_floor = rate;
+        Ok(())
+    }
+
+    /// The miners' floor: a transaction (with its children, [POL-8]) paying less per byte stays
+    /// in the mempool (a fee spike).
+    pub fn set_mining_floor(&self, rate: u64) -> Result<()> {
+        self.lock()?.mining_floor = rate;
+        Ok(())
     }
 
     /// The tip.
@@ -418,14 +559,9 @@ impl LatarisChain for SimWallet {
     }
 
     fn leaf_spend_fee(&self, leaf_len: usize, signers: usize) -> Result<u64> {
-        let bytes = signers
-            .checked_mul(ltr_crypto::SIGNATURE_LEN)
-            .and_then(|s| s.checked_add(leaf_len))
-            .and_then(|s| s.checked_add(400))
-            .ok_or_else(|| SwapError::overflow("fee"))?;
-        u64::try_from(bytes)
-            .ok()
-            .and_then(|b| b.checked_mul(FEE_PER_BYTE))
+        let rate = self.chain.lock()?.fee_rate;
+        spend_bytes(leaf_len, signers)
+            .checked_mul(rate)
             .ok_or_else(|| SwapError::overflow("fee"))
     }
 
@@ -464,7 +600,26 @@ impl LatarisChain for SimWallet {
             return Ok(());
         }
         s.check(&tx)?;
+        if tx.fee() < s.relay_floor.saturating_mul(tx.vsize()) {
+            return Err(SwapError::Refused(
+                "[POL-1] fee below minimum relay fee".into(),
+            ));
+        }
         if let SimTxKind::Spend { plan, .. } = &tx.kind {
+            // [POL-6]: a spend of an output a mempool transaction spends replaces it when it pays
+            // at least that one's fee plus one unit per byte of its own size.
+            if let Some(old) = s.spends.get(&plan.outpoint).copied() {
+                let old_fee = s.txs.get(&old).map_or(0, |e| e.tx.fee());
+                if tx.fee() < old_fee.saturating_add(tx.vsize()) {
+                    return Err(SwapError::Refused(format!(
+                        "[POL-6] fee {} must be at least {}",
+                        tx.fee(),
+                        old_fee.saturating_add(tx.vsize())
+                    )));
+                }
+                s.txs.remove(&old);
+                s.mempool.retain(|t| *t != old);
+            }
             s.spends.insert(plan.outpoint, txid);
         }
         s.txs.insert(txid, Entry { tx, height: None });
@@ -482,7 +637,7 @@ impl LatarisChain for SimWallet {
         };
         let preimage = match &e.tx.kind {
             SimTxKind::Spend { plan, .. } => plan.preimage,
-            SimTxKind::Fund { .. } => None,
+            SimTxKind::Fund { .. } | SimTxKind::Child { .. } => None,
         };
         Ok(Some(LtrSpend {
             txid,
@@ -535,6 +690,58 @@ impl LatarisChain for SimWallet {
         let a = format!("sim:{}:{}", self.name, s.counter);
         s.addresses.insert(a.clone(), self.name.clone());
         Ok(a)
+    }
+
+    fn fee_rate_now(&self) -> u64 {
+        self.chain.lock().map_or(FEE_PER_BYTE, |s| s.fee_rate)
+    }
+
+    fn vsize(&self, tx: &RawLtrTx) -> Result<u64> {
+        let tx: SimTx =
+            serde_json::from_slice(&tx.bytes).map_err(|e| SwapError::Decode(e.to_string()))?;
+        Ok(tx.vsize())
+    }
+
+    fn lock_child(
+        &self,
+        lock: &RawLtrTx,
+        rate: u64,
+        budget: u64,
+    ) -> Result<Option<crate::lataris::bump::LockChild>> {
+        let mut s = self.chain.lock()?;
+        let ours = s.txs.get(&lock.txid).is_some_and(|e| {
+            e.height.is_none()
+                && matches!(&e.tx.kind, SimTxKind::Fund { wallet, .. } if *wallet == self.name)
+        });
+        if !ours {
+            return Ok(None);
+        }
+        let fee = rate
+            .saturating_mul(FUND_VSIZE.saturating_add(CHILD_VSIZE))
+            .saturating_sub(FUND_FEE)
+            .max(CHILD_VSIZE)
+            .min(budget);
+        if fee < CHILD_VSIZE {
+            return Ok(None);
+        }
+        s.counter = s.counter.saturating_add(1);
+        let tx = SimTx {
+            kind: SimTxKind::Child {
+                wallet: self.name.clone(),
+                parent: lock.txid,
+                fee,
+            },
+            nonce: s.counter,
+        };
+        s.check(&tx)?;
+        Ok(Some(crate::lataris::bump::LockChild {
+            tx: RawLtrTx {
+                txid: tx.txid()?,
+                bytes: to_json(&tx)?,
+            },
+            fee,
+            parent_fee: FUND_FEE,
+        }))
     }
 }
 
@@ -722,6 +929,106 @@ mod tests {
             s.maker
                 .broadcast(&signed(&s.maker, &p, &[Some(&key(4))]))
                 .is_err()
+        );
+    }
+
+    /// A claim of `s`'s lock by the maker paying `fee`.
+    fn claim_at(s: &Setup, dest: &str, fee: u64) -> RawLtrTx {
+        let mut p = plan(s, &s.tree.maker, Some(s.x), 0, dest);
+        p.fee = fee;
+        signed(&s.maker, &p, &[Some(&key(2))])
+    }
+
+    #[test]
+    fn a_spend_paying_enough_more_replaces_one_in_the_mempool() {
+        let s = setup();
+        let dest = s.maker.payout_address().unwrap();
+        let first = claim_at(&s, &dest, 5_000);
+        s.maker.broadcast(&first).unwrap();
+        let size = s.maker.vsize(&first).unwrap();
+        assert!(
+            size > 5_000,
+            "a one-signature claim is over 5,000 bytes: {size}"
+        );
+        // [POL-6]: at least the evicted fee plus one unit per byte of its own size.
+        let short = claim_at(&s, &dest, 5_000 + size - 1);
+        assert!(s.maker.broadcast(&short).is_err());
+        let more = claim_at(&s, &dest, 5_000 + size);
+        s.maker.broadcast(&more).unwrap();
+        assert_eq!(s.maker.confirmations(&first.txid).unwrap(), None, "evicted");
+        assert_eq!(
+            s.maker.find_spend(&s.outpoint).unwrap().unwrap().txid,
+            more.txid
+        );
+        s.chain.mine(1).unwrap();
+        assert_eq!(s.maker.confirmations(&more.txid).unwrap(), Some(1));
+        // A confirmed spend is never replaced.
+        let late = claim_at(&s, &dest, 20_000);
+        assert!(s.maker.broadcast(&late).is_err());
+    }
+
+    #[test]
+    fn miners_leave_what_pays_under_their_floor_in_the_mempool() {
+        let s = setup();
+        let dest = s.maker.payout_address().unwrap();
+        s.chain.set_mining_floor(2).unwrap();
+        let low = claim_at(&s, &dest, 5_000);
+        s.maker.broadcast(&low).unwrap();
+        s.chain.mine(3).unwrap();
+        assert_eq!(s.maker.confirmations(&low.txid).unwrap(), Some(0), "held");
+        let size = s.maker.vsize(&low).unwrap();
+        let high = claim_at(&s, &dest, 2 * size);
+        s.maker.broadcast(&high).unwrap();
+        s.chain.mine(1).unwrap();
+        assert_eq!(s.maker.confirmations(&high.txid).unwrap(), Some(1));
+    }
+
+    #[test]
+    fn the_relay_floor_refuses_and_the_fee_rate_prices_leaf_spends() {
+        let s = setup();
+        let dest = s.maker.payout_address().unwrap();
+        s.chain.set_relay_floor(2).unwrap();
+        let low = claim_at(&s, &dest, 5_000);
+        assert!(s.maker.broadcast(&low).is_err(), "under the relay floor");
+        s.chain.set_fee_rate(3).unwrap();
+        assert_eq!(s.maker.fee_rate_now(), 3);
+        let one = s.maker.leaf_spend_fee(s.tree.maker.bytes.len(), 1).unwrap();
+        let p = plan(&s, &s.tree.maker, Some(s.x), 0, &dest);
+        let size = s
+            .maker
+            .vsize(&signed(&s.maker, &p, &[Some(&key(2))]))
+            .unwrap();
+        assert_eq!(one, 3 * size, "a leaf spend is priced at the rate");
+    }
+
+    #[test]
+    fn a_lock_s_child_pays_for_both_from_the_wallet() {
+        let chain = SimLataris::new([1; 32], T0, 30);
+        chain.mine(11).unwrap();
+        chain.credit("taker", 1_000_000).unwrap();
+        let taker = chain.wallet("taker");
+        chain.set_mining_floor(3).unwrap();
+        let fund = taker
+            .build_fund_tree(&[5; 32], 500_000, Some(&[1; MEMO_LEN]))
+            .unwrap();
+        taker.broadcast(&fund).unwrap();
+        chain.mine(2).unwrap();
+        assert_eq!(taker.confirmations(&fund.txid).unwrap(), Some(0), "held");
+        assert_eq!(taker.vsize(&fund).unwrap(), FUND_VSIZE);
+        assert!(
+            taker.lock_child(&fund, 3, 100).unwrap().is_none(),
+            "a budget that buys no child"
+        );
+        let child = taker.lock_child(&fund, 3, 10_000).unwrap().unwrap();
+        assert_eq!(child.parent_fee, FUND_FEE);
+        assert_eq!(child.fee, 3 * (FUND_VSIZE + CHILD_VSIZE) - FUND_FEE);
+        taker.broadcast(&child.tx).unwrap();
+        chain.mine(1).unwrap();
+        assert_eq!(taker.confirmations(&fund.txid).unwrap(), Some(1));
+        assert_eq!(taker.confirmations(&child.tx.txid).unwrap(), Some(1));
+        assert_eq!(
+            chain.balance("taker").unwrap(),
+            1_000_000 - 500_000 - FUND_FEE - child.fee
         );
     }
 

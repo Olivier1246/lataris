@@ -36,9 +36,10 @@ export interface NetworkOption {
   developer: boolean;
 }
 
-/** The networks in the order the first-run screen offers them: Testnet first (the default), then main (not
- * available yet), then regtest under "Developer". */
+/** The networks in the order the first-run screen offers them: main first (a new install's), then Testnet,
+ * then regtest under "Developer". */
 export const networks = (): NetworkOption[] => [
+  { id: "main", name: t("model.main"), detail: t("model.the_main_network_its_coins"), enabled: true, developer: false },
   {
     id: "devnet",
     name: t("model.testnet"),
@@ -46,7 +47,6 @@ export const networks = (): NetworkOption[] => [
     enabled: true,
     developer: false,
   },
-  { id: "main", name: t("model.main"), detail: t("model.not_launched"), enabled: false, developer: false },
   {
     id: "regtest",
     name: t("model.regtest"),
@@ -68,6 +68,10 @@ export const MAX_PEERS = 8;
  * example address of the peers field. */
 export const LOCAL_DEVNET_PEER = "127.0.0.1:47433";
 
+/** The example address of the peers field on main: an address of the documentation range (RFC 5737) on main's
+ * P2P port. */
+export const MAIN_PEER_EXAMPLE = "203.0.113.5:47333";
+
 /** The peers typed into the form, separated by spaces or commas. */
 export function parsePeers(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
@@ -82,8 +86,10 @@ export function parseSwapServers(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
 }
 
-/** The servers a network starts with: the signet pair on the testnet, none on regtest. */
+/** The servers a network starts with: two main-network servers on main, the signet pair on the testnet, none
+ * on regtest. */
 export function defaultSwapServers(network: Network, d: Defaults): string[] {
+  if (network === "main") return d.swap_esplora_main;
   return network === "devnet" ? d.swap_esplora_devnet : [];
 }
 
@@ -92,8 +98,10 @@ export function swapServersText(f: Pick<SetupForm, "network" | "swapEsplora">, d
   return f.swapEsplora ?? defaultSwapServers(f.network, d).join(" ");
 }
 
-/** The Ethereum servers a network starts with: the Sepolia pair on the testnet, none on regtest. */
+/** The Ethereum servers a network starts with: two main-network servers on main, the Sepolia pair on the
+ * testnet, none on regtest. */
 export function defaultSwapEthServers(network: Network, d: Defaults): string[] {
+  if (network === "main") return d.swap_eth_rpc_main;
   return network === "devnet" ? d.swap_eth_rpc_devnet : [];
 }
 
@@ -124,6 +132,7 @@ export function peerOk(p: string): boolean {
   return /^[0-9a-f:.]+$/i.test(p) && (p.match(/:/g)?.length ?? 0) >= 2;
 }
 
+/** The smallest prune target on `network`: main's and the testnet's are the same (SPEC [CHAIN-5]). */
 export function minPruneMib(network: Network, d: Defaults): number {
   return network === "regtest" ? d.min_prune_mib_regtest : d.min_prune_mib_devnet;
 }
@@ -241,7 +250,8 @@ export interface SetupForm {
 export function initialForm(current: Settings | null, d: Defaults): SetupForm {
   const r = current?.remote;
   return {
-    network: current?.network === "regtest" ? "regtest" : "devnet",
+    // A saved choice wins (an existing testnet install stays there); a new install starts on main.
+    network: current?.network ?? "main",
     datadir: current?.datadir ?? d.datadir,
     pruned: (current?.prune_mib ?? 0) > 0,
     pruneMib: String(current?.prune_mib || d.prune_mib),
@@ -352,7 +362,6 @@ export function checkSetup(
   // A watch-only box ticked in another mode does not stop an offline signer: the box is hidden in
   // that mode and `choiceFromForm` sends watch_only false for it.
   if (f.mode === "remote") checkRemote(f, saved, errors);
-  if (f.network === "main") errors.network = t("model.the_main_network_has_not_launched");
   const dir = f.datadir.trim();
   if (!dir) errors.datadir = t("model.enter_a_folder");
   else if (!dir.startsWith("/") && dir !== "~" && !dir.startsWith("~/"))
@@ -423,8 +432,9 @@ export function syncState(
   const added = settings?.peers?.length ?? 0;
   if (chain.peers === 0) {
     if (added > 0) return { label: t("model.no_peers_yet_trying_the_peers"), tone: "warn" };
-    return settings?.network === "regtest"
-      ? { label: t("model.up_to_date_regtest_has_no"), tone: "ok" }
+    if (settings?.network === "regtest") return { label: t("model.up_to_date_regtest_has_no"), tone: "ok" };
+    return settings?.network === "main"
+      ? { label: t("model.no_peers_yet_looking_for_main"), tone: "warn" }
       : { label: t("model.no_peers_yet_looking_for_testnet"), tone: "warn" };
   }
   if (chain.peer_height === null) return { label: t("model.connected_waiting_to_learn_the_peers"), tone: "info" };
@@ -725,16 +735,22 @@ export function forwardingSteps(port: number): string[] {
 }
 
 /** The P2P port the app's node listens on: the network's default plus 40 (`src-tauri/src/config.rs`:
- * Testnet 47473, regtest 47573). */
+ * main 47373, Testnet 47473, regtest 47573). */
 export function p2pPort(network: Network): number {
+  if (network === "main") return 47_373;
   return network === "regtest" ? 47_573 : 47_473;
 }
 
 // ---- Payments, mining, updates, links ----
 
-/** Whether the faucet and the explorer are offered: on the public test network only. */
+/** Whether the faucet is offered: on the public test network only. */
 export function testnetServices(network: Network | undefined): boolean {
   return network === "devnet";
+}
+
+/** Whether a public explorer is linked: main's and the testnet's each have one; regtest has none. */
+export function explorerOffered(network: Network | undefined): boolean {
+  return network === "main" || network === "devnet";
 }
 
 /** A payment's standing in words. */

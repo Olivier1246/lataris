@@ -121,7 +121,9 @@ to be written to one peer, and a peer that lets them pile up does not read and i
 7. **Broadcasts.** A transaction goes to two peers, or to one when only two are connected, so that
    another can confirm it: it counts as confirmed when a peer it was not sent to announces it
    (`inv`), or, after 10 s without that, serves it when asked (`getdata`). Until it is seen in a
-   block it is sent again every ten minutes: a peer may have dropped it from its mempool.
+   block it is sent again every ten minutes: a peer may have dropped it from its mempool. A swap's
+   stuck claim, refund or lock is sent again at once to every connected peer (`Light::rebroadcast`,
+   docs/SWAPS.md, "Fees of the Lataris side"): the two a first send reached may never relay it.
 
 Bans last 24 hours and apply to the peer's IP address on any port (a local address, as in tests,
 with its port). A peer that does not answer is dropped from the step it was part of, never banned;
@@ -171,7 +173,7 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   refusal). Incoming payments are seen from their first confirmation: the client does not watch
   the mempool.
 - **`NodeApi`** (`LightNode`): `broadcast` sends to two peers (one when only two are connected)
-  and returns once a peer has it; `fee_rate` is the wallet service's estimate (below, "Fee rates"),
+  and returns once a peer has it; `rebroadcast` sends to every connected peer; `fee_rate` is the wallet service's estimate (below, "Fee rates"),
   or the relay policy minimum, 1 unit/vB, on a `LightNode::new` without one, since there is no
   mempool to estimate from; a payment that waits too long is sped up with `bumpfee`
   (replace-by-fee); `mempool_entry` is `None` (a light client never sees the coins a transaction

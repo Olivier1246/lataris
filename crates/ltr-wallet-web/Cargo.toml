@@ -16,9 +16,9 @@ crate-type = ["cdylib", "rlib"]
 # The end-to-end tests' build: the vault follows a regtest chain. Never in a release
 # (scripts/build-wallet-wasm.sh checks the release wasm for this build's marker export).
 test-net = []
-# Names a build must never be made with: on wasm32 either one is a compile error (lib.rs).
-mainnet = []
-regtest = []
+# The main network's build (wallet.lataris.com): its wasm exports `ltr_main_build`, which
+# scripts/build-wallet-wasm.sh checks. Without it, the public test network's build.
+main = []
 
 [dependencies]
 ltr-json.workspace = true

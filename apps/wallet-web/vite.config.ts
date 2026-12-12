@@ -15,7 +15,13 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 // another core, as the end-to-end tests' regtest one) and no vite-plugin-pwa (its own pinned service worker
 // instead, and its web app manifest from vite/manifest.ts, so the page can be installed). Without it, the walletd build as before, into dist/.
 const browser = process.env.VITE_WALLET_BACKEND === "browser";
-const wasmDir = browser ? path.resolve(root, process.env.LTR_WALLET_WASM_DIR ?? "../../target/wallet-wasm/pkg") : null;
+// One browser build per network: VITE_WALLET_NETWORK=main (wallet.lataris.com, the release's web/wallet, into
+// dist-browser-main/) or testnet, the default (testnet-wallet.lataris.com, web/wallet-testnet, into dist-browser/).
+const network = process.env.VITE_WALLET_NETWORK === "main" ? "main" : "testnet";
+const defaultCore = network === "main" ? "../../target/wallet-wasm-main/pkg" : "../../target/wallet-wasm/pkg";
+const wasmDir = browser ? path.resolve(root, process.env.LTR_WALLET_WASM_DIR ?? defaultCore) : null;
+// The end-to-end tests run the regtest core (LTR_WALLET_TEST_CORE=1), which is neither network's release core.
+const coreNetwork = process.env.LTR_WALLET_TEST_CORE === "1" ? undefined : network;
 
 // `pnpm dev` proxies the API to a running ltr-walletd (regtest by default). Sign in with
 // `ltr-wallet-cli weburl`, replacing its origin with the dev server's. The build adds the web app manifest
@@ -25,14 +31,17 @@ export default defineConfig({
   plugins: browser
     ? [
         react(),
-        vaultWorker({ wasmDir, root }),
+        vaultWorker({ wasmDir, root, network: coreNetwork }),
         browserManifest(),
         sri(),
-        pinnedServiceWorker({ signersFile: path.resolve(root, "../../contrib/release-signers") }),
+        pinnedServiceWorker({
+          signersFile: path.resolve(root, "../../contrib/release-signers"),
+          releaseDir: network === "main" ? "wallet" : "wallet-testnet",
+        }),
       ]
     : [react(), VitePWA(walletPwaOptions()), vaultWorker({ wasmDir: null, root })],
   build: {
-    outDir: browser ? "dist-browser" : "dist",
+    outDir: browser ? (network === "main" ? "dist-browser-main" : "dist-browser") : "dist",
     assetsDir: "assets",
     target: "es2022",
     sourcemap: false,

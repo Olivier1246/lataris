@@ -127,6 +127,31 @@ impl LightNode {
         let tip = self.inner.light.status().decided.unwrap_or(0);
         PaymentState::of(tx_height, tip, self.inner.light.config().confirmed_at)
     }
+
+    /// Wait until a peer was sent `tx` (queued as `wtxid`), for at most [`BROADCAST_WAIT`].
+    fn wait_sent(
+        &self,
+        tx: &Transaction,
+        wtxid: ltr_primitives::Wtxid,
+    ) -> Result<Txid, ClientError> {
+        let light = &self.inner.light;
+        let end = Instant::now() + BROADCAST_WAIT;
+        loop {
+            let sent = light
+                .broadcast_state(&wtxid)
+                .map_err(|e| connection(&e))?
+                .is_some_and(|s| s.sent_to > 0);
+            if sent {
+                return Ok(tx.txid());
+            }
+            if Instant::now() >= end {
+                return Err(ClientError::Connection(
+                    "no peer took the transaction: the light client has no connection".into(),
+                ));
+            }
+            let _ = light.wait_for("a peer", Duration::from_millis(100), |_| false);
+        }
+    }
 }
 
 impl ChainSource for LightNode {
@@ -173,22 +198,15 @@ impl NodeApi for LightNode {
     fn broadcast(&self, tx: &Transaction) -> Result<Txid, ClientError> {
         let light = &self.inner.light;
         let wtxid = light.broadcast(tx.clone()).map_err(|e| connection(&e))?;
-        let end = Instant::now() + BROADCAST_WAIT;
-        loop {
-            let sent = light
-                .broadcast_state(&wtxid)
-                .map_err(|e| connection(&e))?
-                .is_some_and(|s| s.sent_to > 0);
-            if sent {
-                return Ok(tx.txid());
-            }
-            if Instant::now() >= end {
-                return Err(ClientError::Connection(
-                    "no peer took the transaction: the light client has no connection".into(),
-                ));
-            }
-            let _ = light.wait_for("a peer", Duration::from_millis(100), |_| false);
-        }
+        self.wait_sent(tx, wtxid)
+    }
+
+    /// Send `tx` again to every connected peer at once (a swap's stuck claim or refund: the two
+    /// peers a first send reaches may never relay it), and wait until one has it.
+    fn rebroadcast(&self, tx: &Transaction) -> Result<Txid, ClientError> {
+        let light = &self.inner.light;
+        let wtxid = light.rebroadcast(tx.clone()).map_err(|e| connection(&e))?;
+        self.wait_sent(tx, wtxid)
     }
 
     /// A light client never sees the coins a transaction spends, so never its fee.

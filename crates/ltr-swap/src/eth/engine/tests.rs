@@ -1030,3 +1030,112 @@ fn an_inflated_estimate_never_leaves_eth_behind_silently() {
         rec.attention
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Fees of the Lataris side (`lataris::bump`).
+// ---------------------------------------------------------------------------------------------
+
+use crate::clock::Clock;
+use crate::lataris::bump::{BumpAction, LtrTxKind};
+
+/// One Lataris block `secs` after the clock, the clock with it.
+fn ltr_block(w: &World, secs: u64) {
+    let t = w.clock.now() + secs;
+    w.clock.set(t);
+    w.ltr.set_time(t).unwrap();
+    w.ltr.mine(1).unwrap();
+}
+
+fn ltr_actions(store: &EvmMemStore, id: &[u8; 16]) -> Vec<(LtrTxKind, BumpAction)> {
+    store
+        .get(id)
+        .unwrap()
+        .unwrap()
+        .ltr_fees
+        .bumps
+        .iter()
+        .map(|b| (b.kind, b.action))
+        .collect()
+}
+
+/// The maker's claim of the taker's LTR (x read from the Ethereum claim), stuck in a fee spike, is
+/// replaced and confirms before T1, when the taker's LTR refund would open.
+#[test]
+fn a_stuck_ltr_claim_of_the_maker_is_replaced_before_t1() {
+    let w = world();
+    let (id, _, lid) = maker_locked_eth(&w);
+    let n = w.taker_store.get(&id).unwrap().unwrap().n;
+    let x = *SwapKeys::from_seed(&[11; 64], NETS)
+        .unwrap()
+        .preimage(n)
+        .unwrap();
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.status.insert(lid, Status::Claimed);
+            let top = *st.blocks.keys().next_back().unwrap();
+            let blk = st.blocks[&top];
+            st.logs.push(claimed_log(CONTRACT, lid, x, &blk));
+        });
+    }
+    assert_eq!(w.maker.step(&id).unwrap(), State::Claiming);
+    w.ltr.set_mining_floor(3).unwrap();
+    w.ltr.set_fee_rate(3).unwrap();
+    let t1 = w.maker_store.get(&id).unwrap().unwrap().terms().unwrap().t1;
+    let mut state = State::Claiming;
+    for _ in 0..40 {
+        ltr_block(&w, 900);
+        state = w.maker.step(&id).unwrap();
+        if state == State::Done {
+            break;
+        }
+    }
+    assert_eq!(state, State::Done);
+    assert!(w.ltr.tip().unwrap().mtp < t1, "confirmed before T1");
+    assert_eq!(
+        ltr_actions(&w.maker_store, &id),
+        vec![
+            (LtrTxKind::Claim, BumpAction::Rebroadcast),
+            (LtrTxKind::Claim, BumpAction::Replaced)
+        ]
+    );
+}
+
+/// The taker sold LTR and the maker never locked: its refund at T1, stuck in a fee spike, is
+/// replaced and confirms before T1 + R.
+#[test]
+fn a_stuck_ltr_refund_of_the_taker_is_replaced_before_t1_plus_r() {
+    let w = world();
+    let id = w.accept(Asset::Eth, EvmDirection::SellLtr, LTR);
+    let need = w.taker.gas_needed(&id).unwrap().eth_needed;
+    for s in [&w.a, &w.b] {
+        s.with(|st| st.balance = need);
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Locked);
+    w.ltr.mine(2).unwrap();
+    w.ltr.set_mining_floor(3).unwrap();
+    let t1 = w.taker_store.get(&id).unwrap().unwrap().terms().unwrap().t1;
+    w.ltr.mine_until_mtp_above(t1).unwrap();
+    w.clock.set(w.ltr.tip().unwrap().time + 1);
+    assert_eq!(w.taker.step(&id).unwrap(), State::Refunding);
+    w.ltr.set_fee_rate(3).unwrap();
+    let mut state = State::Refunding;
+    for _ in 0..40 {
+        ltr_block(&w, 600);
+        state = w.taker.step(&id).unwrap();
+        if state == State::Refunded {
+            break;
+        }
+    }
+    assert_eq!(state, State::Refunded);
+    assert!(
+        w.ltr.tip().unwrap().mtp < t1 + 3_600,
+        "confirmed before T1 + R"
+    );
+    assert_eq!(
+        ltr_actions(&w.taker_store, &id),
+        vec![
+            (LtrTxKind::Refund, BumpAction::Rebroadcast),
+            (LtrTxKind::Refund, BumpAction::Replaced)
+        ]
+    );
+}

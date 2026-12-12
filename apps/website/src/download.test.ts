@@ -8,6 +8,8 @@ import { en } from "./i18n/en";
 import { detectOs } from "./os";
 import { siteHtml, pageText } from "./render.test-helpers";
 import {
+  ANDROID_MINIMUM,
+  ANDROID_SUMS_URL,
   DOWNLOAD_BASE,
   downloadUrl,
   FILES,
@@ -33,7 +35,7 @@ describe("the release", () => {
     }
   });
 
-  it("names the seven files the release holds, as direct links under the tag's folder", () => {
+  it("names the nine files the page links, as direct links under the tag's folder", () => {
     const v = VERSION;
     expect(FILES.map((f) => f.name)).toEqual([
       `Lataris_${v}_x64-setup.exe`,
@@ -43,11 +45,32 @@ describe("the release", () => {
       `Lataris_${v}_amd64.deb`,
       `Lataris_${v}_amd64.AppImage`,
       `lataris-${v}-x86_64-unknown-linux-gnu.tar.gz`,
+      `lataris-${v}-arm64.apk`,
+      `lataris-${v}-x86_64.apk`,
     ]);
     expect(DOWNLOAD_BASE).toBe(`${RELEASE}/v${v}/`);
     for (const f of FILES) expect(downloadUrl(f.id)).toBe(`${RELEASE}/v${v}/${f.name}`);
     expect(SHA256SUMS_URL).toBe(`${RELEASE}/v${v}/SHA256SUMS`);
+    expect(ANDROID_SUMS_URL).toBe(`${RELEASE}/v${v}/SHA256SUMS.android`);
     expect(RELEASE_PAGE_URL).toBe(`https://github.com/lataris-network/lataris/releases/tag/v${v}`);
+  });
+
+  it("names the Android files as release-android.yml and publish_release.sh do, for the version the app declares", () => {
+    const conf = JSON.parse(readFileSync(new URL("apps/mobile/src-tauri/tauri.conf.json", REPO), "utf8")) as {
+      version: string;
+      bundle: { android: { minSdkVersion: number } };
+    };
+    // The workflow stops unless the tag, Cargo.toml and this file agree, so the APKs carry the website's version.
+    expect(conf.version).toBe(VERSION);
+    expect(repoText("Cargo.toml")).toContain(`version = "${VERSION}"`);
+    for (const abi of ["arm64", "x86_64"]) {
+      expect(repoText(".github/workflows/release-android.yml")).toContain(`lataris-$VERSION-$abi.apk`);
+      expect(repoText("scripts/publish_release.sh")).toContain(`lataris-$version-$abi.apk`);
+    }
+    expect(repoText("scripts/publish_release.sh")).toContain("SHA256SUMS.android");
+    expect(conf.bundle.android.minSdkVersion).toBe(26);
+    expect(ANDROID_MINIMUM).toBe("8");
+    expect(pageText("/download")).toContain("Android 8 or newer");
   });
 
   it("states the macOS minimum the app's bundle sets", () => {
@@ -74,9 +97,14 @@ describe("the visitor's system", () => {
     expect(agent(`Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0`, "Linux x86_64")).toBe("linux");
   });
 
-  it("points a phone or a tablet to the wallet in the browser, though Android calls itself Linux", () => {
-    expect(agent(`Mozilla/5.0 (Linux; Android 14; Pixel 7) ${chrome} Mobile`, "Linux armv8l")).toBe("phone");
-    expect(agent(`Mozilla/5.0 (Linux; Android 14; Pixel 7) ${chrome}`, "Android", { mobile: true })).toBe("phone");
+  it("finds an Android phone or tablet first, though Android calls itself Linux", () => {
+    expect(agent(`Mozilla/5.0 (Linux; Android 14; Pixel 7) ${chrome} Mobile`, "Linux armv8l")).toBe("android");
+    expect(agent(`Mozilla/5.0 (Linux; Android 14; Pixel 7) ${chrome}`, "Android", { mobile: true })).toBe("android");
+    // A tablet's Chrome says Android without "Mobile".
+    expect(agent(`Mozilla/5.0 (Linux; Android 14; SM-X710) ${chrome}`, "Linux armv8l", { maxTouchPoints: 5 })).toBe("android");
+  });
+
+  it("points another phone or tablet to the wallet in the browser", () => {
     expect(agent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1", "iPhone")).toBe("phone");
     expect(agent("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148", "iPad")).toBe("phone");
     // An iPad asking for the desktop site says it is a Mac, with a touch screen.
@@ -84,6 +112,7 @@ describe("the visitor's system", () => {
   });
 
   it("marks no system it has no app for", () => {
+    // A Chromebook runs the x86_64 file only through its Android layer: no door is marked.
     expect(agent(`Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) ${chrome}`, "Linux x86_64")).toBeNull();
     expect(agent("", "")).toBeNull();
   });
@@ -97,6 +126,7 @@ describe("the page", () => {
   it("links every file of the release directly, and the installers are the doors' buttons", () => {
     for (const f of FILES) expect(hrefs, f.name).toContain(downloadUrl(f.id));
     expect(hrefs).toContain(SHA256SUMS_URL);
+    expect(hrefs).toContain(ANDROID_SUMS_URL);
     expect(hrefs).toContain(RELEASE_PAGE_URL);
     for (const f of FILES) expect(text, f.name).toContain(f.name);
   });
@@ -105,7 +135,7 @@ describe("the page", () => {
     const release = hrefs.filter((h) => h.includes("/releases/download/"));
     expect(release.length).toBeGreaterThanOrEqual(FILES.length + 1);
     for (const h of release) {
-      expect(h, h).toMatch(new RegExp(`^${RELEASE}/v\\d+\\.\\d+\\.\\d+/(Lataris_[\\w.-]+|lataris-[\\w.-]+|SHA256SUMS)$`));
+      expect(h, h).toMatch(new RegExp(`^${RELEASE}/v\\d+\\.\\d+\\.\\d+/(Lataris_[\\w.-]+|lataris-[\\w.-]+|SHA256SUMS(\\.android)?)$`));
     }
   });
 
@@ -115,6 +145,29 @@ describe("the page", () => {
     expect(text).toContain("Apple silicon");
     expect(text).toContain("Intel");
     expect(text).toContain("glibc 2.35 or newer (Ubuntu 22.04 or newer, Debian 12 or newer)");
+    expect(text).toContain("Android 8 or newer, on a phone or tablet with a 64-bit ARM processor (arm64).");
+  });
+
+  it("offers Android's arm64 file as the door's button, the x86_64 file for emulators and Chromebooks under it, and the browser wallet as the other way", () => {
+    const door = html.match(/<section\b[^>]*\bid="android"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(door).toContain(`href="${downloadUrl("androidArm64")}"`);
+    expect(door).toContain("Download for Android");
+    expect(door).toContain(`href="${downloadUrl("androidX86_64")}"`);
+    expect(door).toContain("For emulators and Chromebooks: the x86_64 file");
+    expect(door).toContain(`href="${WEB_WALLET_URL}"`);
+    expect(door).toContain("wallet in your browser");
+    // The arm64 file is the only button of the door; the x86_64 one is a plain link under it.
+    expect(door.match(/button button-primary|button button-secondary/g)).toHaveLength(1);
+    expect(door.indexOf(downloadUrl("androidArm64"))).toBeLessThan(door.indexOf(downloadUrl("androidX86_64")));
+  });
+
+  it("checks the Android files with SHA256SUMS.android, and says how to sideload them, with the buttons Android shows", () => {
+    expect(text).toContain("sha256sum -c --ignore-missing SHA256SUMS.android");
+    expect(text).toContain("SHA256SUMS.android");
+    expect(text).toContain("Install unknown apps");
+    expect(text).toContain("Allow from this source");
+    expect(text).toContain("Settings");
+    expect(text).toContain("Install");
   });
 
   it("checks a download against SHA256SUMS with each system's command, and prints no hash", () => {
@@ -143,18 +196,20 @@ describe("the page", () => {
     expect(text).not.toMatch(/\b10 LTR\b/);
   });
 
-  it("has one h1, no hedge or roadmap wording, no Android, no other coin", () => {
+  it("has one h1, no hedge, roadmap or audit wording, no iOS, no other coin", () => {
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     expect(text).not.toMatch(
       /coming soon|planned|will be (added|available)|not yet|later|roadmap|beta|experimental|unsigned|at your own risk|no warranty|we cannot|may not work|disclaimer|financial advice/i,
     );
-    expect(text).not.toMatch(/android|ios\b|iphone/i);
+    expect(text).not.toMatch(/\baudit|ios\b|iphone|ipad/i);
   });
 
-  it("sends a phone to the wallet in the browser, which is the page's only link to it until then", () => {
+  it("sends a phone that is not an Android one to the wallet in the browser, in a plate shown once the browser says so", () => {
     expect(WEB_WALLET_URL).toBe("https://wallet.lataris.com");
-    // The static rendering knows no visitor: the phone's plate appears once the browser says it is a phone.
-    expect(hrefs).not.toContain(WEB_WALLET_URL);
+    // The static rendering knows no visitor: the plate appears once the browser says it is another phone; the
+    // Android door's own link is the only one in the page itself.
+    expect(hrefs.filter((h) => h === WEB_WALLET_URL)).toHaveLength(1);
+    expect(html).not.toContain("phone-offer");
     expect(en["download.phone.text"]).toContain("On a phone, use the wallet in your browser.");
     expect(readFileSync(new URL("pages/Download.tsx", import.meta.url), "utf8")).toContain("download.phone.text");
   });

@@ -44,9 +44,12 @@ command -v envsubst >/dev/null || die "envsubst is needed (Debian: apt install g
 known_keys=" ACME_CA ACME_EMAIL ADMIN_SOURCES ALERT_DISK_PERCENT ALERT_EMAIL_FROM ALERT_EMAIL_TO
   ALERT_FAUCET_MIN_PAYOUTS ALERT_MIN_PEERS ALERT_NO_BLOCK_MINUTES ALERT_SMTP_HOST ALERT_SMTP_USER
   BACKUP_AGE_RECIPIENT BACKUP_KEEP DOCKER_CADDY_IP DOCKER_PROJECT DOCKER_SECRETS_DIR DOCKER_SUBNET DOMAIN
-  EXPLORER_HOST EXTRA_ADDNODE EXTRA_CADDY FAUCET_AMOUNT FAUCET_HOST FAUCET_HOURLY_BUDGET FAUCET_POW_BITS
-  MACHINES MINER_THREADS MONITOR_SOURCES NETWORK OPERATOR_CONTACT OPERATOR_NAME POOL_ADDRESS POOL_FEE_BPS
-  POOL_HOST SEED1_HOST SEED2_HOST SEED3_HOST SSH_PORT STATUS_HOST WALLET_HOST WEBSITE_HOST WWW_HOST "
+  EXPLORER_HOST EXTRA_ADDNODE EXTRA_CADDY FAUCET_ALIAS_HOST FAUCET_AMOUNT FAUCET_HOST FAUCET_HOURLY_BUDGET
+  FAUCET_POW_BITS INSTANCE MACHINES MAKER_BITCOIND_SHA256 MAKER_BITCOIND_URL MAKER_ETH_RPC MAKER_HOST
+  MAKER_RATE_SATS_PER_LTR MAKER_SWAPLOCK_ADDRESS MAKER_SWAPLOCK_CODE_HASH MAKER_SWAPLOCK_FROM_BLOCK
+  MINER_THREADS MONITOR_SOURCES NETWORK OPERATOR_CONTACT OPERATOR_NAME POOL_ADDRESS POOL_FEE_BPS
+  POOL_HOST SEED1_HOST SEED2_HOST SEED3_HOST SSH_PORT STATUS_HOST TESTNET_ALONGSIDE WALLET_HOST WEBSITE_HOST
+  WWW_HOST "
 known_keys="${known_keys//$'\n'/ }"
 declare -A S=()
 lineno=0
@@ -66,24 +69,61 @@ get() { printf '%s' "${S[$1]-}"; }
 need() { [ -n "${S[$1]-}" ] || die "$env_file: $1 is empty${2:+ ($2)}"; }
 
 host_re='^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$'
-for k in DOMAIN WEBSITE_HOST WWW_HOST EXPLORER_HOST WALLET_HOST FAUCET_HOST STATUS_HOST POOL_HOST \
+# The web wallet's site: WALLET_HOST when the settings name one, else the network's own name under DOMAIN,
+# testnet-wallet.<DOMAIN> on the testnet and wallet.<DOMAIN> on main (a browser wallet build per network,
+# docs/RELEASE.md; provision.sh installs the network's build).
+if [ -z "${S[WALLET_HOST]-}" ] && [ -n "${S[DOMAIN]-}" ]; then
+  case "$(get NETWORK)" in
+    main) S[WALLET_HOST]="wallet.$(get DOMAIN)" ;;
+    *) S[WALLET_HOST]="testnet-wallet.$(get DOMAIN)" ;;
+  esac
+fi
+for k in DOMAIN WEBSITE_HOST WWW_HOST EXPLORER_HOST WALLET_HOST STATUS_HOST POOL_HOST \
          SEED1_HOST SEED2_HOST SEED3_HOST; do
   need "$k"
   [[ "$(get "$k")" =~ $host_re ]] || die "$k=$(get "$k") is not a host name (lower case, with a dot)"
 done
+# The faucet's and the maker's names are checked when set, and needed when the role is used (below).
+for k in FAUCET_HOST FAUCET_ALIAS_HOST MAKER_HOST; do
+  [ -z "$(get "$k")" ] || [[ "$(get "$k")" =~ $host_re ]] || die "$k=$(get "$k") is not a host name (lower case, with a dot)"
+done
+# Main has no faucet and no faucet miner: their settings need no value there.
+if [ "$(get NETWORK)" = main ]; then
+  for kv in FAUCET_AMOUNT=1 FAUCET_HOURLY_BUDGET=30 FAUCET_POW_BITS=22 MINER_THREADS=0; do
+    [ -n "${S[${kv%%=*}]-}" ] || S[${kv%%=*}]="${kv#*=}"
+  done
+fi
 for k in SSH_PORT FAUCET_AMOUNT FAUCET_HOURLY_BUDGET FAUCET_POW_BITS MINER_THREADS POOL_FEE_BPS ALERT_NO_BLOCK_MINUTES \
          ALERT_MIN_PEERS ALERT_DISK_PERCENT ALERT_FAUCET_MIN_PAYOUTS BACKUP_KEEP; do
   need "$k"
   [[ "$(get "$k")" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "$k=$(get "$k") is not a number"
 done
 need NETWORK
+# The ports are the network's own (crates/ltr-primitives/src/network.rs: P2P 47333 on main, 47433 on the
+# testnet, RPC one below); check.sh holds this table to that file.
 case "$(get NETWORK)" in
-  devnet) port_base=474 ;;
-  regtest) port_base=475 ;;
-  main) die "NETWORK=main: the main network is not deployed from this kit (docs/LAUNCH.md)" ;;
-  *) die "NETWORK is devnet (the public testnet) or regtest (the staging rehearsal)" ;;
+  main) port_base=473; net_flag=main ;;
+  devnet) port_base=474; net_flag=devnet ;;
+  regtest) port_base=475; net_flag=regtest ;;
+  *) die "NETWORK is main, devnet (the public testnet) or regtest (the staging rehearsal)" ;;
 esac
-[ "$target" = docker ] || [ "$(get NETWORK)" = devnet ] || die "the native units run devnet only; regtest is for --target docker"
+[ "$target" = docker ] || [ "$(get NETWORK)" != regtest ] || die "regtest is for --target docker (the staging rehearsal)"
+# One settings file per network. Both networks may share machines (native only): the testnet then is an
+# instance with names of its own ("-testnet": units, users, directories), main keeps the plain ones.
+instance="$(get INSTANCE)"
+case "$instance" in
+  '') ;;
+  testnet) [ "$(get NETWORK)" = devnet ] || die "INSTANCE=testnet is for NETWORK=devnet"
+           [ "$target" = native ] || die "INSTANCE=testnet (the testnet on main's machines) is for the native units: the Docker variant runs one network per machine" ;;
+  *) die "INSTANCE is empty or testnet" ;;
+esac
+alongside="$(get TESTNET_ALONGSIDE)"
+case "$alongside" in
+  ''|no) alongside=no ;;
+  yes) [ "$(get NETWORK)" = main ] && [ "$target" = native ] || die "TESTNET_ALONGSIDE=yes is for NETWORK=main, native: main's machines also run the testnet (INSTANCE=testnet)" ;;
+  *) die "TESTNET_ALONGSIDE is yes or no" ;;
+esac
+[ "$(get NETWORK)" != main ] || [ -z "$(get FAUCET_HOST)" ] || die "FAUCET_HOST: main has no faucet (its coins are not given away): leave it empty"
 # The Docker variant's Compose project (its containers', volumes' and network's prefix): "lataris" unless
 # the settings name another (the staging rehearsal does, so it never meets a real deployment's volumes).
 compose_project="$(get DOCKER_PROJECT)"; compose_project="${compose_project:-lataris}"
@@ -114,7 +154,7 @@ monitoring=$(( ${#mon4[@]} + ${#mon6[@]} ))
 sources ADMIN_SOURCES; adm4=("${src4[@]}"); adm6=("${src6[@]}")
 
 # --- Machines and roles. -------------------------------------------------------------------------
-all_roles=(seed1 seed2 seed3 explorer faucet pool website status)
+all_roles=(seed1 seed2 seed3 explorer faucet pool website status maker)
 declare -A role_machine=() machine_roles=()
 machine_order=()
 IFS=',' read -r -a items <<< "$(get MACHINES)"
@@ -127,24 +167,31 @@ for item in "${items[@]}"; do
     [ "$r" != docs ] || die "MACHINES: there is no docs role any more (the documentation lives in the public repository): remove it"
     [[ " ${all_roles[*]} " == *" $r "* ]] || die "MACHINES: unknown role $r (roles: ${all_roles[*]})"
     [ -z "${role_machine[$r]-}" ] || die "MACHINES: role $r is on two machines"
+    case "$r" in
+      faucet) [ "$(get NETWORK)" != main ] || die "MACHINES: no faucet on main (the faucet and the demo maker are testnet-only)"
+              need FAUCET_HOST "the faucet role is used" ;;
+      maker) [ "$(get NETWORK)" != main ] || die "MACHINES: no maker on main: the demo maker is testnet-only (docs/MAKER.md)"
+             need MAKER_HOST "the maker role is used" ;;
+      website|status) [ -z "$instance" ] || die "MACHINES: the $r role is not part of an instance: main's machines serve it" ;;
+    esac
     role_machine[$r]="$name"
   done
   machine_roles[$name]="${rs[*]}"
   machine_order+=("$name")
 done
-[ -n "${role_machine[status]-}" ] || die "MACHINES: the status role must be on a machine (it runs the monitoring)"
+[ -n "${role_machine[status]-}" ] || [ -n "$instance" ] || die "MACHINES: the status role must be on a machine (it runs the monitoring)"
 
 has_role() { [[ " ${machine_roles[$1]} " == *" $2 "* ]]; }
 role_host() {
   case "$1" in
     seed1) get SEED1_HOST ;; seed2) get SEED2_HOST ;; seed3) get SEED3_HOST ;;
     explorer) get EXPLORER_HOST ;; faucet) get FAUCET_HOST ;; pool) get POOL_HOST ;;
-    website) get WEBSITE_HOST ;; status) get STATUS_HOST ;;
+    website) get WEBSITE_HOST ;; status) get STATUS_HOST ;; maker) get MAKER_HOST ;;
   esac
 }
 machine_host() { local -a rs; read -r -a rs <<< "${machine_roles[$1]}"; role_host "${rs[0]}"; }
 machine_has_seed() { has_role "$1" seed1 || has_role "$1" seed2 || has_role "$1" seed3; }
-machine_has_node() { machine_has_seed "$1" || has_role "$1" explorer || has_role "$1" faucet || has_role "$1" pool; }
+machine_has_node() { machine_has_seed "$1" || has_role "$1" explorer || has_role "$1" faucet || has_role "$1" pool || has_role "$1" maker; }
 
 if [ ${#machines_wanted[@]} -eq 0 ]; then machines_wanted=("${machine_order[@]}"); fi
 for m in "${machines_wanted[@]}"; do [ -n "${machine_roles[$m]-}" ] || die "no machine named $m in MACHINES"; done
@@ -157,7 +204,9 @@ done
 export RPC_PORT="${port_base}32" P2P_PORT="${port_base}33" WALLET_PORT="${port_base}34"
 export EXPLORER_PORT="${port_base}35" METRICS_PORT="${port_base}36" FAUCET_PORT="${port_base}37"
 export POS_PORT="${port_base}38" POOL_PORT="${port_base}50" POOL_STATS_PORT="${port_base}51"
-export POOL_STATS_PROXY_PORT="${port_base}52"
+export POOL_STATS_PROXY_PORT="${port_base}52" MAKER_PORT="${port_base}55"
+# What the testnet instance listens on when it shares main's machines (devnet: base 474).
+TN_P2P_PORT=47433 TN_METRICS_PORT=47436 TN_POOL_PORT=47450
 if [ -n "$(get OPERATOR_CONTACT)" ]; then
   OPERATOR="$(get OPERATOR_NAME) <$(get OPERATOR_CONTACT)>"
 else
@@ -207,7 +256,9 @@ VARS=(MACHINE MACHINE_ROLES MACHINE_HOST DOMAIN NETWORK WEBSITE_HOST WWW_HOST EX
       WEBSITE_ROOT STATUS_ROOT EXPLORER_UPSTREAM FAUCET_UPSTREAM POOL_STATS_UPSTREAM
       NODE_EXPORTER_UPSTREAM NODE_METRICS_UPSTREAM PROMETHEUS_UPSTREAM ALERTMANAGER_UPSTREAM PROM_CONFIG_DIR
       MONITOR_SOURCES_SPACED METRICS_HANDLES NFT_MONITOR4 NFT_MONITOR6 NFT_ADMIN4 NFT_ADMIN6 NFT_SSH_RULES
-      NFT_ROLE_RULES NFT_FORWARD_POLICY
+      NFT_ROLE_RULES NFT_FORWARD_POLICY FAUCET_ALIASES SEED_REDIR MAKER_PORT MAKER_UPSTREAM MAKER_HOST MAKER_CONFIG_ETH
+      MAKER_NAME MAKER_RATE MAKER_LISTEN MAKER_DATA MAKER_PASSPHRASE_FILE MAKER_BITCOIND_RPC MAKER_BITCOIND_CRED
+      MAKER_NODE MAKER_NODE_CRED
       NFT_FORWARD_NOTE NODE_P2P_SETTINGS NODE_ADDNODE PROBE_TARGETS PROM_REMOTE_JOBS AM_OPERATOR_CONFIG)
 # shellcheck disable=SC2016 # envsubst's list of names: "${NAME}" literally
 shell_format="$(printf '${%s} ' "${VARS[@]}")"
@@ -218,11 +269,38 @@ render() {
   [ -f "$src" ] || die "no template $src"
   mkdir -p "$(dirname "$dest")"
   envsubst "$shell_format" < "$src" > "$dest"
+  # The network's own names (below, xf): a testnet instance's comments and paths name its own units and directories.
+  xf < "$dest" > "$dest.xf" && mv "$dest.xf" "$dest"
   if grep -nE '\$\{[A-Z_][A-Z0-9_]*\}' "$dest" >&2; then die "$1: a variable above is not in render.sh's list"; fi
 }
 
+# --- Names: the plain ones are the kit's; an instance's carry "-testnet". ------------------------------
+# xf: the kit's unit files, scripts and system users as this deployment names them: the network's own flag
+# (the files say devnet) and, for the testnet sharing main's machines, names of their own, so that nothing
+# of main's is touched (units, users, /etc, /var/lib, /var/backups, /srv). check.sh holds the result to
+# "no plain name left": every `lataris` in an instance's files is one of the shared programs' or a URL.
+xf() {
+  local -a e=()
+  e+=(-e "s#--network=devnet#--network=$net_flag#g" -e "s#--network devnet#--network $net_flag#g" -e "s#devnet network#$net_flag network#g")
+  if [ "$(get NETWORK)" = main ]; then e+=(-e 's#Lataris testnet#Lataris main#g'); fi
+  if [ -n "$instance" ]; then
+    e+=(-e 's#/etc/lataris\b#/etc/lataris-testnet#g' -e 's#/var/lib/lataris#/var/lib/lataris-testnet#g'
+        -e 's#/var/backups/lataris#/var/backups/lataris-testnet#g' -e 's#/srv/lataris\b#/srv/lataris-testnet#g'
+        -e 's#/root/lataris-faucet-recovery#/root/lataris-testnet-faucet-recovery#g'
+        -e 's#\blataris-(node|explorer|walletd|faucet|miner|pool-payouts|pool|snapshot|region-refresh|region|take-faucet-words|backup-secrets|restore|maker|bitcoind)\b#lataris-testnet-\1#g'
+        -e 's#^(User|Group|StateDirectory)=lataris$#\1=lataris-testnet#' -e 's#^u lataris #u lataris-testnet #'
+        -e 's#root:lataris([^-A-Za-z0-9_]|$)#root:lataris-testnet\1#g')
+  fi
+  sed -E "${e[@]}"
+}
+# install_xf SRC DEST MODE: SRC through xf.
+install_xf() { mkdir -p "$(dirname "$2")"; xf < "$1" > "$2"; chmod "$3" "$2"; }
+
+# The seeds every node keeps connected, by name: the seed roles this file lists; when it lists none (a testnet
+# on servers of its own: the seeds are main's, the same three names), all three.
 seed_hosts=()
 for s in seed1 seed2 seed3; do [ -z "${role_machine[$s]-}" ] || seed_hosts+=("$(role_host "$s")"); done
+if [ ${#seed_hosts[@]} -eq 0 ]; then seed_hosts=("$(get SEED1_HOST)" "$(get SEED2_HOST)" "$(get SEED3_HOST)"); fi
 
 # node_toml MACHINE seed|node DEST: latarisd's settings. Both keep the seeds connected (addnode, by
 # name: every name must resolve when the node starts, so the DNS records come first); a seed leaves
@@ -258,6 +336,12 @@ blockfilterindex = true"
 nolisten = true
 blockfilterindex = true"
   fi
+  # The staging rehearsal (ACME_CA=internal) never looks up the real seeds: on main's parameters it would
+  # reach main's real peers once they exist.
+  if [ "$(get ACME_CA)" = internal ]; then
+    NODE_P2P_SETTINGS+=$'\n# The rehearsal looks up no DNS seed and has no fixed seed (render.sh: ACME_CA=internal).\nnoseeds = true'
+    export NODE_P2P_SETTINGS
+  fi
   render lataris/node.toml "$dest"
 }
 
@@ -280,10 +364,21 @@ render_machine() {
     echo "METRICS=$([ "$monitoring" -gt 0 ] && echo yes || echo no)"
     echo "ACME_CA=$(get ACME_CA)"
     echo "MINER_THREADS=$(get MINER_THREADS)"
+    echo "INSTANCE=$instance"
+    echo "NET_FLAG=$net_flag"
+    echo "MAKER_HOST=$(get MAKER_HOST)"
+    echo "MAKER_BITCOIND_URL=$(get MAKER_BITCOIND_URL)"
+    echo "MAKER_BITCOIND_SHA256=$(get MAKER_BITCOIND_SHA256)"
     echo "ALERT_SMTP_USER=$(get ALERT_SMTP_USER)"
   } > "$dir/machine.env"
 
   if has_role "$m" pool; then need POOL_ADDRESS "the pool's payout address, needed by machine $m"; fi
+  if has_role "$m" maker && [ "$target" = native ]; then
+    need MAKER_BITCOIND_URL "the Bitcoin Core release the demo maker's signet node is installed from, needed by machine $m"
+    need MAKER_BITCOIND_SHA256 "its SHA-256, read from Bitcoin Core's signed SHA256SUMS, needed by machine $m"
+    [[ "$(get MAKER_BITCOIND_URL)" =~ ^https://[^[:space:]\"]+\.tar\.gz$ ]] || die "MAKER_BITCOIND_URL is an https:// .tar.gz address"
+    [[ "$(get MAKER_BITCOIND_SHA256)" =~ ^[0-9a-f]{64}$ ]] || die "MAKER_BITCOIND_SHA256 is 64 lower-case hex digits"
+  fi
 
   # Where things are, by target.
   local node_svc=node
@@ -302,6 +397,11 @@ LTR_EXPLORER_REGION_DB=/var/lib/lataris-region/country.mmdb"
     export ALERTMANAGER_UPSTREAM=127.0.0.1:9093 PROM_CONFIG_DIR=/etc/prometheus
     export TRUSTED_PROXIES="127.0.0.1,::1" NFT_FORWARD_POLICY=drop
     export NFT_FORWARD_NOTE="Nothing is routed through this machine."
+    if [ -n "$instance" ]; then
+      for v in WEBSITE_ROOT STATUS_ROOT WALLET_ROOT EXPLORER_WALLET_SETTINGS; do
+        export "$v=$(xf <<< "${!v}")"
+      done
+    fi
   else
     export WEBSITE_ROOT=/srv/website STATUS_ROOT=/srv/status WALLET_ROOT=/srv/wallet
     export EXPLORER_WALLET_SETTINGS="# The wallet service for web wallets (docs/EXPLORER.md): broadcasting with a node credential of role wallet
@@ -321,50 +421,83 @@ LTR_EXPLORER_REGION_DB=/region/country.mmdb"
     export NFT_FORWARD_NOTE="Docker routes to its containers through here and keeps its own rules: not filtered here."
     [ -n "$(get DOCKER_CADDY_IP)" ] || die "DOCKER_CADDY_IP is empty"
   fi
+  export MAKER_UPSTREAM="127.0.0.1:$MAKER_PORT"
+  [ "$target" = native ] || MAKER_UPSTREAM="maker:$MAKER_PORT"
+  export MAKER_UPSTREAM
+  FAUCET_ALIASES=""; [ -z "$(get FAUCET_ALIAS_HOST)" ] || FAUCET_ALIASES=", $(get FAUCET_ALIAS_HOST)"
+  export FAUCET_ALIASES
+  # A seed's own name: a link to the website's page for this network (the testnet's page, or the home page).
+  if [ "$(get NETWORK)" = main ]; then SEED_REDIR="https://$(get WEBSITE_HOST)/"; else SEED_REDIR="https://$(get WEBSITE_HOST)/testnet"; fi
+  export SEED_REDIR
 
-  # Caddy: the global part, then each role's site, then the metrics site.
-  render caddy/Caddyfile "$dir/etc/caddy/Caddyfile"
+  # Caddy: the global part, then each role's site, then the metrics site. A testnet instance on main's
+  # machines adds its sites to main's Caddy by a file of its own (conf.d), without the global part, the
+  # seeds' names (main's) or the metrics site (main's, which serves both nodes' metrics).
+  local cf="$dir/etc/caddy/Caddyfile"
+  if [ -n "$instance" ]; then
+    cf="$dir/etc/caddy/conf.d/lataris-testnet.caddy"; mkdir -p "$(dirname "$cf")"
+    printf '# The testnet'"'"'s sites on machine "%s" (roles: %s), rendered by contrib/deploy/render.sh; main'"'"'s Caddyfile imports\n# this directory. Edits made here are overwritten.\n' "$m" "$MACHINE_ROLES" > "$cf"
+  else
+    render caddy/Caddyfile "$cf"
+  fi
   local -a rs; read -r -a rs <<< "$roles_list"
   for r in "${rs[@]}"; do
     case "$r" in
-      seed1|seed2|seed3) export SEED_HOST; SEED_HOST="$(role_host "$r")"; render caddy/sites/seed.caddy "$dir/site.tmp" ;;
+      seed1|seed2|seed3) [ -z "$instance" ] || continue
+                         export SEED_HOST; SEED_HOST="$(role_host "$r")"; render caddy/sites/seed.caddy "$dir/site.tmp" ;;
       *) render "caddy/sites/$r.caddy" "$dir/site.tmp" ;;
     esac
-    cat "$dir/site.tmp" >> "$dir/etc/caddy/Caddyfile"; rm -f "$dir/site.tmp"
+    cat "$dir/site.tmp" >> "$cf"; rm -f "$dir/site.tmp"
     # The explorer machine also serves the web wallet: its page, and the wallet service on its own origin.
     if [ "$r" = explorer ]; then
       render caddy/sites/wallet.caddy "$dir/site.tmp"
-      cat "$dir/site.tmp" >> "$dir/etc/caddy/Caddyfile"; rm -f "$dir/site.tmp"
+      cat "$dir/site.tmp" >> "$cf"; rm -f "$dir/site.tmp"
     fi
   done
   if [ -n "$(get EXTRA_CADDY)" ]; then
     [ -f "$here/$(get EXTRA_CADDY)" ] || die "EXTRA_CADDY: no file $here/$(get EXTRA_CADDY)"
-    { echo; envsubst "$shell_format" < "$here/$(get EXTRA_CADDY)"; } >> "$dir/etc/caddy/Caddyfile"
+    { echo; envsubst "$shell_format" < "$here/$(get EXTRA_CADDY)"; } >> "$cf"
   fi
-  if [ "$monitoring" -gt 0 ] && ! has_role "$m" status; then
+  if [ -z "$instance" ] && [ "$monitoring" -gt 0 ] && ! has_role "$m" status; then
     METRICS_HANDLES=""
     if machine_has_node "$m"; then
       METRICS_HANDLES+=$'\t\thandle /latarisd {\n\t\t\trewrite * /metrics\n\t\t\treverse_proxy '"$NODE_METRICS_UPSTREAM"$'\n\t\t}\n'
+    fi
+    if [ "$alongside" = yes ] && machine_has_seed "$m"; then
+      METRICS_HANDLES+=$'\t\thandle /latarisd-testnet {\n\t\t\trewrite * /metrics\n\t\t\treverse_proxy 127.0.0.1:'"$TN_METRICS_PORT"$'\n\t\t}\n'
     fi
     if has_role "$m" pool; then
       METRICS_HANDLES+=$'\t\thandle /pool {\n\t\t\trewrite * /metrics\n\t\t\treverse_proxy '"$POOL_STATS_UPSTREAM"$' {\n\t\t\t\theader_up Host localhost\n\t\t\t}\n\t\t}\n'
     fi
     export METRICS_HANDLES="${METRICS_HANDLES%$'\n'}"
     render caddy/sites/metrics.caddy "$dir/site.tmp"
-    cat "$dir/site.tmp" >> "$dir/etc/caddy/Caddyfile"; rm -f "$dir/site.tmp"
+    cat "$dir/site.tmp" >> "$cf"; rm -f "$dir/site.tmp"
+  fi
+  # Main's Caddy reads the testnet instance's sites, when there are any (provision.sh keeps the directory).
+  if [ -z "$instance" ] && [ "$target" = native ]; then
+    printf '\n# The testnet'"'"'s sites, when it shares this machine (contrib/deploy/README.md, "Both networks on the same machines").\nimport /etc/caddy/conf.d/*.caddy\n' >> "$cf"
   fi
 
   # Firewall: SSH, Caddy and metrics for all; P2P on seeds; the pool's miner port.
-  local rules=""
-  if machine_has_seed "$m"; then
-    rules+=$'\t\t# P2P for every node of the testnet (latarisd listens publicly on seeds only).\n\t\ttcp dport '"$P2P_PORT"$' ct state new jump limit_new\n'
+  # A testnet instance has no firewall of its own: main's opens its ports (TESTNET_ALONGSIDE=yes there).
+  if [ -z "$instance" ]; then
+    local rules=""
+    if machine_has_seed "$m"; then
+      rules+=$'\t\t# P2P for every node of this network (latarisd listens publicly on seeds only).\n\t\ttcp dport '"$P2P_PORT"$' ct state new jump limit_new\n'
+      if [ "$alongside" = yes ]; then
+        rules+=$'\t\t# The testnet node on the same machine (INSTANCE=testnet).\n\t\ttcp dport '"$TN_P2P_PORT"$' ct state new jump limit_new\n'
+      fi
+    fi
+    if has_role "$m" pool; then
+      rules+=$'\t\t# The pool protocol for miners: plain TCP, no TLS (docs/POOL.md §10).\n\t\ttcp dport '"$POOL_PORT"$' ct state new jump limit_new\n'
+      if [ "$alongside" = yes ]; then
+        rules+=$'\t\t# The testnet pool on the same machine.\n\t\ttcp dport '"$TN_POOL_PORT"$' ct state new jump limit_new\n'
+      fi
+    fi
+    [ -n "$rules" ] || rules=$'\t\t# (no port of its own)\n'
+    export NFT_ROLE_RULES="${rules%$'\n'}"
+    render nftables.conf "$dir/etc/nftables.conf"
   fi
-  if has_role "$m" pool; then
-    rules+=$'\t\t# The pool protocol for miners: plain TCP, no TLS (docs/POOL.md §10).\n\t\ttcp dport '"$POOL_PORT"$' ct state new jump limit_new\n'
-  fi
-  [ -n "$rules" ] || rules=$'\t\t# (no port of its own)\n'
-  export NFT_ROLE_RULES="${rules%$'\n'}"
-  render nftables.conf "$dir/etc/nftables.conf"
 
   # latarisd, where a role needs a node. Natively a machine runs one node: a seed's if it has a seed
   # role. The Docker variant runs the seed and the services' node as two containers, each with its own.
@@ -383,6 +516,8 @@ LTR_EXPLORER_REGION_DB=/region/country.mmdb"
   if has_role "$m" explorer; then render lataris/explorer.env "$dir/etc/lataris/explorer.env"; fi
   if has_role "$m" faucet; then render lataris/faucet.env "$dir/etc/lataris/faucet.env"; fi
   if has_role "$m" pool; then render lataris/pool.env "$dir/etc/lataris/pool.env"; fi
+  if has_role "$m" maker; then render_maker "$m" "$dir"; fi
+  if [ "$target" = native ]; then render_native_files "$dir"; fi
 
   if has_role "$m" status; then render_status "$m" "$dir"; fi
 
@@ -399,26 +534,130 @@ LTR_EXPLORER_REGION_DB=/region/country.mmdb"
       echo "COMPOSE_PROFILES=$(IFS=,; echo "${profiles[*]}")"
       echo "LTR_RENDERED=$(cd "$dir" && pwd)"
       echo "LTR_SECRETS_DIR=$(get DOCKER_SECRETS_DIR)"
+      # The web wallet's build: main's core and page, or the testnet's (Dockerfile, WALLET_NETWORK).
+      echo "WALLET_NETWORK=$([ "$(get NETWORK)" = main ] && echo main || echo testnet)"
       for k in NETWORK RPC_PORT P2P_PORT WALLET_PORT EXPLORER_PORT METRICS_PORT FAUCET_PORT POS_PORT POOL_PORT \
                POOL_STATS_PORT POOL_STATS_PROXY_PORT DOCKER_SUBNET DOCKER_CADDY_IP WEBSITE_HOST WWW_HOST \
                EXPLORER_HOST FAUCET_HOST STATUS_HOST POOL_HOST POOL_FEE_BPS MINER_THREADS; do
-        echo "$k=${!k}"
+        echo "$k=${!k-}"
       done
     } > "$dir/compose.env"
   fi
   echo "rendered $m ($target): ${MACHINE_ROLES} -> $dir"
 }
 
+# render_maker MACHINE DIR: the demo maker's settings (docs/MAKER.md). Testnet and regtest only.
+render_maker() {
+  local m="$1" dir="$2" eth="" rpc=() u list
+  [ "$(get NETWORK)" != main ] || die "the demo maker is testnet-only"
+  if [ "$target" = docker ] && [ "$(get NETWORK)" != regtest ]; then
+    die "the demo maker's Docker form is the staging rehearsal's (regtest); a real one runs natively"
+  fi
+  export MAKER_NAME="Lataris demo maker" MAKER_RATE; MAKER_RATE="$(get MAKER_RATE_SATS_PER_LTR)"; MAKER_RATE="${MAKER_RATE:-1000}"
+  [[ "$MAKER_RATE" =~ ^[1-9][0-9]*$ ]] || die "MAKER_RATE_SATS_PER_LTR is a whole number of satoshis per LTR"
+  if [ "$target" = native ]; then
+    # Credentials systemd hands the unit (LoadCredential, lataris-maker.service); the Bitcoin node on signet.
+    export MAKER_LISTEN="127.0.0.1:$MAKER_PORT" MAKER_DATA=/var/lib/lataris-maker MAKER_NODE=127.0.0.1
+    export MAKER_PASSPHRASE_FILE=/run/credentials/lataris-maker.service/passphrase
+    export MAKER_BITCOIND_RPC=http://127.0.0.1:38332 MAKER_BITCOIND_CRED=/run/credentials/lataris-maker.service/bitcoind-rpc
+    export MAKER_NODE_CRED=/run/credentials/lataris-maker.service/node-rpc
+    if [ -n "$instance" ]; then
+      for u in MAKER_DATA MAKER_PASSPHRASE_FILE MAKER_BITCOIND_CRED MAKER_NODE_CRED; do export "$u=$(xf <<< "${!u}")"; done
+    fi
+  else
+    export MAKER_LISTEN="0.0.0.0:$MAKER_PORT" MAKER_DATA=/data MAKER_NODE=node
+    export MAKER_PASSPHRASE_FILE=/run/secrets/maker-passphrase MAKER_BITCOIND_RPC=http://bitcoind:18443
+    export MAKER_BITCOIND_CRED=/btc/regtest/.cookie MAKER_NODE_CRED=/run/secrets/node-rpc
+  fi
+  if [ -n "$(get MAKER_SWAPLOCK_ADDRESS)" ]; then
+    # The Ethereum side: Sepolia, through independent public operators that must agree, and the SwapLock the
+    # release pins (crates/ltr-swap/src/eth/release.rs). Without an address the Ethereum pairs stay closed.
+    [ "$(get NETWORK)" = devnet ] || die "MAKER_SWAPLOCK_ADDRESS: the Ethereum side runs on Sepolia, with the testnet"
+    [[ "$(get MAKER_SWAPLOCK_ADDRESS)" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "MAKER_SWAPLOCK_ADDRESS is 0x and 40 hex digits"
+    [[ "$(get MAKER_SWAPLOCK_CODE_HASH)" =~ ^0x[0-9a-f]{64}$ ]] || die "MAKER_SWAPLOCK_CODE_HASH is 0x and 64 lower-case hex digits"
+    [[ "$(get MAKER_SWAPLOCK_FROM_BLOCK)" =~ ^[1-9][0-9]*$ ]] || die "MAKER_SWAPLOCK_FROM_BLOCK is the deployment's block (the deploy script prints it)"
+    IFS=',' read -r -a list <<< "$(get MAKER_ETH_RPC)"
+    [ ${#list[@]} -ge 2 ] || die "MAKER_ETH_RPC: at least two independent Sepolia operators, comma-separated"
+    for u in "${list[@]}"; do [[ "$u" =~ ^https://[^[:space:]\"]+$ ]] || die "MAKER_ETH_RPC: $u is not an https:// address"; rpc+=("\"$u\""); done
+    eth="
+[ethereum]
+rpc = [$(joined "${rpc[@]}")]
+chain_id = 11155111
+contract = \"$(get MAKER_SWAPLOCK_ADDRESS)\"
+code_hash = \"$(get MAKER_SWAPLOCK_CODE_HASH)\"
+usdc = \"0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238\"
+from_block = $(get MAKER_SWAPLOCK_FROM_BLOCK)
+
+[evm_pair.sell_ltr_for_eth]
+rate_source = \"fixed:1000000000000000\"
+spread_bps = 100
+min = \"100000000\"
+max = \"10000000000\"
+
+[evm_pair.sell_eth_for_ltr]
+rate_source = \"fixed:1000000000000000\"
+spread_bps = 100
+min = \"1000000000000000\"
+max = \"1000000000000000000\"
+
+[evm_pair.sell_ltr_for_usdc]
+rate_source = \"fixed:250000\"
+spread_bps = 100
+min = \"100000000\"
+max = \"10000000000\"
+
+[evm_pair.sell_usdc_for_ltr]
+rate_source = \"fixed:250000\"
+spread_bps = 100
+min = \"1000000\"
+max = \"1000000000\"
+
+[evm_risk]
+max_locked_eth = \"2000000000000000000\"
+max_locked_usdc = \"10000000000\"
+daily_cap_eth = \"5000000000000000000\"
+daily_cap_usdc = \"50000000000\"
+eth_gas_reserve = \"50000000000000000\""
+  fi
+  export MAKER_CONFIG_ETH="$eth"
+  render lataris/maker.toml "$dir/etc/lataris/maker.toml"
+}
+
+# render_native_files DIR: the kit's units, system users and scripts as this deployment names them (xf),
+# in the tree provision.sh installs from.
+render_native_files() {
+  local dir="$1" f n sysu="lataris${instance:+-$instance}.conf"
+  for f in "$here"/systemd/lataris-*.service "$here"/systemd/lataris-*.timer; do
+    # Main has no faucet, miner or maker: their units are not rendered.
+    if [ "$(get NETWORK)" = main ]; then case "$f" in */lataris-faucet.* | */lataris-walletd.* | */lataris-miner.* | */lataris-maker.* | */lataris-bitcoind.*) continue ;; esac; fi
+    n="$(basename "$f" | xf)"
+    install_xf "$f" "$dir/etc/systemd/system/$n" 0644
+  done
+  # The maker's and its Bitcoin node's users exist on the testnet only.
+  if [ "$(get NETWORK)" = main ]; then grep -vE '^u lataris-(maker|bitcoind|faucet) ' "$here/systemd/lataris.sysusers.conf" > "$dir/sysusers.tmp"
+  else cp "$here/systemd/lataris.sysusers.conf" "$dir/sysusers.tmp"; fi
+  # The status page's and the region hint's users are main's (the instance has no status role).
+  if [ -n "$instance" ]; then grep -v '^u lataris-status ' "$dir/sysusers.tmp" > "$dir/sysusers.tmp2"; mv "$dir/sysusers.tmp2" "$dir/sysusers.tmp"; fi
+  install_xf "$dir/sysusers.tmp" "$dir/etc/sysusers.d/$sysu" 0644; rm -f "$dir/sysusers.tmp"
+  local scripts=(backup/snapshot.sh:lataris-snapshot backup/restore.sh:lataris-restore region/region-refresh.sh:lataris-region-refresh)
+  [ "$(get NETWORK)" = main ] || scripts+=(backup/secrets.sh:lataris-backup-secrets take-faucet-words.sh:lataris-take-faucet-words)
+  for f in "${scripts[@]}"; do
+    n="$(printf '%s' "${f#*:}" | xf)"
+    install_xf "$here/${f%%:*}" "$dir/usr/local/sbin/$n" 0755
+  done
+}
+
 # The status machine: the probe's targets, Prometheus' jobs, Alertmanager.
 render_status() {
   local m="$1" dir="$2" targets=() r h jobs="" om oh node_targets="" lat_targets="" pool_targets=""
-  for r in website explorer faucet pool seed1 seed2 seed3; do
+  for r in website explorer faucet maker pool seed1 seed2 seed3; do
     [ -n "${role_machine[$r]-}" ] || continue
     h="$(role_host "$r")"
     case "$r" in
       website) targets+=("{\"name\": \"Website\", \"kind\": \"http\", \"url\": \"https://$h/\"}") ;;
       explorer) targets+=("{\"name\": \"Explorer\", \"kind\": \"explorer\", \"url\": \"https://$h\"}"); targets+=("{\"name\": \"Web wallet\", \"kind\": \"http\", \"url\": \"https://$(get WALLET_HOST)/\"}") ;;
       faucet) targets+=("{\"name\": \"Faucet\", \"kind\": \"faucet\", \"url\": \"https://$h\"}") ;;
+      maker) targets+=("{\"name\": \"Swap maker\", \"kind\": \"http\", \"url\": \"https://$h/v1/info\"}") ;;
       pool) targets+=("{\"name\": \"Mining pool\", \"kind\": \"pool\", \"url\": \"https://$h\"}") ;;
       seed*) targets+=("{\"name\": \"Seed node ${r#seed}\", \"kind\": \"tcp\", \"url\": \"tcp://$h:$P2P_PORT\"}") ;;
     esac
@@ -439,6 +678,13 @@ render_status() {
     if has_role "$om" pool; then pool_targets+="      - targets: [\"$oh:9443\"]
         labels: { machine: \"$om\" }
 "; fi
+  done
+  local tn_targets=""
+  for om in "${machine_order[@]}"; do
+    if [ "$om" = "$m" ] || [ "$alongside" != yes ] || ! machine_has_seed "$om"; then continue; fi
+    tn_targets+="      - targets: [\"$(machine_host "$om"):9443\"]
+        labels: { machine: \"$om\", network: \"testnet\" }
+"
   done
   local auth="    scheme: https
     basic_auth:
@@ -465,6 +711,14 @@ $auth
     static_configs:
 ${lat_targets%$'\n'}
 "
+    [ -z "$tn_targets" ] || jobs+="
+  # The testnet's nodes on main's seed machines (TESTNET_ALONGSIDE=yes).
+  - job_name: latarisd-testnet
+    metrics_path: /latarisd-testnet
+$auth
+    static_configs:
+${tn_targets%$'\n'}
+"
     [ -z "$pool_targets" ] || jobs+="
   - job_name: pool
     metrics_path: /pool
@@ -483,6 +737,13 @@ ${pool_targets%$'\n'}
     static_configs:
       - targets: [\"$NODE_METRICS_UPSTREAM\"]
         labels: { machine: \"$m\" }"
+  fi
+  if [ "$alongside" = yes ] && machine_has_seed "$m"; then
+    jobs+="
+  - job_name: latarisd-testnet-local
+    static_configs:
+      - targets: [\"127.0.0.1:$TN_METRICS_PORT\"]
+        labels: { machine: \"$m\", network: \"testnet\" }"
   fi
   export PROM_REMOTE_JOBS="${jobs%$'\n'}"
   render prometheus/prometheus.yml "$dir/etc/prometheus/prometheus.yml"

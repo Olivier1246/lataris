@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { expectGuarded, guardContext } from "./aria-guard";
-import { FILES, downloadUrl, SHA256SUMS_URL, VERSION } from "../src/release";
+import { ANDROID_SUMS_URL, FILES, downloadUrl, SHA256SUMS_URL, VERSION } from "../src/release";
 import { WEB_WALLET_URL } from "../src/links";
 import { VISITORS, type Visitor, visitAs } from "./visitor";
 
@@ -34,10 +34,10 @@ async function firstShown(page: Page, selector: string): Promise<string | null> 
   }, selector);
 }
 
-const DOORS = { windows: "windows", mac: "macos", linux: "linux" } as const;
-const FIRST_FILE = { windows: "windowsInstaller", mac: "macArm", linux: "linuxDeb" } as const;
+const DOORS = { windows: "windows", mac: "macos", linux: "linux", android: "android" } as const;
+const FIRST_FILE = { windows: "windowsInstaller", mac: "macArm", linux: "linuxDeb", android: "androidArm64" } as const;
 
-for (const os of ["windows", "mac", "linux"] as const) {
+for (const os of ["windows", "mac", "linux", "android"] as const) {
   test(`Download: a ${os} visitor's door is marked, its first file is the one key tag, its steps come first`, async ({ page }) => {
     await visitAs(page, VISITORS[os]);
     await page.goto("/download");
@@ -66,7 +66,7 @@ test("Download: every link is a direct file of the release, SHA256SUMS included"
   await visitAs(page, VISITORS.linux);
   await page.goto("/download");
   const hrefs = await page.getByRole("main").locator("a[href*='/releases/download/']").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
-  expect(new Set(hrefs)).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL]));
+  expect(new Set(hrefs)).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, ANDROID_SUMS_URL]));
   for (const h of hrefs) {
     expect(h).toMatch(
       new RegExp(`^https://github\\.com/lataris-network/lataris/releases/download/v${VERSION.replaceAll(".", "\\.")}/(Lataris_|lataris-|SHA256SUMS)`),
@@ -78,8 +78,8 @@ test("Download: every link is a direct file of the release, SHA256SUMS included"
   );
 });
 
-test("Download: a phone is pointed to the web wallet, and no door is marked or offered a key tag", async ({ page }) => {
-  await visitAs(page, VISITORS.android);
+test("Download: another phone is pointed to the web wallet, and no door is marked or offered a key tag", async ({ page }) => {
+  await visitAs(page, VISITORS.iphone);
   await page.goto("/download");
   const main = page.getByRole("main");
   const offer = main.locator(".phone-offer");
@@ -88,7 +88,29 @@ test("Download: a phone is pointed to the web wallet, and no door is marked or o
   await expect(offer.getByRole("link", { name: "Open the web wallet" })).toHaveAttribute("href", WEB_WALLET_URL);
   await expect(main.locator(".locker-here")).toHaveCount(0);
   await expect(main.locator(".button-primary")).toHaveCount(1);
-  await expect(main.getByText(/android/i)).toHaveCount(0);
+  await expect(main.getByText(/\bios\b|iphone|ipad/i)).toHaveCount(0);
+  await accessible(page);
+  await fitsWidth(page);
+});
+
+test("Download: an Android visitor gets the Android door first, the APK as the key tag, the browser wallet as the other way and no phone plate", async ({
+  page,
+}) => {
+  await visitAs(page, VISITORS.android);
+  await page.goto("/download");
+  const main = page.getByRole("main");
+  await expect(main.locator(".phone-offer")).toHaveCount(0);
+  const door = main.locator("section#android");
+  await expect(door).toHaveClass(/locker-here/);
+  await expect(door.getByRole("link", { name: "Download for Android" })).toHaveAttribute("href", downloadUrl("androidArm64"));
+  await expect(door.getByRole("link", { name: "For emulators and Chromebooks: the x86_64 file" })).toHaveAttribute("href", downloadUrl("androidX86_64"));
+  await expect(door.getByRole("link", { name: "wallet in your browser" })).toHaveAttribute("href", WEB_WALLET_URL);
+  // The sideload steps are the visitor's own first run.
+  const steps = main.locator("#first-run .firstrun-os.is-here");
+  await expect(steps).toHaveAttribute("data-os", "android");
+  await expect(steps).toContainText("Allow from this source");
+  await expect(steps).toContainText("Install unknown apps");
+  await expect(main.locator("#check .cmd.is-here")).toContainText("sha256sum -c --ignore-missing SHA256SUMS.android");
   await accessible(page);
   await fitsWidth(page);
 });
@@ -127,7 +149,8 @@ test("Download: screenshots for review", async ({ page }, info) => {
     ["windows", VISITORS.windows],
     ["mac", VISITORS.mac],
     ["linux", VISITORS.linux],
-    ["phone", VISITORS.android],
+    ["android", VISITORS.android],
+    ["phone", VISITORS.iphone],
   ];
   for (const [name, visitor] of kinds) {
     await visitAs(page, visitor);

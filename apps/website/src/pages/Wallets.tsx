@@ -1,5 +1,6 @@
 import { Block, DesktopDownload, More, Page, Section } from "../components";
 import { WALLET_DEFAULT_MAX_FEE_RATE } from "../economics";
+import { SWAP } from "../facts";
 import { useI18n } from "../i18n/use";
 
 export function WalletsPage() {
@@ -18,6 +19,16 @@ export function WalletsPage() {
           <li>{x.t("wallets.web.li5")}</li>
           <li>{x.t("wallets.web.li6")}</li>
         </ul>
+      </Section>
+
+      <Section id="swaps" title={x.t("wallets.swaps.title")}>
+        <p>{x.t("wallets.swaps.p1")}</p>
+        <ul>
+          <li>{x.t("wallets.swaps.li1", { seconds: x.n(SWAP.quoteSeconds) })}</li>
+          <li>{x.t("wallets.swaps.li2")}</li>
+          <li>{x.t("wallets.swaps.li3")}</li>
+        </ul>
+        <More doc="swaps">{x.t("wallets.swaps.more")}</More>
       </Section>
 
       <Section id="requests" title={x.t("wallets.requests.title")}>
@@ -54,8 +65,8 @@ export function WalletsPage() {
 
       <Section id="cli" title={x.t("wallets.cli.title")}>
         <p>{x.rich("wallets.cli.p1")}</p>
-        <Block wide>{`target/release/ltr-walletd --network testnet &
-wcli() { target/release/ltr-wallet-cli --network testnet call --rpcwait 30 "$@"; }
+        <Block wide>{`target/release/ltr-walletd &
+wcli() { target/release/ltr-wallet-cli call --rpcwait 30 "$@"; }
 wcli createwallet -      # ${x.t("wallets.cli.create_note")}
 wcli getnewaddress
 wcli getbalances`}</Block>

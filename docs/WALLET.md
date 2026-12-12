@@ -1161,11 +1161,16 @@ same in every language, the shared components of `apps/ui-kit` (loading and copy
 English, and the health findings and notices of `ltr-walletd` are matched by their English opening words (`health.ts`).
 
 ## The browser wallet
-`wallet.lataris.com` is this web wallet built with `VITE_WALLET_BACKEND=browser` (`apps/wallet-web/dist-browser`,
-after `scripts/build-wallet-wasm.sh`). It runs on the public test network only: the core is built for
-`devnet` (`crates/ltr-wallet-web`, `NETWORK`), has no argument that chooses another, and refuses a vault, a
-wallet file or a wallet service of any other network; a release core is refused if it was built with the
-end-to-end tests' `test-net` feature.
+The browser wallet is this web wallet built with `VITE_WALLET_BACKEND=browser`, once per network:
+`wallet.lataris.com` is main's (`VITE_WALLET_NETWORK=main`, `apps/wallet-web/dist-browser-main`, after
+`scripts/build-wallet-wasm.sh --network main`) and `testnet-wallet.lataris.com` the testnet's
+(`apps/wallet-web/dist-browser`, after `scripts/build-wallet-wasm.sh`). Each core is built for one network
+(`crates/ltr-wallet-web`, `NETWORK`: the `main` feature, or `devnet` without it), has no argument that chooses
+another, and refuses a vault, a wallet file or a wallet service of any other network; the build refuses a core of
+the other network, and a release core built with the end-to-end tests' `test-net` feature. On main a wallet
+service of another network is a misconfigured site: the wallet stays open and shows the service as unavailable
+(the testnet's build treats it as a reset test network). Only the testnet's build offers the faucet and test
+coins.
 
 **Where the keys are.** The wallet core (`ltr-wallet` with `ltr-wallet-api`'s method bodies, as WebAssembly)
 runs in a dedicated Web Worker. The page sends it operations and wallet calls (`src/backend/protocol.ts`) and

@@ -42,6 +42,7 @@ use crate::chain::{ChainId, TipView, agree_tips};
 use crate::clock::Clock;
 use crate::error::{Result, SwapError};
 use crate::keys::SwapKeys;
+use crate::lataris::bump::{Ctx, LtrTxKind, Outcome};
 use crate::lataris::{
     BuiltLeaf, LatarisChain, LeafSpec, LeafSpendPlan, LtrOutPoint, TreeRules, sign_tree,
 };
@@ -502,17 +503,116 @@ impl Engine {
         Ok(x.filter(|x| sha256(x).to_bytes() == terms.hash_lock))
     }
 
-    /// Whether `lock` has been spent by a transaction other than `ours`.
-    fn spent_by_other(&self, lock: &LockOutPoint, ours: Option<&RawTx>) -> Result<bool> {
+    /// Whether `lock` has been spent by a transaction other than `ours` (or any version of a
+    /// Lataris claim or refund of `rec`: an earlier one may be mined instead of its replacement).
+    fn spent_by_other(
+        &self,
+        rec: &SwapRecord,
+        lock: &LockOutPoint,
+        ours: Option<&RawTx>,
+    ) -> Result<bool> {
         let ours = ours.map(RawTx::txid).transpose()?;
         let spender = match lock {
             LockOutPoint::Bitcoin { outpoint } => self.btc.find_spend(outpoint)?.map(|t| t.txid()),
             LockOutPoint::Lataris { outpoint } => self.ltr.find_spend(outpoint)?.map(|s| s.txid),
         };
-        Ok(spender.is_some_and(|s| Some(s) != ours))
+        Ok(spender.is_some_and(|s| Some(s) != ours && !rec.ltr_fees.is_ours(&s)))
     }
 
-    /// A signed spend of this wallet's `leaf` of the swap tree.
+    /// Follow the Lataris transaction `raw` this wallet just built, to be stored and sent next
+    /// ([`crate::lataris::bump`]): `amount` is what it moves, `deadline` the relevant timeout on
+    /// the Lataris clock. A Bitcoin transaction is not followed here.
+    fn follow_ltr(
+        &self,
+        rec: &mut SwapRecord,
+        kind: LtrTxKind,
+        raw: &RawTx,
+        plan: Option<&LeafSpendPlan>,
+        amount: u64,
+        deadline: u64,
+    ) {
+        let RawTx::Lataris(t) = raw else { return };
+        let read = self
+            .ltr
+            .tip()
+            .and_then(|tip| self.ltr.vsize(t).map(|v| (tip, v)));
+        match read {
+            Ok((tip, vsize)) => {
+                rec.ltr_fees.follow(
+                    kind,
+                    t,
+                    plan,
+                    vsize,
+                    amount,
+                    (tip.height, tip.mtp),
+                    deadline,
+                );
+            }
+            Err(e) => rec
+                .attention
+                .push(format!("the fee of this {kind:?} is not followed: {e}")),
+        }
+    }
+
+    /// Any version of this wallet's Lataris `kind` has `DONE_CONFIRMATIONS`.
+    fn ltr_confirmed(&self, rec: &SwapRecord, kind: LtrTxKind) -> Result<bool> {
+        Ok(rec
+            .ltr_fees
+            .confirmations(kind, &*self.ltr)?
+            .is_some_and(|c| u64::from(c) >= DONE_CONFIRMATIONS))
+    }
+
+    /// Advance the fee watch of this wallet's Lataris `kind` whose version sent last is `current`:
+    /// sent again, replaced at a higher fee (stored, then sent), or a lock given a child. `x` for
+    /// a claim. Returns the replacement.
+    fn ltr_fee_step(
+        &self,
+        rec: &mut SwapRecord,
+        kind: LtrTxKind,
+        current: &RawTx,
+        x: Option<[u8; 32]>,
+    ) -> Result<Option<RawTx>> {
+        let RawTx::Lataris(t) = current else {
+            return Ok(None);
+        };
+        if rec.ltr_fees.watch(kind).is_none() {
+            return Ok(None);
+        }
+        let tip = self.ltr.tip()?;
+        let ctx = Ctx {
+            ltr: &*self.ltr,
+            height: tip.height,
+            mtp: tip.mtp,
+            now: self.clock.now(),
+            key: self.keys.lataris_key(rec.n).ok(),
+            preimage: x,
+            wallet_locked: self.is_locked(),
+        };
+        match rec.ltr_fees.step(kind, t, &ctx)? {
+            Outcome::Nothing | Outcome::Rebroadcast => Ok(None),
+            Outcome::Stuck(why) => {
+                rec.attention.push(why);
+                Ok(None)
+            }
+            Outcome::Replaced(new) => {
+                let raw = RawTx::Lataris(new);
+                match kind {
+                    LtrTxKind::Claim => rec.claim = Some(raw.clone()),
+                    LtrTxKind::Refund => rec.refund = Some(raw.clone()),
+                    LtrTxKind::Lock => {}
+                }
+                let what = format!("{kind:?} fee bump (RBF)");
+                self.persist_then_send(rec, &raw, &what)?;
+                Ok(Some(raw))
+            }
+            Outcome::Child(child) => {
+                self.persist_then_send(rec, &RawTx::Lataris(child), "lock child (CPFP)")?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// A signed spend of this wallet's `leaf` of the swap tree, with its plan.
     fn ltr_leaf_spend(
         &self,
         rec: &SwapRecord,
@@ -521,7 +621,7 @@ impl Engine {
         leaf: &BuiltLeaf,
         preimage: Option<[u8; 32]>,
         lock_time: u64,
-    ) -> Result<RawTx> {
+    ) -> Result<(RawTx, LeafSpendPlan)> {
         let key = self.keys.lataris_key(rec.n)?;
         let fee = self.ltr.leaf_spend_fee(leaf.bytes.len(), 1)?;
         let plan = LeafSpendPlan {
@@ -536,9 +636,27 @@ impl Engine {
         };
         let prepared = self.ltr.prepare_leaf_spend(&plan)?;
         let sig = sign_tree(&key, &prepared.message)?;
-        Ok(RawTx::Lataris(
-            self.ltr.finish_leaf_spend(&prepared, &[Some(sig)])?,
+        Ok((
+            RawTx::Lataris(self.ltr.finish_leaf_spend(&prepared, &[Some(sig)])?),
+            plan,
         ))
+    }
+
+    /// This wallet's claim of the Lataris lock at `outpoint` holding `value`, through `leaf` with
+    /// `x`, followed for its fee until it confirms ([`crate::lataris::bump`]): after `deadline`, that
+    /// lock's refund time, the counterparty's refund competes with it.
+    fn ltr_claim(
+        &self,
+        rec: &mut SwapRecord,
+        outpoint: LtrOutPoint,
+        value: u64,
+        leaf: &BuiltLeaf,
+        x: [u8; 32],
+        deadline: u64,
+    ) -> Result<RawTx> {
+        let (raw, plan) = self.ltr_leaf_spend(rec, outpoint, value, leaf, Some(x), 0)?;
+        self.follow_ltr(rec, LtrTxKind::Claim, &raw, Some(&plan), value, deadline);
+        Ok(raw)
     }
 
     /// A signed claim of the Bitcoin HTLC at `outpoint` with `x`, at `rate`.

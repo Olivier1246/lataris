@@ -14,6 +14,7 @@ use crate::btc::script::p2wpkh;
 use crate::chain::ChainId;
 use crate::engine::{BUMP_AFTER_BLOCKS, DONE_CONFIRMATIONS, Engine};
 use crate::error::{Result, SwapError};
+use crate::lataris::bump::LtrTxKind;
 use crate::record::{LockOutPoint, RawTx, Role, State, SwapRecord};
 use crate::terms::Terms;
 use crate::timeouts::refund_open;
@@ -53,6 +54,10 @@ pub(crate) fn refund(engine: &Engine, rec: &mut SwapRecord, terms: &Terms) -> Re
     let Some(refund) = rec.refund.clone() else {
         return Err(SwapError::Store("refunding without a refund".into()));
     };
+    if engine.ltr_confirmed(rec, LtrTxKind::Refund)? {
+        engine.set_state(rec, State::Refunded, "refund confirmed");
+        return Ok(());
+    }
     let conf = engine.resend_if_unknown(rec, &refund)?;
     if let Some(child) = rec.cpfp.clone() {
         engine.resend_if_unknown(rec, &child)?;
@@ -62,6 +67,9 @@ pub(crate) fn refund(engine: &Engine, rec: &mut SwapRecord, terms: &Terms) -> Re
         return Ok(());
     }
     let LockOutPoint::Bitcoin { outpoint } = lock else {
+        // Lataris: sent again, then replaced at a higher fee, even while locked (the swap's own
+        // key signs it).
+        engine.ltr_fee_step(rec, LtrTxKind::Refund, &refund, None)?;
         return Ok(());
     };
     if engine.is_locked()
@@ -92,7 +100,7 @@ fn send_refund(
     (t, value): (u64, u64),
     height: u64,
 ) -> Result<()> {
-    if engine.spent_by_other(&lock, None)? {
+    if engine.spent_by_other(rec, &lock, None)? {
         rec.attention.push("the lock is already spent".into());
         return Ok(());
     }
@@ -102,7 +110,18 @@ fn send_refund(
                 Role::Taker => engine.taker_leaf(rec, terms)?,
                 Role::Maker => terms.lataris_tree(&*engine.rules)?.maker,
             };
-            engine.ltr_leaf_spend(rec, outpoint, value, &leaf, None, t)?
+            let (raw, plan) = engine.ltr_leaf_spend(rec, outpoint, value, &leaf, None, t)?;
+            // Against the counterparty's claim: confirmed within R of T.
+            let r = crate::timeouts::Timeouts::for_direction(terms.direction).r;
+            engine.follow_ltr(
+                rec,
+                LtrTxKind::Refund,
+                &raw,
+                Some(&plan),
+                value,
+                t.saturating_add(r),
+            );
+            raw
         }
         LockOutPoint::Bitcoin { outpoint } => {
             if engine.is_locked() {

@@ -11,6 +11,7 @@ import { useBrowserTitle, useFocusHeading, vaultErrorText } from "../BrowserLayo
 import { activateUpdate, type ReleaseInfo, releaseStatus } from "../../sw/tripwire";
 import { useVault } from "../vault";
 import { saveWalletFile } from "./KeepData";
+import { BROWSER_NETWORK } from "../network";
 
 /** The release check of the running build, and the "Update (signed)" offer (src/sw/tripwire.ts). */
 function Release() {
@@ -341,7 +342,7 @@ export function VaultSettings() {
         <Section title={t("vaultsettings.about")} id="s-about">
           <Ledger
             rows={[
-              { label: t("vaultsettings.network"), value: networkLabel("devnet") },
+              { label: t("vaultsettings.network"), value: networkLabel(BROWSER_NETWORK) },
               { label: t("vaultsettings.build"), value: vault.buildHash ? <Hash value={vault.buildHash} keep={8} /> : "—" },
               { label: t("vaultsettings.epoch"), value: vault.epoch === null ? "—" : formatNumber(vault.epoch) },
             ]}

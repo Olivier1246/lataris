@@ -122,6 +122,10 @@ struct Defaults {
     swap_esplora_devnet: Vec<String>,
     /// The Ethereum servers the Ethereum pairs start with on the testnet (none on regtest).
     swap_eth_rpc_devnet: Vec<String>,
+    /// The Bitcoin main-network servers swaps start with on main.
+    swap_esplora_main: Vec<String>,
+    /// The Ethereum main-network servers the Ethereum pairs start with on main.
+    swap_eth_rpc_main: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -341,6 +345,8 @@ fn status(webview: Webview, state: State<'_, AppState>) -> Result<StatusView, St
             settings_file: state.settings_path.display().to_string(),
             swap_esplora_devnet: config::default_swap_esplora(Network::Devnet),
             swap_eth_rpc_devnet: config::default_swap_eth_rpc(Network::Devnet),
+            swap_esplora_main: config::default_swap_esplora(Network::Main),
+            swap_eth_rpc_main: config::default_swap_eth_rpc(Network::Main),
         },
     })
 }

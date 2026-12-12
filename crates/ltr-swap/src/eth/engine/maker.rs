@@ -12,6 +12,7 @@ use crate::eth::engine::taker::window;
 use crate::eth::protocol::{EvmAcceptRequest, EvmStatusResponse};
 use crate::eth::record::{EthTxKind, EvmSwapRecord};
 use crate::eth::terms::{EvmDirection, EvmPair, EvmQuote, EvmTerms, TIMEOUTS_EVM};
+use crate::lataris::bump::LtrTxKind;
 use crate::record::{Role, State};
 use crate::terms::Signed;
 use crate::timeouts::{Refusal, i2, is_fresh, refund_open};
@@ -209,6 +210,7 @@ impl EvmEngine {
             attention: Vec::new(),
             log: Vec::new(),
             version: 0,
+            ltr_fees: crate::lataris::bump::LtrFees::default(),
             sweep_to: None,
             swept: false,
             eth_from_block: None,
@@ -309,6 +311,15 @@ impl EvmEngine {
                     self.ltr
                         .build_fund_tree(&terms.lataris_root, terms.ltr_amount()?, None)?;
                 rec.ltr_lock = Some(raw.clone());
+                // The taker claims only with R left before T2, after K confirmations.
+                self.follow_ltr(
+                    rec,
+                    LtrTxKind::Lock,
+                    &raw,
+                    None,
+                    terms.ltr_amount()?,
+                    terms.t2.saturating_sub(TIMEOUTS_EVM.r),
+                );
                 self.set_state(rec, State::Locked, "locked LTR");
                 self.send_ltr(rec, &raw, "Lataris lock")
             }
@@ -353,6 +364,7 @@ impl EvmEngine {
                             .find(|o| o.outpoint.txid == raw.txid)
                             .map(|o| o.outpoint);
                     }
+                    self.ltr_fee_step(rec, LtrTxKind::Lock, &raw, None)?;
                 }
                 if let Some(x) = self.maker_find_preimage(rec, terms)? {
                     return self.maker_claim_c1(rec, terms, x);
@@ -426,7 +438,10 @@ impl EvmEngine {
                 };
                 rec.ltr_outpoint = Some(op);
                 let leaf = terms.lataris_tree(&*self.rules)?.maker;
-                let raw = self.ltr_leaf_spend(rec, op, terms.ltr_amount()?, &leaf, Some(x), 0)?;
+                let amount = terms.ltr_amount()?;
+                let (raw, plan) = self.ltr_leaf_spend(rec, op, amount, &leaf, Some(x), 0)?;
+                // After T1 the taker's refund competes with it.
+                self.follow_ltr(rec, LtrTxKind::Claim, &raw, Some(&plan), amount, terms.t1);
                 rec.ltr_claim = Some(raw.clone());
                 self.set_state(rec, State::Claiming, "x revealed: claiming the taker's LTR");
                 self.send_ltr(rec, &raw, "claim")

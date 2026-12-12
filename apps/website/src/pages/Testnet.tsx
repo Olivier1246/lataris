@@ -82,7 +82,7 @@ export function TestnetPage() {
   return (
     <Page
       path="/testnet"
-      lede={x.t("testnet.lede")}
+      lede={x.rich("testnet.lede")}
       note={
         <Note tone="warn">
           <p>{x.rich("testnet.warn")}</p>
@@ -95,6 +95,7 @@ export function TestnetPage() {
           items={[
             { label: x.t("testnet.services.seeds"), value: TESTNET_SERVICES.seeds.join(", ") },
             { label: x.t("testnet.services.explorer"), value: <Host url={TESTNET_SERVICES.explorer} /> },
+            { label: x.t("testnet.services.wallet"), value: <Host url={TESTNET_SERVICES.wallet} /> },
             { label: x.t("testnet.services.faucet"), value: <Host url={TESTNET_SERVICES.faucet} /> },
             {
               label: x.t("testnet.services.pool"),

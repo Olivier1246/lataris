@@ -28,7 +28,6 @@ export interface Maker {
 }
 
 export type UnavailableReason =
-  | "main_network"
   | "not_active"
   | "no_bitcoin_sources"
   | "no_wallet"
@@ -135,7 +134,22 @@ export type AttentionCode =
   | "fees_high"
   | "lock_too_small"
   | "owed"
+  | "fee_capped"
   | "other";
+
+/** What the wallet did to speed up one of the swap's Lataris transactions (`getswap`'s `ltr_fees`). */
+export interface LtrBump {
+  time: number;
+  kind: "lock" | "claim" | "refund";
+  /** Sent again; replaced at a higher fee; a fee-paying payment from the lock's change; the fee reached the cap. */
+  action: "rebroadcast" | "replaced" | "child" | "at_cap";
+  txid: string;
+  replaces: string | null;
+  fee_units: number;
+  fee_before_units: number;
+  /** What the wallet's other coins paid (a lock's fee-paying payment), else 0. */
+  from_wallet_units: number;
+}
 
 export interface Leg {
   chain: Chain;
@@ -206,6 +220,8 @@ export interface SwapStatus {
   sweep?: { to: string; txid: string | null; done: boolean } | null;
   /** Ethereum pairs: the contract holds coins for this swap (a payment it could not make): `withdrawswap`. */
   can_withdraw?: boolean;
+  /** Every fee bump of the swap's Lataris transactions, oldest first. */
+  ltr_fees?: LtrBump[];
 }
 
 export interface Restored {
@@ -570,8 +586,6 @@ export function quoteErrorText(error: string, reason?: string, range?: { min_uni
 /** Why swaps cannot be used here, from `getswapinfo`'s reason. */
 export function reasonText(reason: UnavailableReason | null): string {
   switch (reason) {
-    case "main_network":
-      return t("swap.swaps_are_not_available_on_the_main");
     case "not_active":
       return t("swap.swaps_are_not_active_on_this_network");
     case "no_bitcoin_sources":
@@ -598,6 +612,25 @@ export function headline(s: Pick<SwapStatus, "direction" | "pay_units">): string
   if (s.direction === "sell_btc_for_ltr") return t("swap.amount_btc_for_ltr", { amount });
   const asset = otherAssetOf(s.direction);
   return sellsLtr(s.direction) ? t("swap.amount_ltr_for_asset", { amount, asset }) : t("swap.amount_asset_for_ltr", { amount, asset });
+}
+
+/** One fee bump in the swap's details: what was done, and the fee it took. */
+export function bumpText(b: LtrBump): string {
+  const amount = formatCoins(b.fee_units);
+  switch (b.action) {
+    case "rebroadcast":
+      return b.kind === "lock"
+        ? t("swap.fee_bump_lock_sent_again")
+        : b.kind === "claim"
+          ? t("swap.fee_bump_claim_sent_again")
+          : t("swap.fee_bump_refund_sent_again");
+    case "replaced":
+      return b.kind === "refund" ? t("swap.fee_bump_refund_replaced", { amount }) : t("swap.fee_bump_claim_replaced", { amount });
+    case "child":
+      return t("swap.fee_bump_lock_child", { amount: formatCoins(b.from_wallet_units) });
+    case "at_cap":
+      return t("swap.fee_bump_at_cap", { amount });
+  }
 }
 
 export type Lamp = { kind: "done" | "pending" | "failed"; tone: "ok" | "warn" | "danger" | "muted"; text: string };
@@ -672,6 +705,8 @@ export function attentionText(code: AttentionCode, maker: string, evm = false): 
       return t("swap.attention_lock_too_small");
     case "owed":
       return t("swap.attention_owed");
+    case "fee_capped":
+      return t("swap.attention_fee_capped");
     case "maker_late":
       return t("swap.attention_maker_late", { maker });
     case "not_sent":

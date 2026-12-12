@@ -10,6 +10,7 @@
 //!   signature), find a spend and its preimage, read the tip. The `sim` feature's
 //!   [`sim::SimLataris`] is an in-memory double with the same rules.
 
+pub mod bump;
 pub mod node;
 pub mod tree;
 
@@ -346,6 +347,29 @@ pub trait LatarisChain: Send + Sync {
     fn carriers(&self) -> Result<Vec<CarrierTx>>;
     /// A fresh receive address of the wallet (claims and refunds pay there).
     fn payout_address(&self) -> Result<String>;
+    /// The fee rate (units/vB) the wallet pays now: the node's estimate, or on Android the wallet
+    /// service's ([`bump`] prices a replacement at least at it).
+    fn fee_rate_now(&self) -> u64;
+    /// The virtual size of `tx`.
+    fn vsize(&self, tx: &RawLtrTx) -> Result<u64>;
+    /// Send `tx` again, to as many peers as the transport reaches (the light client: every peer
+    /// it is connected to, not only the two a first send goes to).
+    fn rebroadcast(&self, tx: &RawLtrTx) -> Result<()> {
+        self.broadcast(tx)
+    }
+    /// A child of this wallet's pending lock `lock`, spending the lock's change to the wallet,
+    /// that brings both to `rate` units/vB for a fee of at most `budget` units (signed, not
+    /// sent). `None` when the lock pays the wallet no change or the budget buys no child. Refused
+    /// while the wallet is locked.
+    fn lock_child(
+        &self,
+        lock: &RawLtrTx,
+        rate: u64,
+        budget: u64,
+    ) -> Result<Option<bump::LockChild>> {
+        let _ = (lock, rate, budget);
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

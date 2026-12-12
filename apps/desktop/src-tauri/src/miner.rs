@@ -1,7 +1,7 @@
-//! "Mine testnet coins": the bundled CPU miner (`ltr-miner`) mining to the wallet's own address.
+//! Mining: the bundled CPU miner (`ltr-miner`) mining to the wallet's own address.
 //!
 //! Rules, each of them checked here and not only by the screen:
-//! - Testnet only. The main network has not launched, and regtest has its own instant mining.
+//! - Main and the testnet; regtest has its own instant mining.
 //! - The CPU only, a share of the cores (25 % to begin with), at least one.
 //! - RandomX-LTR fast mode (about 2.1 GB of memory) only on a computer with 8 GB or more and 3 GB
 //!   free when mining starts; light mode (256 MB, slower) otherwise ([`mode`]).
@@ -24,9 +24,9 @@ pub const fn offered() -> bool {
     !cfg!(windows) || cfg!(feature = "windows-miner")
 }
 
-/// Whether `network` may be mined from the app.
+/// Whether `network` may be mined from the app: main and the testnet (regtest mines on demand).
 pub const fn network_allowed(network: Network) -> bool {
-    matches!(network, Network::Devnet)
+    matches!(network, Network::Main | Network::Devnet)
 }
 
 /// The threads for `percent` of `cores`: rounded to the nearest, at least one, at most all.
@@ -257,17 +257,18 @@ mod tests {
     }
 
     #[test]
-    fn mining_is_for_the_test_network_only() {
+    fn mining_is_for_main_and_the_test_network() {
+        assert!(network_allowed(Network::Main));
         assert!(network_allowed(Network::Devnet));
-        assert!(!network_allowed(Network::Main));
         assert!(!network_allowed(Network::Regtest));
-        for n in [Network::Main, Network::Regtest] {
-            assert_eq!(decide(true, n, Some(false)), Action::Stop, "{n:?}");
+        assert_eq!(decide(true, Network::Regtest, Some(false)), Action::Stop);
+        for n in [Network::Main, Network::Devnet] {
+            assert_eq!(
+                decide(true, n, Some(false)),
+                if offered() { Action::Run } else { Action::Stop },
+                "{n:?}"
+            );
         }
-        assert_eq!(
-            decide(true, Network::Devnet, Some(false)),
-            if offered() { Action::Run } else { Action::Stop }
-        );
     }
 
     #[test]

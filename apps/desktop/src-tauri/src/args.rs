@@ -301,7 +301,15 @@ mod tests {
         // No deployment is pinned yet: the wallet service shows the Ethereum pairs as unavailable.
         assert!(after(&testnet, "--swap-eth-deployment").is_empty());
         assert!(after(&wallet(&s(Network::Regtest, 0)), "--swap-eth-rpc").is_empty());
-        assert!(after(&wallet(&s(Network::Main, 0)), "--swap-eth-rpc").is_empty());
+        assert_eq!(
+            after(&wallet(&s(Network::Main, 0)), "--swap-eth-rpc"),
+            [
+                "https://ethereum-rpc.publicnode.com",
+                "https://mainnet.gateway.tenderly.co",
+                "https://eth.drpc.org"
+            ]
+        );
+        assert!(after(&wallet(&s(Network::Main, 0)), "--swap-eth-deployment").is_empty());
         let mut own = s(Network::Devnet, 0);
         own.swap_eth_rpc = Some(Vec::new());
         // An absolute path on this system ("/home/u" has no drive letter on Windows).
@@ -317,7 +325,13 @@ mod tests {
             after(&a, "--swap-eth-deployment"),
             [deployment.display().to_string()]
         );
-        // One server alone is refused, as for Bitcoin.
+        // One server alone is refused, as for Bitcoin (with a data directory that is absolute on
+        // this system, so the check reaches the servers).
+        own.datadir = PathBuf::from(if cfg!(windows) {
+            r"C:\data\my ltr"
+        } else {
+            "/data/my ltr"
+        });
         own.swap_eth_rpc = Some(vec!["https://a.example".into()]);
         assert!(own.validate().unwrap_err().contains("swap_eth_rpc"));
     }
@@ -346,9 +360,12 @@ mod tests {
                 "https://blockstream.info/signet/api"
             ]
         );
-        // Regtest has none, and so does main (no swaps there).
+        // Regtest has none; main has the two main-network servers.
         assert!(servers(&wallet(&s(Network::Regtest, 0))).is_empty());
-        assert!(servers(&wallet(&s(Network::Main, 0))).is_empty());
+        assert_eq!(
+            servers(&wallet(&s(Network::Main, 0))),
+            ["https://mempool.space/api", "https://blockstream.info/api"]
+        );
         // A saved choice wins: its own list, or none at all.
         let mut own = s(Network::Devnet, 0);
         own.swap_esplora = Some(vec!["https://a.example".into(), "https://b.example".into()]);

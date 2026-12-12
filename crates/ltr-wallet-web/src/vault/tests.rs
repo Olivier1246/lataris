@@ -193,10 +193,15 @@ fn a_vault_without_a_checked_backup_hands_out_no_address() {
 
 #[test]
 fn another_networks_vault_is_refused() {
-    // A vault of the main network, opened by a core of the test network's build.
+    // A vault of another network than the build's (the main network's, or the testnet's in a main build).
+    let other = if crate::NETWORK == Network::Main {
+        Network::Devnet
+    } else {
+        Network::Main
+    };
     let mut w = Wallet::create_vault(
         ID,
-        Network::Main,
+        other,
         PW,
         &Mnemonic::from_entropy(&[8; 32]),
         "",
@@ -211,13 +216,35 @@ fn another_networks_vault_is_refused() {
     let mut idb = Idb::default();
     idb.apply(w.take_vault_changes());
     let mut c = VaultCore::new();
-    assert_eq!(
-        c.network(),
-        "devnet",
-        "a build without test-net is the test network's"
-    );
+    assert_eq!(c.network(), crate::NETWORK.name());
     assert_eq!(c.open(idb.image()).unwrap_err().code, Code::BAD_FILE);
     assert_eq!(c.state(), "none");
+}
+
+#[test]
+fn the_build_network_is_chosen_by_feature() {
+    // `main`: the main network's build; neither feature: the testnet's; `test-net`: regtest, for tests.
+    let expect = if cfg!(feature = "test-net") {
+        Network::Regtest
+    } else if cfg!(feature = "main") {
+        Network::Main
+    } else {
+        Network::Devnet
+    };
+    assert_eq!(crate::NETWORK, expect);
+}
+
+#[test]
+fn a_main_core_refuses_a_test_networks_service_as_another_network() {
+    // On main a service on another genesis is a misconfigured site, not a testnet reset.
+    let mut c = VaultCore::for_tests(Network::Main);
+    let devnet = ltr_wallet::genesis_hash(Network::Devnet).to_string();
+    let tip = json!({ "network": "devnet", "genesis": devnet, "height": 3, "hash": "00".repeat(32), "caught_up": true });
+    assert_eq!(c.set_tip(&tip).unwrap_err().code, Code::WRONG_SERVICE);
+    let mut t = VaultCore::for_tests(Network::Devnet);
+    let main = ltr_wallet::genesis_hash(Network::Main).to_string();
+    let tip = json!({ "network": "main", "genesis": main, "height": 3, "hash": "00".repeat(32), "caught_up": true });
+    assert_eq!(t.set_tip(&tip).unwrap_err().code, Code::TESTNET_RESET);
 }
 
 #[test]

@@ -43,6 +43,7 @@ import {
   swapServersText,
   keepsSavedPassword,
   LOCAL_DEVNET_PEER,
+  MAIN_PEER_EXAMPLE,
   type LogFilter,
   modes,
   minPruneMib,
@@ -394,8 +395,8 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
             </Choices>
           </Panel>
           <Panel number={plate()} className="setup-plate">
-            {/* Testnet first (the default), main shown but not available; regtest, a developer's network,
-                under "Developer" (open when it is the one chosen). */}
+            {/* Main first (a new install's), then Testnet; regtest, a developer's network, under "Developer"
+                (open when it is the one chosen). */}
             <Choices
               legend={tr("app.network")}
               error={shown.network}
@@ -405,7 +406,7 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
                     {tr("app.developer")}
                     <Icon name="disclosure" size={18} />
                   </summary>
-                  <p className="hint">{tr("app.networks_for_developing_and_testing")}</p>
+                  <p className="hint">{tr("app.networks_for_developing_and_testing_main")}</p>
                   <div className="choices">{networks().filter((n) => n.developer).map(networkChoice)}</div>
                 </details>
               }
@@ -453,9 +454,11 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
                   id="peers"
                   label={tr("app.peers_optional")}
                   hint={
-                    form.network === "devnet"
-                      ? tr("app.the_node_finds_testnet_peers_on", { LOCAL_DEVNET_PEER })
-                      : tr("app.a_regtest_node_usually_runs_alone")
+                    form.network === "regtest"
+                      ? tr("app.a_regtest_node_usually_runs_alone")
+                      : form.network === "main"
+                        ? tr("app.the_node_finds_main_peers_on", { example: MAIN_PEER_EXAMPLE })
+                        : tr("app.the_node_finds_testnet_peers_on", { LOCAL_DEVNET_PEER })
                   }
                   error={shown.peers}
                 >
@@ -616,7 +619,12 @@ function RemoteFields({
               <input {...c} type="text" className="path-input" spellCheck={false} autoComplete="off" value={form.remoteHost} onChange={(e) => set({ remoteHost: e.target.value })} />
             )}
           </Field>
-          <Field id="remote-port" label={tr("app.its_rpc_port")} hint={tr("app.the_node_s_rpcport_testnet_s")} error={shown.remotePort}>
+          <Field
+            id="remote-port"
+            label={tr("app.its_rpc_port")}
+            hint={form.network === "main" ? tr("app.the_node_s_rpcport_main_s") : tr("app.the_node_s_rpcport_testnet_s")}
+            error={shown.remotePort}
+          >
             {(c) => (
               <input {...c} type="text" inputMode="numeric" autoComplete="off" value={form.remotePort} onChange={(e) => set({ remotePort: e.target.value })} />
             )}

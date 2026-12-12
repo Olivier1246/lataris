@@ -525,6 +525,14 @@
 .swap-page .run-ledger dd {
   font-size: var(--t-small);
 }
+.swap-page .fee-bumps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--s-1);
+  overflow-wrap: anywhere;
+}
 .swap-page .refund > .hint {
   margin: 0;
 }

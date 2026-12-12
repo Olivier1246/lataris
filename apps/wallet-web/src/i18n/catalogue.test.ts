@@ -194,6 +194,10 @@ function keysFor(code: string): string[] {
   const categories = pluralCategories(code as Locale);
   return bases.flatMap((b) => (isCounted(b) ? categories.map((c) => `${b}.${c}`) : [b]));
 }
+// Tests that load all thirteen catalogues: on a cold CI runner the catalogue modules' transform alone can
+// take longer than vitest's default 5 s, which is not what these tests check.
+const LOADS_EVERY_LANGUAGE = 30_000;
+
 describe("the English catalogue", () => {
   const files = sources(SRC);
 
@@ -290,7 +294,7 @@ describe("the English catalogue", () => {
       }
     }
     expect(problems).toEqual([]);
-  });
+  }, LOADS_EVERY_LANGUAGE);
 
   it("has, for every counted text, every plural category of every language", async () => {
     await Promise.all(LANGUAGE_CODES.map(loadLanguage));
@@ -305,7 +309,7 @@ describe("the English catalogue", () => {
         }
       }
     }
-  });
+  }, LOADS_EVERY_LANGUAGE);
 
   it("passes the kit's plural completeness check for every counted text, the swap texts included", async () => {
     await Promise.all(LANGUAGE_CODES.map(loadLanguage));
@@ -315,7 +319,7 @@ describe("the English catalogue", () => {
     // Only the plural rules are asked of the kit here: the wallet's own test above holds the placeholders and the rest.
     const problems = checkCatalogues(subset as never, { allowSame: Object.keys(subset.en ?? {}) }).filter((p) => /missing key|extra key|is empty/.test(p));
     expect(problems).toEqual([]);
-  });
+  }, LOADS_EVERY_LANGUAGE);
 
   it("picks the variant of the language for the count", async () => {
     await Promise.all(["ru", "ar", "ja"].map(loadLanguage));

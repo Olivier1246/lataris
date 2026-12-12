@@ -8,7 +8,7 @@
 // full https address. Targets are the same in every language; a test compares them with English.
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { COMMUNITY_URL, REPO_URL, RELEASES_URL, REPORT_VULNERABILITY_URL, WEB_WALLET_URL } from "../links";
+import { COMMUNITY_URL, REPO_URL, RELEASES_URL, REPORT_VULNERABILITY_URL, TESTNET_WALLET_URL, WEB_WALLET_URL } from "../links";
 import { DOCS, type DocKey, docUrl } from "../sources";
 
 /** The named addresses a text may link to. */
@@ -17,6 +17,7 @@ export const NAMED_URLS: Readonly<Record<string, string>> = {
   releases: RELEASES_URL,
   community: COMMUNITY_URL,
   wallet: WEB_WALLET_URL,
+  testnetwallet: TESTNET_WALLET_URL,
   report: REPORT_VULNERABILITY_URL,
 };
 

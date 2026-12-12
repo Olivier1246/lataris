@@ -10,6 +10,7 @@ import { setBackend } from "../backend";
 import { browserBackend, VaultClient, WorkerError } from "../backend/browser";
 import { type Event, secret, type Status } from "../backend/protocol";
 import { buildHash as buildHashOf } from "../sw/tripwire";
+import { BROWSER_NETWORK } from "./network";
 
 /**
  * Where the vault stands in this tab.
@@ -203,7 +204,7 @@ export function VaultProvider({ children, onTripwire }: { children: ReactNode; o
   const [state, setState] = useState<VaultState>("starting");
   const [problem, setProblem] = useState<VaultProblem>(null);
   const [buildHash, setBuildHash] = useState("");
-  const network = useRef("devnet");
+  const network = useRef<string>(BROWSER_NETWORK);
   const release = useRef<(() => void) | null>(null);
   const lastActivity = useRef(0);
   const wasOpen = useRef(false);

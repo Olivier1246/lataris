@@ -288,6 +288,7 @@ pub(crate) mod tests {
             attention: Vec::new(),
             log: Vec::new(),
             version: 0,
+            ltr_fees: crate::lataris::bump::LtrFees::default(),
             sweep_to: None,
             swept: false,
             eth_from_block: None,

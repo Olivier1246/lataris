@@ -7,6 +7,7 @@ use ltr_json::json::put_amount;
 use ltr_primitives::Amount;
 use ltr_swap::chain::ChainId;
 use ltr_swap::engine::DONE_CONFIRMATIONS;
+use ltr_swap::lataris::bump::LtrFees;
 use ltr_swap::net::SwapNetworks;
 use ltr_swap::record::{LockOutPoint, RawTx, Role, State, SwapRecord};
 use ltr_swap::terms::{Direction, Terms};
@@ -99,10 +100,36 @@ fn leg(chain: ChainId, txid: &str, confirmations: Option<u64>, needed: u64) -> V
     })
 }
 
+/// The fee bumps of a swap's Lataris transactions, oldest first, for the swap's details
+/// (`ltr_swap::lataris::bump`): what was done to which, the fee before and after, and what the
+/// wallet's other coins paid.
+pub fn fees_json(fees: &LtrFees) -> Value {
+    let txid = |t: &[u8; 32]| ltr_primitives::Txid(ltr_crypto::Hash256::from_bytes(*t)).to_string();
+    Value::Array(
+        fees.bumps
+            .iter()
+            .map(|b| {
+                json!({
+                    "time": b.time,
+                    "kind": b.kind,
+                    "action": b.action,
+                    "txid": txid(&b.txid),
+                    "replaces": b.replaces.as_ref().map(txid),
+                    "fee_units": b.fee,
+                    "fee_before_units": b.fee_before,
+                    "from_wallet_units": b.from_wallet,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// A short code for an engine note (the screens show their own words for it).
 pub fn attention_code(note: &str) -> &'static str {
     let n = note.to_lowercase();
-    if n.contains("disagree") {
+    if n.contains("at the cap") {
+        "fee_capped"
+    } else if n.contains("disagree") {
         "sources_disagree"
     } else if n.contains("stale") {
         "tip_stale"
@@ -303,6 +330,7 @@ pub fn status_json(rec: &SwapRecord, facts: &ChainFacts, ctx: &StatusContext) ->
         "can_refund_now": can_refund_now,
         "keys_in_memory": ctx.keys_in_memory,
         "read_at": facts.read_at,
+        "ltr_fees": fees_json(&rec.ltr_fees),
     });
     put_amount(&mut v, "pay", Amount::from_units(terms.amount_c1));
     put_amount(&mut v, "get", Amount::from_units(terms.amount_c2));
@@ -406,6 +434,7 @@ mod tests {
             attention: vec![],
             log: vec![],
             version: 0,
+            ltr_fees: LtrFees::default(),
         }
     }
 
@@ -509,6 +538,64 @@ mod tests {
         let v = status_json(&rec, &ChainFacts::default(), &ctx);
         assert_eq!(v["maker_lock"]["chain"], "bitcoin");
         assert_eq!(v["own_lock"]["chain"], "lataris");
+    }
+
+    #[test]
+    fn the_fee_bumps_of_the_lataris_side_are_listed() {
+        use ltr_swap::lataris::bump::{BumpAction, LtrBump, LtrTxKind};
+        let ctx = StatusContext::default();
+        let mut rec = record(Direction::SellBtcForLtr, State::Claiming);
+        assert_eq!(
+            status_json(&rec, &ChainFacts::default(), &ctx)["ltr_fees"],
+            json!([])
+        );
+        rec.ltr_fees.bumps = vec![
+            LtrBump {
+                time: 1_000,
+                height: 50,
+                kind: LtrTxKind::Claim,
+                action: BumpAction::Replaced,
+                txid: [7; 32],
+                replaces: Some([6; 32]),
+                fee_before: 1_600,
+                fee: 3_200,
+                from_wallet: 0,
+            },
+            LtrBump {
+                time: 900,
+                height: 40,
+                kind: LtrTxKind::Lock,
+                action: BumpAction::Child,
+                txid: [8; 32],
+                replaces: None,
+                fee_before: 2_400,
+                fee: 4_800,
+                from_wallet: 2_400,
+            },
+        ];
+        let v = status_json(&rec, &ChainFacts::default(), &ctx);
+        let b = &v["ltr_fees"];
+        assert_eq!(b[0]["kind"], "claim");
+        assert_eq!(b[0]["action"], "replaced");
+        assert_eq!(b[0]["fee_units"], 3_200);
+        assert_eq!(b[0]["fee_before_units"], 1_600);
+        assert_eq!(b[0]["from_wallet_units"], 0);
+        assert_eq!(b[0]["time"], 1_000);
+        assert_eq!(
+            b[0]["txid"],
+            ltr_primitives::Txid(ltr_crypto::Hash256::from_bytes([7; 32])).to_string()
+        );
+        assert_eq!(
+            b[0]["replaces"],
+            ltr_primitives::Txid(ltr_crypto::Hash256::from_bytes([6; 32])).to_string()
+        );
+        assert_eq!(b[1]["action"], "child");
+        assert_eq!(b[1]["from_wallet_units"], 2_400);
+        assert_eq!(b[1]["replaces"], Value::Null);
+        assert_eq!(
+            attention_code("claim: the fee is at the cap (100000 units): not raised further"),
+            "fee_capped"
+        );
     }
 
     #[test]

@@ -85,7 +85,7 @@ contract SwapLockFuzzTest is SwapLockBase {
 
     /// Amounts within the caps lock and pay back exactly; above, they are refused.
     function testFuzz_capsAndExactPayout(uint256 amount) public {
-        amount = bound(amount, 1, USD_TOTAL);
+        amount = bound(amount, 1, 2 * USD_PER_LOCK);
         L memory l = usdcLock(amount);
         if (amount > USD_PER_LOCK) {
             vm.startPrank(maker);

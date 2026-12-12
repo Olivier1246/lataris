@@ -73,6 +73,7 @@ pub const SWAP_METHODS: &[&str] = &[
     "removeswapmaker",
     "restoreswaps",
     "startswap",
+    "withdrawswap",
 ];
 
 /// Why a host without swaps refuses a swap method.
@@ -158,6 +159,7 @@ pub const METHODS: &[&str] = &[
     "validateaddress",
     "verifymessage",
     "websignin",
+    "withdrawswap",
 ];
 
 /// A method's result.

@@ -60,6 +60,27 @@ describe("checkCatalogues", () => {
     const bad = { en: { x: "Open Lataris" }, tr: { x: "Lataris’i aç" } } as never;
     expect(checkCatalogues(bad, { locales: ["en", "tr"] })).toContain("tr: x changes the name Lataris (ending or joined word)");
   });
+  it("keeps the coin and network names as written: no transliteration, no declension, no joined word", () => {
+    const en = { x: "Send Bitcoin to your Ethereum address", y: "Swap LTR for USDC or USDT", z: "Ether and Ethereum" };
+    const run = (locale: string, text: Record<string, string>) => checkCatalogues({ en, [locale]: text } as never, { locales: ["en", locale] as never });
+    // Left as written, set apart from the words around them: no problem.
+    expect(run("ru", { x: "Отправьте монеты Bitcoin на адрес в сети Ethereum", y: "Обмен LTR на USDC или USDT", z: "Ether и Ethereum" })).toEqual([]);
+    expect(run("ja", { x: "Bitcoin をあなたの Ethereum アドレスへ送る", y: "LTR を USDC または USDT と交換", z: "Ether と Ethereum" })).toEqual([]);
+    expect(run("de", { x: "Bitcoin an deine Ethereum-Adresse senden", y: "LTR gegen USDC oder USDT tauschen", z: "Ether und Ethereum" })).toEqual([]);
+    // Transliterated or replaced: the name is lost.
+    expect(run("ko", { x: "비트코인을 이더리움 주소로 보내기", y: "LTR을 USDC 또는 USDT로 교환", z: "이더와 이더리움" })).toEqual(
+      expect.arrayContaining(["ko: x lost the name Bitcoin", "ko: x lost the name Ethereum", "ko: z lost the name Ether", "ko: z lost the name Ethereum"]),
+    );
+    // Beside the Latin name, a transliteration is still a transliteration.
+    expect(run("zh-CN", { x: "发送 Bitcoin（比特币）到你的 Ethereum 地址", y: "用 LTR 兑换 USDC 或 USDT", z: "Ether 和 Ethereum" })).toContainEqual(expect.stringContaining("zh-CN: x writes a coin or network name"));
+    expect(run("ar", { x: "أرسل Bitcoin إلى عنوان Ethereum", y: "LTR مقابل USDC أو تيثر", z: "Ether و Ethereum" })).toContainEqual(expect.stringContaining("ar: y writes a coin or network name"));
+    // Declined, suffixed or joined to the next word.
+    expect(run("tr", { x: "Bitcoin'i Ethereum adresine gönderin", y: "LTR ile USDC veya USDT takası", z: "Ether ve Ethereum" })).toContain("tr: x changes the name Bitcoin (ending or joined word)");
+    expect(run("ja", { x: "あなたのBitcoinをEthereumアドレスへ", y: "LTR を USDC または USDT と交換", z: "Ether と Ethereum" })).toContain("ja: x changes the name Bitcoin (ending or joined word)");
+    expect(run("ar", { x: "أرسل Bitcoin إلى عنوان Ethereum", y: "LTR مقابل وUSDC أو USDT", z: "Ether و Ethereum" })).toContain("ar: y changes the name USDC (ending or joined word)");
+    // Ethereum is a name of its own: it does not read as "Ether" with an ending.
+    expect(run("de", { x: "Bitcoin an deine Ethereum-Adresse senden", y: "LTR gegen USDC oder USDT tauschen", z: "Ether und Ethereum" })).not.toContain("de: z changes the name Ether (ending or joined word)");
+  });
   it("requires the plural categories of the language", () => {
     const bad = { en: { "c.one": "{count} item", "c.other": "{count} items" }, ru: { "c.one": "{count} шт.", "c.other": "{count} шт." } } as never;
     const problems = checkCatalogues(bad, { locales: ["en", "ru"] });

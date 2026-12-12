@@ -972,9 +972,10 @@ mod tests {
 
     #[test]
     fn swaps_are_refused_where_the_node_estimates_no_fees() {
-        // covers: review C, L9 (a light client's fee rate is the relay floor: a swap's lock and
-        // claims could not outbid congestion, so the Android app runs no swap until it has a
-        // fee source, whatever Bitcoin sources it is given)
+        // covers: review C, L9 (a node whose fee rate is the relay floor, as a light client's
+        // without a fee source: a swap's lock and claims could not outbid congestion, so a host
+        // that says so runs no swap, whatever Bitcoin sources it is given; the Android app's
+        // light client has the wallet service's rate, ltr-light's fees)
         let tmp = tempfile::tempdir().unwrap();
         let svc = service(&tmp.path().join("w"));
         svc.attach_swaps(SwapConfig {
@@ -1034,7 +1035,7 @@ mod tests {
 
         // A deployment for another network (Sepolia beside regtest) does not count.
         let sepolia = ltr_wallet_api::swap::EthDeployment::from_json(
-            r#"{"chain_id":11155111,"contract":"0x5FbDB2315678afecb367f032d93F642f64180aa3","code_hash":"0x1111111111111111111111111111111111111111111111111111111111111111","usdc":"0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"}"#,
+            r#"{"chain_id":11155111,"contract":"0x5FbDB2315678afecb367f032d93F642f64180aa3","code_hash":"0x8dd1579b33ef5b70c0d4f3595e13bf4ec9d0554660f95ebfca557246bf1f7693","usdc":"0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238","from_block":7}"#,
         )
         .unwrap();
         let tmp = tempfile::tempdir().unwrap();

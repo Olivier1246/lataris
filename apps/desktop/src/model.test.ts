@@ -63,7 +63,7 @@ const d: Defaults = {
   min_prune_mib_regtest: 1,
   settings_file: "/home/u/.config/org.lataris.desktop/settings.json",
   swap_esplora_devnet: ["https://mempool.space/signet/api", "https://blockstream.info/signet/api"],
-  swap_eth_rpc_devnet: ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.gateway.tenderly.co"],
+  swap_eth_rpc_devnet: ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.gateway.tenderly.co", "https://1rpc.io/sepolia"],
 };
 
 const form: SetupForm = { ...initialForm(null, d), datadir: "~/.lataris-desktop" };
@@ -592,7 +592,7 @@ describe("the texts the app shows for the system", () => {
 
 
 describe("the Ethereum servers for swaps", () => {
-  const sepolia = ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.gateway.tenderly.co"];
+  const sepolia = ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.gateway.tenderly.co", "https://1rpc.io/sepolia"];
 
   it("start from the Sepolia pair on Testnet, none on regtest, and follow the Bitcoin field's rules", () => {
     expect(defaultSwapEthServers("devnet", d)).toEqual(sepolia);

@@ -96,6 +96,7 @@ fn refused_reason(text: &str) -> &'static str {
         ),
         ("can no longer be called off", "swap_cannot_cancel"),
         ("nothing to refund", "swap_nothing_to_refund"),
+        ("nothing to withdraw", "swap_nothing_to_refund"),
         ("the refund opens in about", "swap_refund_not_open"),
         ("an early abort needs", "swap_abort_unavailable"),
         ("the maker has locked", "swap_abort_unavailable"),

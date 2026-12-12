@@ -231,7 +231,7 @@ describe("errors", () => {
 });
 
 const STATES: SwapState[] = ["accepted", "locked", "claiming", "done", "refund_pending", "refunding", "refunded", "abandoned"];
-const NEXTS: Next[] = ["send_deposit", "fund", "wait_maker_lock", "wait_confirmations", "claim", "wait_claim", "wait_refund_time", "wait_refund", "unlock", "send_on", "none"];
+const NEXTS: Next[] = ["send_deposit", "fund", "wait_maker_lock", "wait_confirmations", "claim", "wait_claim", "wait_refund_time", "wait_refund", "unlock", "send_on", "withdraw", "none"];
 const CODES: AttentionCode[] = [
   "sources_disagree",
   "tip_stale",
@@ -245,6 +245,7 @@ const CODES: AttentionCode[] = [
   "unattached_funds",
   "fees_high",
   "lock_too_small",
+  "owed",
   "other",
 ];
 const maker = { name: "Halden", url: "https://halden.example", source: "added" as const };
@@ -345,7 +346,10 @@ describe("the browser wallet", () => {
     };
     vi.stubEnv("VITE_WALLET_BACKEND", "browser");
     const browser = render();
-    expect(browser).toContain(en["dashboard.swaps_run_in_the_lataris_desktop_app"]);
+    // Both apps that run swaps are named, and the button leads to their download page.
+    expect(browser).toContain(en["dashboard.swaps_run_in_the_lataris_desktop_and_android_apps"]);
+    expect(en["dashboard.swaps_run_in_the_lataris_desktop_and_android_apps"]).toMatch(/desktop and Android apps/);
+    expect(browser).toContain(en["swap.get_the_lataris_app"]);
     expect(browser).toContain(`href="${DOWNLOAD_URL}"`);
     expect(browser).toContain('target="_blank"');
     expect(browser).not.toContain('href="/swap"');
@@ -386,7 +390,11 @@ describe("the Ethereum pairs", () => {
   });
 
   it("check the Ethereum address's shape", () => {
-    expect(checkEthAddress(" 0x5FbDB2315678afecb367f032d93F642f64180aa3 ")).toEqual({ ok: true, address: "0x5FbDB2315678afecb367f032d93F642f64180aa3" });
+    expect(checkEthAddress(" 0x5FbDB2315678afecb367f032d93F642f64180aa3 ")).toEqual({ ok: true, address: "0x5FbDB2315678afecb367f032d93F642f64180aa3", checksummed: true });
+    // Typed in one case: no checksum to check, so the checksum form comes back to be shown.
+    expect(checkEthAddress("0x5fbdb2315678afecb367f032d93f642f64180aa3")).toEqual({ ok: true, address: "0x5FbDB2315678afecb367f032d93F642f64180aa3", checksummed: false });
+    // Mixed case with a wrong letter: refused.
+    expect(checkEthAddress("0x5FbDB2315678afecb367f032d93F642f64180aA3").ok).toBe(false);
     expect(checkEthAddress("").ok).toBe(false);
     expect(checkEthAddress("0x5FbDB2315678afecb367f032d93F642f64180aa").ok).toBe(false);
     expect(checkEthAddress("5FbDB2315678afecb367f032d93F642f64180aa3a").ok).toBe(false);

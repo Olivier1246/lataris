@@ -226,7 +226,7 @@ impl Anvil {
     }
 
     /// Deploy the test token standing in for USDC (6 decimals) and `SwapLock` allowing ETH
-    /// and it, with caps of 100 ETH and 1,000,000 USDC per lock and ten times that in total.
+    /// and it, with caps of 100 ETH and 1,000,000 USDC per lock.
     pub fn deploy_swaplock(&self) -> (Address, Address) {
         let bank = key(DEPLOYER_KEY);
         let mut token_code = bytecode("Tokens.sol", "MockERC20");
@@ -242,7 +242,6 @@ impl Anvil {
         code.extend(encode(&[
             Token::AddressArray(vec![[0; 20], usdc]),
             Token::UintArray(vec![eth, usd]),
-            Token::UintArray(vec![eth * 10, usd * 10]),
         ]));
         (self.deploy(&bank, code), usdc)
     }

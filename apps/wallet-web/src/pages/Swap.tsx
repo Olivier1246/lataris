@@ -431,9 +431,11 @@ function NewSwap({ info }: { info: SwapInfo }) {
               id={`${ids}-eth`}
               label={t("swap.your_ethereum_address")}
               hint={
-                sellsLtr(direction)
-                  ? t("swap.the_wallet_sends_the_asset_here_when_the_swap_ends", { asset: otherAssetOf(direction) })
-                  : t("swap.a_refund_and_unused_gas_go_here")
+                addressCheck?.ok && "checksummed" in addressCheck && !addressCheck.checksummed
+                  ? t("swap.check_it_against_your_wallet", { address: addressCheck.address })
+                  : sellsLtr(direction)
+                    ? t("swap.the_wallet_sends_the_asset_here_when_the_swap_ends", { asset: otherAssetOf(direction) })
+                    : t("swap.a_refund_and_unused_gas_go_here")
               }
               error={addressError}
             >

@@ -27,6 +27,7 @@ pub mod memo;
 pub mod protocol;
 pub mod quorum;
 pub mod record;
+pub mod release;
 pub mod rpc;
 pub mod store;
 pub mod terms;
@@ -294,10 +295,29 @@ impl Deployment {
         Ok(())
     }
 
-    /// [`Self::check`], the pairing with `lataris` and the legal gate.
+    /// [`Self::check`], the pairing with `lataris`, the legal gate, and the release's pin of the
+    /// network ([`release::pin`]): the pinned runtime code, and the pinned address once there is one.
     pub fn check_allowed(&self, lataris: Network, legal_opinion_ref: Option<&str>) -> Result<()> {
         check_pair(lataris, self.network, legal_opinion_ref)?;
-        self.check()
+        self.check()?;
+        if let Some(pin) = release::pin(self.network) {
+            if self.code_hash != pin.code_hash {
+                return Err(SwapError::Config(format!(
+                    "the SwapLock deployment's code hash is not the one this release pins for {:?}",
+                    self.network
+                )));
+            }
+            if pin
+                .deployed
+                .is_some_and(|(contract, _)| contract != self.contract)
+            {
+                return Err(SwapError::Config(format!(
+                    "the SwapLock deployment is not at the address this release pins for {:?}",
+                    self.network
+                )));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -457,6 +477,19 @@ mod tests {
         assert!(check_pair(Network::Main, EvmNetwork::Mainnet, None).is_err());
         assert!(check_pair(Network::Main, EvmNetwork::Mainnet, Some("")).is_err());
         assert!(check_pair(Network::Main, EvmNetwork::Mainnet, Some("opinion-1")).is_ok());
+    }
+
+    /// Review E, L5: a Sepolia deployment must run the code the release pins (the deploy
+    /// script's Sepolia build), whatever a settings file says.
+    #[test]
+    fn a_sepolia_deployment_must_run_the_pinned_code() {
+        let mut d = deployment(EvmNetwork::Sepolia, vec![(Asset::Usdc, SEPOLIA_USDC)]);
+        assert!(
+            d.check_allowed(Network::Devnet, None).is_err(),
+            "another code hash"
+        );
+        d.code_hash = release::pin(EvmNetwork::Sepolia).unwrap().code_hash;
+        assert!(d.check_allowed(Network::Devnet, None).is_ok());
     }
 
     fn deployment(network: EvmNetwork, tokens: Vec<(Asset, Address)>) -> Deployment {

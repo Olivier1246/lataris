@@ -803,7 +803,8 @@ and refuses these methods (-32601).
 | `getswap` | `id` | the swap as the screens show it: `state`, `step` (1 your lock, 2 the maker's, 3 your claim), `next` (the next automatic action, or `send_deposit`, `unlock`), `own_lock`, `maker_lock`, `claim`, `refund` (`chain`, `txid`, `confirmations`, `needed`), `refund_at`, `refund_in`, `refund_open`, `claim_window_in`, `fund_by`, `lock_by`, `deposit` (selling BTC: `address`, `at_least`, `received`; an Ethereum pair before its lock: the swap address, `at_least` and `received` in ETH, and selling USDC `token_at_least`, `token_received`), `payout_address`, `attention` (`code`, `detail`), `can_cancel`, `can_refund_now`, `keys_in_memory`; Ethereum pairs also `swap_address` and `sweep` (`to`, `txid`, `done`: sending what the swap address holds on to your Ethereum address, `next` `send_on` meanwhile) |
 | `listswaps` | | every swap as `getswap` gives it, newest first |
 | `cancelswap` | `id` | `state`: before your lock the swap is dropped; selling LTR after your lock and before the maker's, the LTR come back at once through the joint leaf, which the maker co-signs |
-| `refundswap` | `id` | `state`: sends the refund now, once your lock's refund time has passed on its chain (the service would send it at its next step anyway) |
+| `refundswap` | `id` | `state`: sends the refund now, once your lock's refund time has passed on its chain (the service would send it at its next step anyway); also from `claiming`, for a claim that never mined |
+| `withdrawswap` | `id` | `state`: an ended Ethereum-pair swap whose claim or refund the contract could not pay (a paused token, a blocked address) holds the coins in `owed`; this withdraws them now, to the swap's address, before they are sent on (the service does it by itself and retries; `getswap` shows `can_withdraw` and `next` `withdraw` meanwhile) |
 | `restoreswaps` | | `restored` (count), `deposits` (`address`, `value`, `attached`): every swap rebuilt from the recovery words and the chains (design §4.4). Needs the wallet unlocked. The service does this once by itself, at the first unlock after its first scan of a wallet *restored from its words*, so such a wallet finds its swaps; a wallet made from new words never asks a Bitcoin server until a swap is open or `restoreswaps` is called (the scan sends 20 seed-derived deposit scripts) |
 | `addswapmaker` | `url` (`https://`, or `http://` on this computer), `name`? | the maker, pinned to the identity key it shows now |
 | `removeswapmaker` | `url` | null |
@@ -1226,7 +1227,8 @@ words cannot be checked.
 
 **Not here.** Invoices, savings, multisig, watch-only, coin control, message signing, transfer frames, the work
 on top of a payment, database encryption, webhooks and "Look further for payments" stay with the desktop
-wallet. Swaps open the desktop app.
+wallet. Swaps run in the desktop and Android apps: the dashboard's Swap card names both and links to their download
+page.
 
 **Pinned builds.** A service worker serves only the files of the build it installed, each checked against the
 SHA-384 built into it. A new build is offered only when it is listed in the release's signed manifest (two

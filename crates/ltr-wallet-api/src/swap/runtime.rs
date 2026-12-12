@@ -53,7 +53,7 @@ use ltr_wallet::{Wallet, WalletError, WalletKind};
 use serde_json::{Value, json};
 
 use super::config::{BitcoinSources, SwapConfig, evm_network_for, networks_for};
-use super::evm::{EvmFacts, evm_config_unavailable};
+use super::evm::{EvmFacts, evm_config_unavailable, evm_deployment};
 use super::glue::{HostNode, WalletFunds, host, wallet_err};
 use super::quotes::{self, Fees, Maker, MakerSource};
 use super::revoke::Revocable;
@@ -464,7 +464,7 @@ impl SwapRuntime {
         wallet: &Arc<Mutex<Wallet>>,
         locked: bool,
     ) -> Result<Option<(SwapKeys, EthKeys)>> {
-        if evm_config_unavailable(&self.config).is_some() {
+        if evm_config_unavailable(&self.config, evm_network_for(self.networks.lataris)).is_some() {
             return Ok(None);
         }
         if !locked {
@@ -488,7 +488,7 @@ impl SwapRuntime {
                 |_| Vec::new(),
                 |l| {
                     l.into_iter()
-                        .filter(|r| !r.state.is_final() || r.needs_sweep())
+                        .filter(|r| !r.state.is_final() || r.needs_settling())
                         .map(|r| r.n)
                         .collect()
                 },
@@ -546,18 +546,10 @@ impl SwapRuntime {
         if let Some(r) = self.unavailable() {
             return Some(r);
         }
-        if let Some(r) = evm_config_unavailable(&self.config) {
+        if let Some(r) =
+            evm_config_unavailable(&self.config, evm_network_for(self.networks.lataris))
+        {
             return Some(r);
-        }
-        let on_network = self
-            .config
-            .ethereum
-            .deployment
-            .as_ref()
-            .and_then(|d| d.deployment().ok())
-            .is_some_and(|d| d.network == evm_network_for(self.networks.lataris));
-        if !on_network {
-            return Some("no_ethereum_deployment");
         }
         let live = guard(&self.live).clone();
         if let Some(l) = live {
@@ -735,7 +727,7 @@ impl SwapRuntime {
         let known: Vec<[u8; 16]> = guard(&self.evm_facts).keys().copied().collect();
         for rec in records
             .iter()
-            .filter(|r| !r.state.is_final() || r.needs_sweep() || !known.contains(&r.id))
+            .filter(|r| !r.state.is_final() || r.needs_settling() || !known.contains(&r.id))
         {
             let f = super::evm::evm_facts(live, &evm, rec, self.clock.now());
             guard(&self.evm_facts).insert(rec.id, f);
@@ -1107,13 +1099,8 @@ impl SwapRuntime {
             (g.is_locked(), g.db_encrypted())
         });
         let evm_reason = self.evm_reason();
-        let usdc = self
-            .config
-            .ethereum
-            .deployment
-            .as_ref()
-            .and_then(|d| d.deployment().ok())
-            .is_some_and(|d| d.token(ltr_swap::eth::Asset::Usdc).is_ok());
+        let usdc = evm_deployment(&self.config, evm_network_for(self.networks.lataris))
+            .is_some_and(|(d, _)| d.token(ltr_swap::eth::Asset::Usdc).is_ok());
         let usdc_reason = evm_reason.or((!usdc).then_some("no_ethereum_deployment"));
         json!({
             "available": reason.is_none(),
@@ -1528,6 +1515,26 @@ impl SwapRuntime {
             guard(&self.facts).insert(id, f);
         }
         Ok(json!({ "state": state }))
+    }
+
+    /// `withdrawswap`: withdraw now what the contract owes an ended Ethereum-pair swap (a payment
+    /// that failed and was credited); the service also does it by itself.
+    pub fn withdraw_now(&self, id: &str) -> std::result::Result<Value, RpcError> {
+        let id = parse_id(id)?;
+        let live = self.live().map_err(|e| rpc_err(&e))?;
+        let _g = guard(&self.step_lock);
+        let evm = self.evm_engine(&live);
+        let rec = match &evm {
+            Some(e) => e.store().get(&id).map_err(|e| rpc_err(&e))?,
+            None => None,
+        };
+        let (Some(evm), Some(rec)) = (evm, rec) else {
+            return Err(RpcError::params("no Ethereum-pair swap with this id")
+                .with_reason("swap_not_found"));
+        };
+        let r = Self::evm_withdraw_now(&evm, &rec)?;
+        self.read_evm_facts(&live, &evm, &id);
+        Ok(r)
     }
 
     /// `restoreswaps`: rebuild every swap of this wallet from its words and the chains.

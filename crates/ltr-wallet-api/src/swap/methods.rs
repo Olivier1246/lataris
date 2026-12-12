@@ -64,6 +64,7 @@ pub fn call(rt: &SwapRuntime, method: &str, params: &Value) -> R {
         "listswaps" => rt.list().map_err(|e| rpc_err(&e)),
         "cancelswap" => rt.cancel(p.str(0, "id")?),
         "refundswap" => rt.refund_now(p.str(0, "id")?),
+        "withdrawswap" => rt.withdraw_now(p.str(0, "id")?),
         "restoreswaps" => rt.restore().map_err(|e| rpc_err(&e)),
         "addswapmaker" => rt
             .add_maker(p.str(0, "url")?, p.opt_str(1, "name")?)

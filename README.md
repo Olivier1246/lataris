@@ -51,7 +51,7 @@ block explorer, the miner and pool, the SDKs and the specification.
   </tr>
   <tr>
     <td width="50%" valign="top"><b>Wallets on every device</b><br>A desktop app for Windows, macOS and Linux, a wallet in the browser, and an Android app. Keys are made and kept on your device and restored from 24 recovery words.</td>
-    <td width="50%" valign="top"><b>Swaps without a middleman</b><br>Trade LTR for Bitcoin directly from the desktop app. Both sides are locked to one hash; if anything stops, each side gets its own coins back after a timeout.</td>
+    <td width="50%" valign="top"><b>Swaps without a middleman</b><br>Trade LTR for Bitcoin directly from the desktop and Android apps. Both sides are locked to one hash; if anything stops, each side gets its own coins back after a timeout.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><b>Custody that fits</b><br>Watch-only wallets, an offline signer, multisignature custody and partially signed transactions (PSLT) for people who keep larger balances apart.</td>

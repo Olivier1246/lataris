@@ -16,6 +16,20 @@ use crate::record::{Role, State};
 use crate::terms::Signed;
 use crate::timeouts::{Refusal, i2, is_fresh, refund_open};
 
+/// Signed terms and their record, prepared by [`EvmEngine::maker_prepare`] and stored by
+/// [`EvmEngine::maker_commit`].
+pub struct EvmAcceptance {
+    rec: EvmSwapRecord,
+    signed: Signed,
+}
+
+impl EvmAcceptance {
+    /// The swap's id.
+    pub const fn id(&self) -> [u8; 16] {
+        self.rec.id
+    }
+}
+
 impl EvmEngine {
     /// The maker's identity public key.
     pub fn maker_identity(&self) -> Result<PublicKey> {
@@ -88,8 +102,27 @@ impl EvmEngine {
     }
 
     /// Accept a taker's acceptance of one of this maker's quotes: sign terms with
-    /// `T_c = tip time_c + D_c` and store the swap.
+    /// `T_c = tip time_c + D_c` and store the swap ([`Self::maker_prepare`], then
+    /// [`Self::maker_commit`]).
     pub fn maker_accept(&self, req: &EvmAcceptRequest) -> Result<Signed> {
+        let prepared = self.maker_prepare(req)?;
+        self.maker_commit(prepared)
+    }
+
+    /// Store prepared terms (no chain read): created once, so of two acceptances of one quote
+    /// racing only one stores its terms. The kit holds its acceptance lock around this alone
+    /// (review E, L4).
+    pub fn maker_commit(&self, prepared: EvmAcceptance) -> Result<Signed> {
+        if (self.paused)() {
+            return Err(SwapError::Refused("paused".into()));
+        }
+        self.create(&prepared.rec, "the quote was already accepted")?;
+        Ok(prepared.signed)
+    }
+
+    /// Everything an acceptance reads from the chains (activation, both tips, the counter) and
+    /// the signed terms, not yet stored.
+    pub fn maker_prepare(&self, req: &EvmAcceptRequest) -> Result<EvmAcceptance> {
         self.trees_active()?;
         let identity = self.keys.maker_identity()?;
         if !req.quote.verify(&identity.public_key(), &self.genesis) {
@@ -178,11 +211,12 @@ impl EvmEngine {
             version: 0,
             sweep_to: None,
             swept: false,
+            eth_from_block: None,
+            owed_checked: false,
         };
+        rec.eth_from_block = Some(self.search_start()?);
         rec.note(now, "terms signed");
-        // Created once: of two acceptances of one quote racing, only one stores its terms.
-        self.create(&rec, "the quote was already accepted")?;
-        Ok(signed)
+        Ok(EvmAcceptance { rec, signed })
     }
 
     /// The maker's view of swap `id`.
@@ -234,7 +268,7 @@ impl EvmEngine {
             }
             EvmDirection::BuyLtr => {
                 let want = terms.eth_lock(&[]);
-                let Some(fact) = self.eth_lock_fact(&want, true)? else {
+                let Some(fact) = self.eth_lock_fact(&want, true, self.search_from(rec))? else {
                     return Ok(());
                 };
                 if fact.status != Status::Locked || !fact.decisive || fact.confirmations < k {
@@ -336,8 +370,11 @@ impl EvmEngine {
         }
     }
 
-    /// `x`, if the taker revealed it claiming the maker's lock.
-    fn maker_find_preimage(
+    /// `x`, if the taker revealed it claiming the maker's lock: `Ok(None)` while that lock is not
+    /// claimed. Once the maker's Ethereum lock is claimed, x is read from the claim's log; while no
+    /// source shows it yet that is an error (the step notes it and tries again), never "nothing":
+    /// a claim seen always leads to x and the maker's own claim (review E, H1).
+    pub(crate) fn maker_find_preimage(
         &self,
         rec: &EvmSwapRecord,
         terms: &EvmTerms,
@@ -346,10 +383,21 @@ impl EvmEngine {
             return Ok(Some(x));
         }
         match terms.pair.direction {
-            EvmDirection::SellLtr => match &rec.eth_lock {
-                Some(p) => self.eth.preimage(&self.id_of(p), &terms.hash_lock),
-                None => Ok(None),
-            },
+            EvmDirection::SellLtr => {
+                let Some(p) = &rec.eth_lock else {
+                    return Ok(None);
+                };
+                if self.status_of(p)? != Status::Claimed {
+                    return Ok(None);
+                }
+                self.eth
+                    .preimage(&self.id_of(p), &terms.hash_lock, self.search_from(rec))?
+                    .map(Some)
+                    .ok_or_else(|| SwapError::Source {
+                        source_name: "ethereum".into(),
+                        detail: "the lock is claimed but no source shows the claim's x yet".into(),
+                    })
+            }
             EvmDirection::BuyLtr => match &rec.ltr_outpoint {
                 Some(op) => self.ltr_preimage(terms, op),
                 None => Ok(None),
@@ -358,7 +406,12 @@ impl EvmEngine {
     }
 
     /// Claim the taker's lock with `x`, at once (I4).
-    fn maker_claim_c1(&self, rec: &mut EvmSwapRecord, terms: &EvmTerms, x: [u8; 32]) -> Result<()> {
+    pub(crate) fn maker_claim_c1(
+        &self,
+        rec: &mut EvmSwapRecord,
+        terms: &EvmTerms,
+        x: [u8; 32],
+    ) -> Result<()> {
         rec.preimage = Some(x);
         match terms.pair.direction {
             EvmDirection::SellLtr => {

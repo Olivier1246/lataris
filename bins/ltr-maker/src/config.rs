@@ -165,7 +165,7 @@ pub struct EthereumConfig {
 /// Limits of the Ethereum pairs (`[evm_risk]`), in base units as decimal strings; the counts
 /// and per-IP limits of `[risk]` apply to all pairs, and what the maker gives in LTR counts
 /// against `risk.max_locked_ltr` and `risk.daily_cap_ltr`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvmRiskConfig {
     /// Wei promised or locked at once, at most.
@@ -189,6 +189,29 @@ pub struct EvmRiskConfig {
     /// Wei the inventory address keeps for gas (claims and refunds).
     #[serde(default, with = "u128_string")]
     pub eth_gas_reserve: u128,
+    /// Ethereum-pair quotes per minute from all clients together (each costs the maker's own
+    /// endpoints a handful of reads: review E, L4).
+    #[serde(default = "default_quotes_per_min")]
+    pub quotes_per_min: u32,
+}
+
+const fn default_quotes_per_min() -> u32 {
+    120
+}
+
+impl Default for EvmRiskConfig {
+    fn default() -> Self {
+        Self {
+            max_locked_eth: 0,
+            max_locked_usdc: 0,
+            max_locked_usdt: 0,
+            daily_cap_eth: 0,
+            daily_cap_usdc: 0,
+            daily_cap_usdt: 0,
+            eth_gas_reserve: 0,
+            quotes_per_min: default_quotes_per_min(),
+        }
+    }
 }
 
 /// Every Ethereum pair, by its config key.
@@ -320,6 +343,14 @@ impl Config {
         let cfg = |why: String| SwapError::Config(format!("ethereum: {why}"));
         let network = EvmNetwork::from_chain_id(e.chain_id)
             .ok_or_else(|| cfg(format!("unknown chain id {}", e.chain_id)))?;
+        // Logs are searched from the deployment's block in bounded windows: on a public chain
+        // the block must be given (review E, M2).
+        if network != EvmNetwork::Anvil && e.from_block == 0 {
+            return Err(cfg(
+                "from_block (the deployment's block, as the deploy script prints it) is required"
+                    .into(),
+            ));
+        }
         let addr = |s: &str| parse_address(s).map_err(|err| cfg(err.to_string()));
         let code_hash: [u8; 32] = hex::decode(e.code_hash.trim_start_matches("0x"))
             .ok()

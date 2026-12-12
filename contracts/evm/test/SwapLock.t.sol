@@ -12,7 +12,7 @@ import {
     MockReturnBomb,
     MockGasBurningToken
 } from "./mocks/Tokens.sol";
-import {Reverter, GasBurner, GasHungry, ReentrantRecipient} from "./mocks/Recipients.sol";
+import {Reverter, Refuser, GasBurner, GasHungry, ReentrantRecipient} from "./mocks/Recipients.sol";
 
 contract SwapLockTest is SwapLockBase {
     event Locked(
@@ -29,7 +29,7 @@ contract SwapLockTest is SwapLockBase {
     event Refunded(bytes32 indexed id);
     event Released(bytes32 indexed id);
     event Credited(address indexed to, address indexed token, uint256 amount);
-    event Withdrawn(address indexed owner, address indexed token, address to, uint256 amount);
+    event Withdrawn(address indexed owner, address indexed token, uint256 amount);
 
     // ----- constructor and views -----
 
@@ -43,27 +43,24 @@ contract SwapLockTest is SwapLockBase {
     }
 
     function test_caps_view() public view {
-        (bool ok, uint256 p, uint256 m) = swap.caps(ETH);
+        (bool ok, uint256 p) = swap.caps(ETH);
         assertTrue(ok);
         assertEq(p, ETH_PER_LOCK);
-        assertEq(m, ETH_TOTAL);
-        (ok, p, m) = swap.caps(address(usdc));
+        (ok, p) = swap.caps(address(usdc));
         assertTrue(ok);
         assertEq(p, USD_PER_LOCK);
-        assertEq(m, USD_TOTAL);
-        (ok, p, m) = swap.caps(address(usdt));
+        (ok, p) = swap.caps(address(usdt));
         assertTrue(ok);
-        (ok, p, m) = swap.caps(address(0xBEEF));
+        (ok, p) = swap.caps(address(0xBEEF));
         assertFalse(ok);
         assertEq(p, 0);
-        assertEq(m, 0);
     }
 
     function test_constructor_refusesBadConfig() public {
         address[] memory none = new address[](0);
         uint256[] memory zero = new uint256[](0);
         vm.expectRevert(SwapLock.BadConfig.selector);
-        new SwapLock(none, zero, zero);
+        new SwapLock(none, zero);
 
         address[] memory four = new address[](4);
         uint256[] memory fourU = new uint256[](4);
@@ -72,28 +69,26 @@ contract SwapLockTest is SwapLockBase {
         four[3] = address(new MockERC20("a", "a", 6));
         for (uint256 i; i < 4; i++) fourU[i] = 1;
         vm.expectRevert(SwapLock.BadConfig.selector);
-        new SwapLock(four, fourU, fourU);
+        new SwapLock(four, fourU);
 
         address[] memory two = new address[](2);
         uint256[] memory one = new uint256[](1);
         one[0] = 1;
         two[1] = address(usdc);
         vm.expectRevert(SwapLock.BadConfig.selector);
-        new SwapLock(two, one, one);
+        new SwapLock(two, one);
 
         uint256[] memory twoU = new uint256[](2);
         twoU[0] = 1;
         twoU[1] = 1;
         two[1] = ETH;
         vm.expectRevert(SwapLock.BadConfig.selector); // a token twice
-        new SwapLock(two, twoU, twoU);
+        new SwapLock(two, twoU);
 
         vm.expectRevert(SwapLock.BadConfig.selector); // per-lock cap 0
-        deploy1(ETH, 0, 1);
-        vm.expectRevert(SwapLock.BadConfig.selector); // per-lock above total
-        deploy1(ETH, 2, 1);
+        deploy1(ETH, 0);
         vm.expectRevert(SwapLock.BadConfig.selector); // a token without code
-        deploy1(address(0xBEEF), 1, 1);
+        deploy1(address(0xBEEF), 1);
     }
 
     // ----- lock -----
@@ -199,22 +194,20 @@ contract SwapLockTest is SwapLockBase {
         lockAs(taker, ethLock(ETH_PER_LOCK));
     }
 
-    function test_lock_refusesOverTotalCap() public {
-        L memory first = ethLock(10 ether);
-        lockAs(taker, first);
-        L memory l = ethLock(10 ether);
-        l.memo = hex"02";
-        lockAs(taker, l);
-        l.memo = hex"03";
-        l.amount = 1;
-        vm.expectRevert(SwapLock.CapExceeded.selector);
-        lockAs(taker, l);
-        // A refund frees room again.
-        vm.warp(first.timelock);
-        refundAs(swap, stranger, first);
-        l.timelock = block.timestamp + 7 hours;
-        lockAs(taker, l);
-        assertEq(swap.locked(ETH), 10 ether + 1);
+    /// Review E, M3: a locker who locks a lot to itself (recipient and refundTo its own, the
+    /// longest timelock) must not keep anyone else from locking.
+    function test_lock_oneLockerCannotFillTheContract() public {
+        for (uint256 i; i < 3; ++i) {
+            L memory own = ethLock(ETH_PER_LOCK);
+            own.recipient = stranger;
+            own.refundTo = stranger;
+            own.timelock = block.timestamp + 30 days;
+            own.memo = abi.encodePacked(i);
+            lockAs(stranger, own);
+        }
+        // The taker's swap still locks.
+        lockAs(taker, ethLock(1 ether));
+        assertEq(swap.locked(ETH), 3 * ETH_PER_LOCK + 1 ether);
     }
 
     function test_lock_refusesDuplicate() public {
@@ -239,7 +232,7 @@ contract SwapLockTest is SwapLockBase {
 
     function test_lock_refusesFeeOnTransfer() public {
         MockFeeOnTransfer fee = new MockFeeOnTransfer();
-        SwapLock s = deploy1(address(fee), 1e30, 1e30);
+        SwapLock s = deploy1(address(fee), 1e30);
         fee.mint(taker, 1e18);
         L memory l = ethLock(1e18);
         l.token = address(fee);
@@ -390,8 +383,8 @@ contract SwapLockTest is SwapLockBase {
 
     // ----- pushes that fail: credited, then pulled -----
 
-    function test_pushToReverter_creditsOwed_thenWithdrawTo() public {
-        Reverter r = new Reverter();
+    function test_pushToRefuser_creditsOwed_thenWithdrawn() public {
+        Refuser r = new Refuser();
         L memory l = ethLock(1 ether);
         l.recipient = address(r);
         lockAs(taker, l);
@@ -401,12 +394,12 @@ contract SwapLockTest is SwapLockBase {
         assertEq(swap.owed(address(r), ETH), 1 ether);
         assertEq(swap.locked(ETH), 0);
         assertEq(address(swap).balance, 1 ether);
-        address dest = makeAddr("dest");
+        r.setRefusing(false);
         vm.expectEmit(address(swap));
-        emit Withdrawn(address(r), ETH, dest, 1 ether);
+        emit Withdrawn(address(r), ETH, 1 ether);
         vm.prank(address(r));
-        swap.withdraw(ETH, dest);
-        assertEq(dest.balance, 1 ether);
+        swap.withdraw(ETH);
+        assertEq(address(r).balance, 1 ether);
         assertEq(swap.owed(address(r), ETH), 0);
         assertEq(address(swap).balance, 0);
     }
@@ -421,25 +414,9 @@ contract SwapLockTest is SwapLockBase {
         assertEq(swap.owed(address(g), ETH), 1 ether);
     }
 
-    function test_pushToBlacklisted_creditsOwed_withdrawElsewhere() public {
-        MockBlacklist b = new MockBlacklist();
-        SwapLock s = deploy1(address(b), 1e12, 1e12);
-        b.mint(maker, 1e9);
-        L memory l = usdcLock(1e9);
-        l.token = address(b);
-        lockAs(s, maker, l);
-        b.setBlocked(taker, true);
-        claimAs(s, stranger, l, X);
-        assertEq(s.owed(taker, address(b)), 1e9);
-        address other = makeAddr("taker's other address");
-        vm.prank(taker);
-        s.withdraw(address(b), other);
-        assertEq(b.balanceOf(other), 1e9);
-    }
-
     function test_issuerFreezesContract_fundsStayAccounted() public {
         MockBlacklist b = new MockBlacklist();
-        SwapLock s = deploy1(address(b), 1e12, 1e12);
+        SwapLock s = deploy1(address(b), 1e12);
         b.mint(maker, 1e9);
         L memory l = usdcLock(1e9);
         l.token = address(b);
@@ -449,16 +426,16 @@ contract SwapLockTest is SwapLockBase {
         assertEq(s.owed(taker, address(b)), 1e9);
         vm.prank(taker);
         vm.expectRevert(bytes("blacklisted"));
-        s.withdraw(address(b), taker);
+        s.withdraw(address(b));
         b.setBlocked(address(s), false);
         vm.prank(taker);
-        s.withdraw(address(b), taker);
+        s.withdraw(address(b));
         assertEq(b.balanceOf(taker), 1e9);
     }
 
     function test_tokenReturningFalse_creditsOwed() public {
         MockFalseReturn f = new MockFalseReturn();
-        SwapLock s = deploy1(address(f), 1e12, 1e12);
+        SwapLock s = deploy1(address(f), 1e12);
         f.mint(maker, 1e6);
         L memory l = usdcLock(1e6);
         l.token = address(f);
@@ -471,7 +448,7 @@ contract SwapLockTest is SwapLockBase {
 
     function test_tokenBurningGas_creditsOwed() public {
         MockGasBurningToken g = new MockGasBurningToken();
-        SwapLock s = deploy1(address(g), 1e12, 1e12);
+        SwapLock s = deploy1(address(g), 1e12);
         g.mint(maker, 1e6);
         L memory l = usdcLock(1e6);
         l.token = address(g);
@@ -483,7 +460,7 @@ contract SwapLockTest is SwapLockBase {
 
     function test_tokenReturnBomb_paysWithBoundedGas() public {
         MockReturnBomb t = new MockReturnBomb();
-        SwapLock s = deploy1(address(t), 1e12, 1e12);
+        SwapLock s = deploy1(address(t), 1e12);
         t.mint(maker, 1e6);
         L memory l = usdcLock(1e6);
         l.token = address(t);
@@ -518,13 +495,32 @@ contract SwapLockTest is SwapLockBase {
         assertTrue(sawSuccess, "enough gas pays");
     }
 
+    /// Review E, L1: what a failed push credited goes to the credited address only, so a
+    /// blocklisted owner cannot move a blocklisted token elsewhere through the contract.
+    function test_withdraw_paysTheCallerOnly() public {
+        MockBlacklist b = new MockBlacklist();
+        SwapLock s = deploy1(address(b), 1e12);
+        b.mint(maker, 1e9);
+        L memory l = usdcLock(1e9);
+        l.token = address(b);
+        lockAs(s, maker, l);
+        b.setBlocked(taker, true);
+        claimAs(s, stranger, l, X);
+        assertEq(s.owed(taker, address(b)), 1e9);
+        vm.prank(taker);
+        vm.expectRevert(bytes("blacklisted"));
+        s.withdraw(address(b));
+        b.setBlocked(taker, false);
+        vm.prank(taker);
+        s.withdraw(address(b));
+        assertEq(b.balanceOf(taker), 1e9);
+        assertEq(s.owed(taker, address(b)), 0);
+    }
+
     function test_withdraw_refusals() public {
         vm.prank(taker);
         vm.expectRevert(SwapLock.NothingOwed.selector);
-        swap.withdraw(ETH, taker);
-        vm.prank(taker);
-        vm.expectRevert(SwapLock.ZeroAddress.selector);
-        swap.withdraw(ETH, address(0));
+        swap.withdraw(ETH);
     }
 
     function test_withdrawToReverter_revertsAndKeepsOwed() public {
@@ -535,7 +531,7 @@ contract SwapLockTest is SwapLockBase {
         claimAs(swap, maker, l, X);
         vm.prank(address(r));
         vm.expectRevert(SwapLock.TransferFailed.selector);
-        swap.withdraw(ETH, address(r));
+        swap.withdraw(ETH);
         assertEq(swap.owed(address(r), ETH), 1 ether);
     }
 
@@ -569,12 +565,12 @@ contract SwapLockTest is SwapLockBase {
         b.recipient = address(rr);
         b.memo = hex"0c";
         lockAs(taker, b);
-        rr.arm(address(swap), abi.encodeCall(SwapLock.withdraw, (ETH, address(rr))));
+        rr.arm(address(swap), abi.encodeCall(SwapLock.withdraw, (ETH)));
         claimAs(swap, stranger, b, X); // its receive re-enters withdraw: refused, so credited
         assertEq(swap.owed(address(rr), ETH), 1 ether);
         vm.prank(address(rr));
         vm.expectRevert(SwapLock.TransferFailed.selector); // receive re-enters again and fails
-        swap.withdraw(ETH, address(rr));
+        swap.withdraw(ETH);
         assertEq(swap.owed(address(rr), ETH), 1 ether);
     }
 

@@ -8,6 +8,19 @@ contract Reverter {
     }
 }
 
+/// @notice Refuses payments while `refusing` is set (a wallet that failed the push and is fixed later).
+contract Refuser {
+    bool public refusing = true;
+
+    function setRefusing(bool r) external {
+        refusing = r;
+    }
+
+    receive() external payable {
+        if (refusing) revert("not now");
+    }
+}
+
 /// @notice Burns all the gas it is given when paid.
 contract GasBurner {
     receive() external payable {

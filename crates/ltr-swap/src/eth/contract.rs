@@ -23,7 +23,7 @@ pub const REFUND_SIG: &str = "refund(address,uint256,address,address,bytes32,uin
 /// `release(…)`.
 pub const RELEASE_SIG: &str = "release(address,uint256,address,address,bytes32,uint256,bytes32)";
 /// `withdraw(token, to)`.
-pub const WITHDRAW_SIG: &str = "withdraw(address,address)";
+pub const WITHDRAW_SIG: &str = "withdraw(address)";
 /// `status(id)`.
 pub const STATUS_SIG: &str = "status(bytes32)";
 /// `owed(owner, token)`.
@@ -185,9 +185,9 @@ pub fn release_data(p: &LockParams) -> Vec<u8> {
     encode_call(RELEASE_SIG, &fields(p))
 }
 
-/// `withdraw(token, to)`: what a failed push credited to the caller.
-pub fn withdraw_data(token: &Address, to: &Address) -> Vec<u8> {
-    encode_call(WITHDRAW_SIG, &[Token::Address(*token), Token::Address(*to)])
+/// `withdraw(token)`: what a failed push credited to the caller, paid to the caller.
+pub fn withdraw_data(token: &Address) -> Vec<u8> {
+    encode_call(WITHDRAW_SIG, &[Token::Address(*token)])
 }
 
 /// `status(id)`.

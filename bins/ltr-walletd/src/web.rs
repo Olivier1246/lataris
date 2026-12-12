@@ -127,6 +127,7 @@ pub const WEB_METHODS: &[&str] = &[
     "unlock",
     "validateaddress",
     "verifymessage",
+    "withdrawswap",
 ];
 
 /// The browser's methods that sign or spend: a browser session may call them only while the

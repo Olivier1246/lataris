@@ -2146,6 +2146,7 @@ dependencies = [
  "ltr-p2p",
  "ltr-primitives",
  "ltr-randomx",
+ "ltr-swap",
  "ltr-wallet",
  "ltr-wallet-api",
  "ltr-walletd",

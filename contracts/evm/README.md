@@ -12,14 +12,16 @@ allowlisted ERC-20 tokens (USDC on the testnet; USDC and USDT on the main networ
 - `claim(…, memoHash, preimage)`: anyone; pays the recipient once `sha256(preimage) == hashlock`.
 - `refund(…)`: anyone, from `block.timestamp >= timelock`; pays `refundTo`.
 - `release(…)`: the recipient only, any time; pays `refundTo` (gives up the claim early).
-- `withdraw(token, to)`: what a failed payment left owed to the caller, to any address.
+- `withdraw(token)`: what a failed payment left owed to the caller, paid to the caller (review E, L1:
+  a blocklisted owner cannot move a blocklisted token elsewhere through the contract).
 
 Every call that ends a lock passes its fields back; the contract recomputes the id. A claim is
 possible until the lock is refunded, also after the timelock (the protocol's own margins decide who
 should act when).
 
 **Limits fixed at deployment (immutables, so the runtime code hash pins them):** the allowlist
-(`address(0)` is ETH), a per-lock cap and a total cap per token. Timelocks between now + 1 hour and
+(`address(0)` is ETH) and a per-lock cap per token; no cap on all locks together, which anyone could
+fill with locks to itself and so block every swap (review E, M3). Timelocks between now + 1 hour and
 now + 30 days. No owner, no upgrade, no fee, no pause.
 
 **Payments are pushes with a gas cap** (ETH: 50,000 gas, no return data copied; tokens: a
@@ -57,10 +59,10 @@ and forge-std v1.17.0 (tests only), unchanged, with their release hashes in each
 
 ## Tests
 - `test/SwapLock.t.sol`: every refusal of `lock` (allowlist, zero amount or address, memo of 129
-  bytes, timelock bounds, per-lock and total caps, duplicate id, wrong `msg.value`, value with a
+  bytes, timelock bounds, the per-lock cap, a locker filling the contract, duplicate id, wrong `msg.value`, value with a
   token, fee-on-transfer, no allowance); claim, refund and release paths and their refusals; pushes
   to a reverting recipient, a gas burner, a blacklisted address, a token returning `false`, a token
-  burning gas, a token returning a 20 kB payload; withdrawals elsewhere; an issuer freezing the
+  burning gas, a token returning a 20 kB payload; withdrawals to the caller only; an issuer freezing the
   contract; a starved push reverting instead of crediting; re-entry from a recipient into `claim`
   and `withdraw`; USDT's quirks; memo front-running (another memo is another id; an identical copy
   makes the taker's lock revert as a duplicate and refunds to the taker).
@@ -70,7 +72,7 @@ and forge-std v1.17.0 (tests only), unchanged, with their release hashes in each
 - `test/SwapLockInvariant.t.sol`: a handler drives locks, claims (right and wrong preimages),
   refunds, releases, withdrawals and time over ETH and a token, with recipients that refuse
   payment. Invariants: the contract's balance of each token equals `locked` plus everything `owed`
-  (nothing stuck, nothing missing); `locked` stays within the total cap; each id ends once
+  (nothing stuck, nothing missing); each id ends once
   (claimed XOR refunded) and a final status never changes; no refund before its timelock; no
   release but by the recipient; no claim without the preimage.
 
@@ -79,8 +81,8 @@ and forge-std v1.17.0 (tests only), unchanged, with their release hashes in each
 maker kit's `[ethereum]` section and the wallet's deployment file pin: `chain_id`, `contract`,
 `code_hash` (`keccak256` of the runtime code) and `from_block`. The allowlist is fixed per network
 (Sepolia: ETH and Circle's USDC; main: ETH, Circle's USDC and Tether's USDT). Sepolia has small default
-caps (1 ETH per lock, 10 ETH in all; 1,000 USDC per lock, 10,000 in all); the main network has no
-defaults, and every `SWAPLOCK_*_PER_LOCK` / `SWAPLOCK_*_TOTAL` must be set (base units). The key is
+per-lock caps (1 ETH, 1,000 USDC); the main network has no defaults, and every `SWAPLOCK_*_PER_LOCK`
+must be set (base units). The key is
 given to forge, never written in the script or the repository:
 ```
 cd contracts/evm
@@ -90,9 +92,11 @@ forge script script/DeploySwapLock.s.sol --rpc-url <Sepolia JSON-RPC URL> --acco
 a little ETH for gas and holds no power over the contract afterwards (no owner). Then:
 1. Check the deployment from two independent operators: `cast code <contract> --rpc-url <url>` piped to
    `cast keccak` must give the printed `code_hash` on both.
-2. Put the printed values into the maker kit's `[ethereum]` section (`docs/MAKER.md`) and the wallet's
-   Ethereum deployment setting (`docs/SWAPS.md`, "In the apps"). Until a deployment is configured, the
-   wallet shows the Ethereum pairs as unavailable.
+2. Put the printed address and block into the release pin (`crates/ltr-swap/src/eth/release.rs`; its code hash
+   is the script's Sepolia build with the default caps, checked by `test/DeploySwapLock.t.sol`, so other caps
+   need that hash changed too) and into the maker kit's `[ethereum]` section (`docs/MAKER.md`). Until the
+   release pins an address, the wallet shows the Ethereum pairs as unavailable; a deployment file given to the
+   wallet must run the pinned code (review E, L5).
 
 `test/DeploySwapLock.t.sol` runs the script against Sepolia's chain id and checks the main network's
 refusal without caps.
@@ -105,15 +109,15 @@ test's total.
 
 | Function | Min | Median | Max | Calls |
 |---|---:|---:|---:|---:|
-| `lock` | 29,272 | 79,686 | 125,498 | 106 |
-| `claim` | 32,348 | 92,000 | 170,274 | 73 |
-| `refund` | 31,884 | 48,436 | 127,544 | 11 |
-| `release` | 31,913 | 31,913 | 50,906 | 3 |
-| `withdraw` | 26,998 | 48,907 | 72,442 | 8 |
-| `lockId` (view) | 1,112 | 1,112 | 1,112 | 5 |
-| `caps` (view) | 539 | 632 | 725 | 9 |
+| `lock` | 29,259 | 79,376 | 125,188 | 106 |
+| `claim` | 32,370 | 92,000 | 170,296 | 73 |
+| `refund` | 31,817 | 48,369 | 127,477 | 10 |
+| `release` | 31,935 | 31,935 | 50,928 | 3 |
+| `withdraw` | 29,022 | 42,507 | 71,648 | 8 |
+| `lockId` (view) | 1,045 | 1,045 | 1,045 | 5 |
+| `caps` (view) | 515 | 608 | 701 | 9 |
 
-Deployment: 1,236,047 gas, 7,245 bytes of runtime code. The wallet's gas figures before a call can be
+Deployment: 1,181,526 gas, 6,586 bytes of runtime code. The wallet's gas figures before a call can be
 simulated (`crates/ltr-swap/src/eth/contract.rs`) stay above these maximums: lock 120,000 (ETH) and
 160,000 (token), claim 180,000, refund 160,000; every real call is simulated on each JSON-RPC operator
 first and sent with that estimate plus 30 %.
@@ -121,8 +125,8 @@ first and sent with that estimate plus 30 %.
 ## Design notes
 **Trust assumptions.** USDC and USDT are upgradeable and their issuers can freeze addresses,
 including this contract. A freeze or a malicious upgrade can strand or take what the contract holds
-of that token; the per-token caps bound how much that is, and only a new deployment (pinned in a
-signed manifest) raises them. ETH has no such issuer. The contract trusts nothing else: no owner,
+of that token; the per-lock caps bound each lock, and only a new deployment (pinned in the release)
+changes them. ETH has no such issuer. The contract trusts nothing else: no owner,
 no oracle, no external call except the token's own `transferFrom`/`transfer`/`balanceOf` and the
 payment to the recipient or `refundTo`.
 
@@ -139,7 +143,7 @@ payment to the recipient or `refundTo`.
 4. `claim` stays possible after the timelock until someone refunds; the protocol's margins (the
    taker reveals only with R = 1 h left; refunds open D1 = 7 h and D2 = 3 h after the terms) rely
    on that ordering, not on the contract.
-5. `withdraw` sends ETH with all gas and no gas cap (the owner chooses `to`), after zeroing
+5. `withdraw` sends ETH with all gas and no gas cap, to the caller only, after zeroing
    `owed` and under the guard.
 6. Allowlist immutables: unused slots compare against `address(0)` but are skipped by `COUNT`, so
    ETH is allowed only when it is listed.

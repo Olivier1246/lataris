@@ -7,6 +7,7 @@ import { amountParts, type AmountParts, formatCoins, formatNumber, NBSP } from "
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, Code, rpc } from "../api";
 import { parseCoins } from "../amount";
+import { toChecksumAddress } from "../eip55";
 import { isReason, REASONS, reasonKey } from "../errorreason";
 import { t } from "../i18n/t";
 
@@ -118,6 +119,7 @@ export type Next =
   | "wait_refund"
   | "unlock"
   | "send_on"
+  | "withdraw"
   | "none";
 export type AttentionCode =
   | "sources_disagree"
@@ -132,6 +134,7 @@ export type AttentionCode =
   | "unattached_funds"
   | "fees_high"
   | "lock_too_small"
+  | "owed"
   | "other";
 
 export interface Leg {
@@ -201,6 +204,8 @@ export interface SwapStatus {
   swap_address?: string | null;
   /** Ethereum pairs: sending what the swap address holds on to the user's address once it ends. */
   sweep?: { to: string; txid: string | null; done: boolean } | null;
+  /** Ethereum pairs: the contract holds coins for this swap (a payment it could not make): `withdrawswap`. */
+  can_withdraw?: boolean;
 }
 
 export interface Restored {
@@ -223,6 +228,7 @@ export const swaps = {
   list: () => rpc<SwapStatus[]>("listswaps"),
   cancel: (id: string) => rpc<{ state: SwapState }>("cancelswap", { id }),
   refund: (id: string) => rpc<{ state: SwapState }>("refundswap", { id }),
+  withdraw: (id: string) => rpc<{ state: SwapState }>("withdrawswap", { id }),
   restore: () => rpc<Restored>("restoreswaps"),
   addMaker: (url: string, name?: string) => rpc<Maker>("addswapmaker", name ? { url, name } : { url }),
   removeMaker: (url: string) => rpc<null>("removeswapmaker", { url }),
@@ -428,12 +434,21 @@ export function outsideLimits(q: Quote, units: number): boolean {
   return units < q.min_units || units > q.max_units;
 }
 
-/** The person's Ethereum address, checked for its shape: `0x` and 40 hexadecimal digits, not the zero address. The wallet service checks a mixed-case address's EIP-55 checksum. */
-export function checkEthAddress(text: string): { ok: true; address: string } | { ok: false; error: string } {
+/**
+ * The person's Ethereum address: `0x` and 40 hexadecimal digits, not the zero address, and in mixed case exactly its
+ * EIP-55 checksum. `address` is always the checksum form (sent to `startswap`); `checksummed` says whether it was typed
+ * that way: an address typed all in one case carries no checksum, so the screen shows the checksum form back to be
+ * compared with the person's wallet (review E, L3).
+ */
+export function checkEthAddress(text: string): { ok: true; address: string; checksummed: boolean } | { ok: false; error: string } {
   const a = text.trim();
   if (a === "") return { ok: false, error: t("swap.enter_your_ethereum_address") };
   if (!/^0x[0-9a-fA-F]{40}$/.test(a) || /^0x0{40}$/.test(a)) return { ok: false, error: t("swap.that_is_not_an_ethereum_address") };
-  return { ok: true, address: a };
+  const body = a.slice(2);
+  const mixed = body !== body.toLowerCase() && body !== body.toUpperCase();
+  const sum = toChecksumAddress(a);
+  if (mixed && sum !== a) return { ok: false, error: t("swap.the_address_checksum_does_not_match") };
+  return { ok: true, address: sum, checksummed: mixed };
 }
 
 /** A `bitcoin:` link for a deposit, with the amount to send. */
@@ -619,6 +634,8 @@ export function nextText(s: Pick<SwapStatus, "next" | "maker" | "direction">): s
       return sellsLtr(s.direction) ? t("swap.next_send_the_gas_to_the_swap_address") : t("swap.next_send_the_coins_and_gas_to_the_swap_address");
     case "send_on":
       return t("swap.next_your_wallet_sends_the_coins_on");
+    case "withdraw":
+      return t("swap.next_your_wallet_withdraws_what_the_contract_holds");
     case "fund":
       return t("swap.next_your_wallet_locks_your_coins");
     case "wait_maker_lock":
@@ -653,6 +670,8 @@ export function attentionText(code: AttentionCode, maker: string, evm = false): 
       return t("swap.attention_fees_high");
     case "lock_too_small":
       return t("swap.attention_lock_too_small");
+    case "owed":
+      return t("swap.attention_owed");
     case "maker_late":
       return t("swap.attention_maker_late", { maker });
     case "not_sent":

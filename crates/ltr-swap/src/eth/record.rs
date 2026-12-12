@@ -127,6 +127,14 @@ pub struct EvmSwapRecord {
     /// Everything worth sending was sent to `sweep_to`.
     #[serde(default)]
     pub swept: bool,
+    /// The Ethereum block the swap's logs are searched from (a little under the tip when the
+    /// swap began; none for a restored swap: the deployment's block).
+    #[serde(default)]
+    pub eth_from_block: Option<u64>,
+    /// After the swap ended, the contract was seen to owe this wallet nothing (what a failed
+    /// payment credited was withdrawn, review E, M4).
+    #[serde(default)]
+    pub owed_checked: bool,
 }
 
 impl EvmSwapRecord {
@@ -144,7 +152,8 @@ impl EvmSwapRecord {
     /// taker's swap that has ended. An abandoned swap whose lock was ever sent is left alone (its
     /// lock might still be mined; the swap address then waits for the user).
     pub fn needs_sweep(&self) -> bool {
-        self.role == Role::Taker
+        !self.needs_withdraw()
+            && self.role == Role::Taker
             && self.sweep_to.is_some()
             && !self.swept
             && match self.state {
@@ -152,6 +161,20 @@ impl EvmSwapRecord {
                 State::Abandoned => !self.eth_txs.iter().any(|t| t.kind == EthTxKind::Lock),
                 _ => false,
             }
+    }
+
+    /// Whether the engine still has to read what the contract owes this wallet for the swap,
+    /// and withdraw it: a swap done or refunded through an Ethereum lock (a failed payment of its
+    /// claim or refund is credited, not lost). An abandoned swap paid nothing out.
+    pub fn needs_withdraw(&self) -> bool {
+        matches!(self.state, State::Done | State::Refunded)
+            && self.eth_lock.is_some()
+            && !self.owed_checked
+    }
+
+    /// Whether an ended swap still has something for the engine to do (withdraw, send on).
+    pub fn needs_settling(&self) -> bool {
+        self.needs_withdraw() || self.needs_sweep()
     }
 
     /// Append to the history.

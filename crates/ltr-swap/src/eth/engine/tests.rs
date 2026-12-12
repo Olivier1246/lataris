@@ -15,7 +15,7 @@ use ltr_primitives::Network;
 use crate::clock::ManualClock;
 use crate::eth::contract::{LockParams, Status, lock_id};
 use crate::eth::engine::{EvmEngine, EvmEngineParts};
-use crate::eth::fake::{FakeSource, block, locked_log};
+use crate::eth::fake::{FakeSource, block, claimed_log, locked_log};
 use crate::eth::keys::EthKeys;
 use crate::eth::protocol::{
     EvmAcceptRequest, EvmInfoResponse, EvmMakerApi, EvmQuoteRequest, EvmStatusResponse,
@@ -624,7 +624,7 @@ fn the_testnet_quotes_from_genesis() {
     let mut dep = deployment();
     dep.network = EvmNetwork::Sepolia;
     dep.tokens = vec![(Asset::Usdc, crate::eth::SEPOLIA_USDC)];
-    let maker = EvmEngine::new(EvmEngineParts {
+    let maker = EvmEngine::new_unpinned(EvmEngineParts {
         keys: SwapKeys::from_seed(&[22; 64], nets).unwrap(),
         eth_keys: EthKeys::from_seed(&[22; 64]).unwrap(),
         counter: Arc::new(MemStore::default()),
@@ -633,8 +633,7 @@ fn the_testnet_quotes_from_genesis() {
         ltr: Arc::new(ltr.wallet("maker")),
         rules: Arc::new(SpecTreeRules),
         clock,
-    })
-    .unwrap();
+    });
     let pair = EvmPair {
         asset: Asset::Eth,
         direction: EvmDirection::SellLtr,
@@ -710,5 +709,324 @@ fn an_abandoned_swap_whose_lock_was_sent_is_not_swept() {
     assert!(
         rec.needs_sweep(),
         "nothing was ever sent: the deposit goes back"
+    );
+}
+
+/// The maker of a swap where the taker sells LTR for 0.01 ETH: both locks are made, the maker's
+/// ETH lock is in the record. Returns the swap id, the maker's lock and its id.
+fn maker_locked_eth(w: &World) -> ([u8; 16], LockParams, [u8; 32]) {
+    let id = w.accept(Asset::Eth, EvmDirection::SellLtr, LTR);
+    for s in [&w.a, &w.b] {
+        s.with(|st| st.balance = 100 * WEI);
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Locked);
+    w.ltr.mine(1).unwrap();
+    assert_eq!(
+        w.maker.step(&id).unwrap(),
+        State::Locked,
+        "the maker locked ETH"
+    );
+    let p = w.maker_store.get(&id).unwrap().unwrap().eth_lock.unwrap();
+    let lid = lock_id(31_337, &CONTRACT, &p);
+    (id, p, lid)
+}
+
+/// Review E, H1: after T2 the taker's claim is seen (status Claimed) before its log can be read.
+/// The maker never ends the swap or refunds on that: it reads x when it can, claims the taker's
+/// LTR, and is done only once that claim is final.
+#[test]
+fn a_late_claim_always_leads_the_maker_to_claim_the_ltr() {
+    let w = world();
+    let (id, _, lid) = maker_locked_eth(&w);
+    let n = w.taker_store.get(&id).unwrap().unwrap().n;
+    let x = *SwapKeys::from_seed(&[11; 64], NETS)
+        .unwrap()
+        .preimage(n)
+        .unwrap();
+    let t2 = w.maker_store.get(&id).unwrap().unwrap().terms().unwrap().t2;
+    // T2 passes on Ethereum; the taker claims; the claim's log is not readable yet: one source's
+    // index lags, the other refuses the log query.
+    w.eth_to((t2 + 1_200 - T0) / 12 + 2);
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.status.insert(lid, Status::Claimed);
+        });
+    }
+    w.b.with(|st| st.logs_fail = true);
+    for _ in 0..2 {
+        let state = w.maker.step(&id).unwrap();
+        assert_ne!(state, State::Done, "a claim seen is not the end");
+        assert!(
+            !matches!(state, State::Refunding | State::Refunded),
+            "{state:?}"
+        );
+    }
+    // Both answer, still without the log: still waiting for x.
+    w.b.with(|st| st.logs_fail = false);
+    assert_eq!(w.maker.step(&id).unwrap(), State::Locked);
+    // The log shows: the maker claims the taker's LTR with x.
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            let top = *st.blocks.keys().next_back().unwrap();
+            let blk = st.blocks[&top];
+            st.logs.push(claimed_log(CONTRACT, lid, x, &blk));
+        });
+    }
+    assert_eq!(w.maker.step(&id).unwrap(), State::Claiming);
+    // Done only once the LTR claim is confirmed.
+    assert_eq!(w.maker.step(&id).unwrap(), State::Claiming);
+    w.ltr.mine(1).unwrap();
+    assert_eq!(w.maker.step(&id).unwrap(), State::Done);
+}
+
+/// A taker who sold LTR for 0.01 ETH, with the maker's ETH lock deep on both sources: its next
+/// step claims. Returns the swap id and the maker's lock id.
+fn taker_ready_to_claim(w: &World) -> ([u8; 16], [u8; 32]) {
+    let id = w.accept(Asset::Eth, EvmDirection::SellLtr, LTR);
+    let need = w.taker.gas_needed(&id).unwrap().eth_needed;
+    for s in [&w.a, &w.b] {
+        s.with(|st| st.balance = need);
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Locked);
+    let p = w
+        .taker_store
+        .get(&id)
+        .unwrap()
+        .unwrap()
+        .terms()
+        .unwrap()
+        .eth_lock(&[]);
+    let lid = lock_id(31_337, &CONTRACT, &p);
+    w.ltr.mine(2).unwrap();
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            let blk = st.blocks[&95];
+            st.logs.push(locked_log(CONTRACT, lid, &p, &[], &blk));
+            st.status.insert(lid, Status::Locked);
+        });
+    }
+    w.clock.set(T0 + 60);
+    (id, lid)
+}
+
+fn claims(w: &World, id: &[u8; 16]) -> Vec<crate::eth::record::EthTx> {
+    w.taker_store
+        .get(id)
+        .unwrap()
+        .unwrap()
+        .eth_txs
+        .into_iter()
+        .filter(|t| t.kind == crate::eth::record::EthTxKind::Claim)
+        .collect()
+}
+
+/// Review E, H2: one operator answering a huge gas estimate must not get a claim signed with a
+/// gas limit the swap address cannot pay (honest nodes refuse it, the liar leaks x).
+#[test]
+fn one_source_cannot_inflate_the_claims_gas() {
+    let w = world();
+    let (id, _) = taker_ready_to_claim(&w);
+    w.a.with(|st| st.gas = 20_000_000);
+    assert_eq!(w.taker.step(&id).unwrap(), State::Claiming);
+    let c = claims(&w, &id);
+    assert_eq!(c.len(), 1);
+    assert!(
+        c[0].gas_limit <= 2 * crate::eth::contract::CLAIM_GAS,
+        "gas limit {}",
+        c[0].gas_limit
+    );
+}
+
+/// Review E, H2: an estimate above the cap, or a claim the swap address cannot pay for, is never
+/// signed: nothing reveals x until it can be mined.
+#[test]
+fn no_claim_is_sent_that_cannot_be_mined() {
+    let w = world();
+    let (id, _) = taker_ready_to_claim(&w);
+    for s in [&w.a, &w.b] {
+        s.with(|st| st.gas = 20_000_000);
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Locked);
+    assert_eq!(claims(&w, &id).len(), 0, "estimate above the cap");
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.gas = 60_000;
+            st.balance = 1_000;
+        });
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Locked);
+    assert_eq!(claims(&w, &id).len(), 0, "the address cannot pay the gas");
+    assert!(w.a.with(|s| s.sent.is_empty()) && w.b.with(|s| s.sent.is_empty()));
+}
+
+/// Review E, H2: a claim that never mines (the maker refunds its ETH after T2) leaves the taker's
+/// LTR refund due: the swap goes to `RefundPending`, never `Abandoned`.
+#[test]
+fn a_stuck_claim_never_strands_the_takers_refund() {
+    let w = world();
+    let (id, lid) = taker_ready_to_claim(&w);
+    assert_eq!(w.taker.step(&id).unwrap(), State::Claiming);
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.status.insert(lid, Status::Refunded);
+        });
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::RefundPending);
+}
+
+/// Review E, M1: with two operators, one answering a base fee of 0 must not price the claim at
+/// the tip alone: claims and refunds take the higher of the two.
+#[test]
+fn a_claim_is_priced_at_the_higher_of_two_base_fees() {
+    let w = world();
+    let (id, _) = taker_ready_to_claim(&w);
+    let gwei = 1_000_000_000u128;
+    w.a.with(|st| {
+        for b in st.blocks.values_mut() {
+            b.base_fee = 0;
+        }
+    });
+    w.b.with(|st| {
+        for b in st.blocks.values_mut() {
+            b.base_fee = 2 * gwei;
+        }
+    });
+    assert_eq!(w.taker.step(&id).unwrap(), State::Claiming);
+    let c = claims(&w, &id);
+    assert!(c[0].max_fee >= 2 * 2 * gwei, "max fee {}", c[0].max_fee);
+}
+
+/// Review E, M1: a receipt read that fails on one operator must not stop the pending claim from
+/// being sent again (and bumped).
+#[test]
+fn a_failed_receipt_read_does_not_stop_the_rebroadcast() {
+    let w = world();
+    let (id, _) = taker_ready_to_claim(&w);
+    assert_eq!(w.taker.step(&id).unwrap(), State::Claiming);
+    let sent = w.a.with(|s| s.sent.len());
+    w.b.with(|st| st.receipts_fail = true);
+    assert_eq!(w.taker.step(&id).unwrap(), State::Claiming);
+    assert!(
+        w.a.with(|s| s.sent.len()) > sent,
+        "the pending claim was sent again"
+    );
+}
+
+/// Review E, M2: operators that cap `eth_getLogs` at 100 blocks still show the maker's lock: the
+/// engine reads from the swap's own starting block, in windows.
+#[test]
+fn locks_are_found_through_a_capped_log_range() {
+    let w = world();
+    let id = w.accept(Asset::Eth, EvmDirection::SellLtr, LTR);
+    let need = w.taker.gas_needed(&id).unwrap().eth_needed;
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.balance = need;
+            st.max_log_range = Some(100);
+        });
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Locked);
+    w.ltr.mine(2).unwrap();
+    w.eth_to(160);
+    let p = w
+        .taker_store
+        .get(&id)
+        .unwrap()
+        .unwrap()
+        .terms()
+        .unwrap()
+        .eth_lock(&[]);
+    let lid = lock_id(31_337, &CONTRACT, &p);
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            let blk = st.blocks[&150];
+            st.logs.push(locked_log(CONTRACT, lid, &p, &[], &blk));
+            st.status.insert(lid, Status::Locked);
+        });
+    }
+    assert_eq!(
+        w.taker.step(&id).unwrap(),
+        State::Claiming,
+        "the lock was found"
+    );
+}
+
+/// Review E, M4: when the contract could not pay a claim or refund (a paused token, a blocked
+/// address), it credits `owed`. The engine withdraws it before sending the swap address's coins on.
+#[test]
+fn what_the_contract_owes_is_withdrawn_before_the_sending_on() {
+    let w = world();
+    let id = w.accept(Asset::Eth, EvmDirection::SellLtr, LTR);
+    let mut rec = w.taker_store.get(&id).unwrap().unwrap();
+    rec.state = State::Done;
+    rec.sweep_to = Some([0x77; 20]);
+    rec.eth_lock = Some(rec.terms().unwrap().eth_lock(&[]));
+    rec.version = 1;
+    w.taker_store.put(&rec).unwrap();
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.balance = WEI;
+            st.owed = WEI / 2;
+        });
+    }
+    assert_eq!(w.taker.step(&id).unwrap(), State::Done);
+    let kinds = |w: &World| -> Vec<crate::eth::record::EthTxKind> {
+        w.taker_store
+            .get(&id)
+            .unwrap()
+            .unwrap()
+            .eth_txs
+            .iter()
+            .map(|t| t.kind)
+            .collect()
+    };
+    assert_eq!(
+        kinds(&w),
+        [crate::eth::record::EthTxKind::Withdraw],
+        "withdraw first, nothing sent on yet"
+    );
+    // Withdrawn (mined, nothing owed any more): now the coins go on.
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.owed = 0;
+            st.nonce = 1;
+        });
+    }
+    w.taker.step(&id).unwrap();
+    assert_eq!(
+        kinds(&w),
+        [
+            crate::eth::record::EthTxKind::Withdraw,
+            crate::eth::record::EthTxKind::Sweep
+        ]
+    );
+}
+
+/// Review E, L2: an estimate that makes the transfer cost more than the balance must not mark the
+/// swap swept while a plain transfer could still send the ETH on: it is reported and tried again.
+#[test]
+fn an_inflated_estimate_never_leaves_eth_behind_silently() {
+    let w = world();
+    let id = w.accept(Asset::Eth, EvmDirection::SellLtr, LTR);
+    let mut rec = w.taker_store.get(&id).unwrap().unwrap();
+    rec.state = State::Abandoned;
+    rec.sweep_to = Some([0x77; 20]);
+    rec.version = 1;
+    w.taker_store.put(&rec).unwrap();
+    // 99,000 gas for a plain transfer (a plain one takes 21,000); the address holds more than a
+    // plain transfer's gas but less than the inflated one's.
+    for s in [&w.a, &w.b] {
+        s.with(|st| {
+            st.gas = 99_000;
+            st.balance = 100_000_000_000_000;
+        });
+    }
+    w.taker.step(&id).unwrap();
+    let rec = w.taker_store.get(&id).unwrap().unwrap();
+    assert!(!rec.swept, "the ETH did not go on: not swept");
+    assert!(
+        rec.attention.iter().any(|a| a.contains("stay")),
+        "{:?}",
+        rec.attention
     );
 }

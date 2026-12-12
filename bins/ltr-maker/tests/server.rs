@@ -39,6 +39,10 @@ struct Kit {
 }
 
 fn kit(per_ip: u32) -> Kit {
+    kit_with(per_ip, |_| {})
+}
+
+fn kit_with(per_ip: u32, change: impl FnOnce(&mut Config)) -> Kit {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -61,6 +65,7 @@ fn kit(per_ip: u32) -> Kit {
     config.kill_switch = dir.path().join("PAUSED");
     config.behind_proxy = false;
     config.risk.per_ip_per_min = per_ip;
+    change(&mut config);
     let kill = config.kill_switch.clone();
     let sources: Vec<Arc<dyn BitcoinSource>> =
         vec![Arc::new(btc.source("a")), Arc::new(btc.source("b"))];
@@ -206,4 +211,27 @@ fn the_ethereum_routes_are_rate_limited_too() {
             .contains("too many"),
         "/v1/evm/swap"
     );
+}
+
+/// Review E, L4: Ethereum-pair quotes cost the maker's own endpoints a handful of reads each, so
+/// they have a limit of their own across all clients, besides the per-client one.
+#[test]
+fn ethereum_quotes_have_a_limit_across_clients() {
+    use ltr_swap::eth::protocol::{EvmMakerApi, EvmMakerClient, EvmQuoteRequest};
+    use ltr_swap::eth::terms::{EvmDirection, EvmPair};
+    let k = kit_with(1_000, |c| c.evm_risk.quotes_per_min = 2);
+    let evm = EvmMakerClient::new(&k.url, UreqHttp::new(true));
+    let req = EvmQuoteRequest {
+        pair: EvmPair {
+            asset: ltr_swap::eth::Asset::Eth,
+            direction: EvmDirection::SellLtr,
+        },
+        amount_c1: 100_000_000,
+    };
+    for _ in 0..2 {
+        let e = evm.quote(&req).unwrap_err().to_string();
+        assert!(!e.contains("too many"), "{e}");
+    }
+    let e = evm.quote(&req).unwrap_err().to_string();
+    assert!(e.contains("too many"), "{e}");
 }

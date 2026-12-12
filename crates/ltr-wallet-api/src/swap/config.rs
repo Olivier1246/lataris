@@ -37,7 +37,8 @@ pub struct EthDeployment {
     /// USDC's address (on Sepolia, Circle's).
     #[serde(default)]
     pub usdc: Option<String>,
-    /// The deployment's block (logs are searched from it).
+    /// The deployment's block: logs are searched from it, in bounded windows (required on a
+    /// public chain: review E, M2).
     #[serde(default)]
     pub from_block: u64,
 }
@@ -47,6 +48,12 @@ impl EthDeployment {
     pub fn deployment(&self) -> Result<Deployment, String> {
         let network = EvmNetwork::from_chain_id(self.chain_id)
             .ok_or_else(|| format!("chain id {} is not one swaps run on", self.chain_id))?;
+        if network != EvmNetwork::Anvil && self.from_block == 0 {
+            return Err(
+                "from_block (the deployment's block, as the deploy script prints it) is required"
+                    .into(),
+            );
+        }
         let addr = |s: &str| -> Result<Address, String> {
             ltr_swap::eth::keys::parse_address(s).map_err(|e| format!("{s}: {e}"))
         };
@@ -58,9 +65,23 @@ impl EthDeployment {
         if let Some(u) = &self.usdc {
             tokens.push((Asset::Usdc, addr(u)?));
         }
+        let contract = addr(&self.contract)?;
+        // The release's pin wins over the file (review E, L5).
+        if let Some(pin) = ltr_swap::eth::release::pin(network) {
+            if code_hash != pin.code_hash {
+                return Err(
+                    "code_hash is not the SwapLock code this release pins for the network".into(),
+                );
+            }
+            if pin.deployed.is_some_and(|(c, _)| c != contract) {
+                return Err(
+                    "contract is not the SwapLock address this release pins for the network".into(),
+                );
+            }
+        }
         Ok(Deployment {
             network,
-            contract: addr(&self.contract)?,
+            contract,
             code_hash,
             tokens,
         })
@@ -95,10 +116,11 @@ pub struct SwapConfig {
     pub makers: Vec<String>,
     /// How often open swaps are stepped.
     pub step_every: Duration,
-    /// Whether the node the wallet follows estimates Lataris fee rates. A light client does not:
-    /// its rate is the relay floor, so a swap's lock and claims could not outbid congestion, and
-    /// swaps are refused (`no_fee_estimates`) until a host has a fee source (security review C,
-    /// L9; docs/ANDROID.md).
+    /// Whether the node the wallet follows estimates Lataris fee rates. A light client without a
+    /// fee source does not (its rate is the relay floor), so a swap's lock and claims could not
+    /// outbid congestion: a host that sets this false has swaps refused (`no_fee_estimates`;
+    /// security review C, L9). The Android app's light client takes the wallet service's rate
+    /// (ltr-light's `fees`, docs/ANDROID.md) and sets it true.
     pub lataris_fee_estimates: bool,
 }
 
@@ -152,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_deployment_file_is_checked() {
-        let good = r#"{"chain_id":11155111,"contract":"0x5FbDB2315678afecb367f032d93F642f64180aa3","code_hash":"0x1111111111111111111111111111111111111111111111111111111111111111","usdc":"0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238","from_block":7}"#;
+        let good = r#"{"chain_id":11155111,"contract":"0x5FbDB2315678afecb367f032d93F642f64180aa3","code_hash":"0x8dd1579b33ef5b70c0d4f3595e13bf4ec9d0554660f95ebfca557246bf1f7693","usdc":"0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238","from_block":7}"#;
         let d = EthDeployment::from_json(good)
             .unwrap()
             .deployment()
@@ -161,12 +183,15 @@ mod tests {
         assert_eq!(d.tokens.len(), 1);
         for bad in [
             good.replace("11155111", "5"),
-            good.replace("0x1111", "0x11"),
+            good.replace("0x8dd1", "0x8dd"),
+            // Review E, L5: other code than the release pins for Sepolia.
+            good.replace("0x8dd1579b", "0x1111111b"),
             good.replace(
                 "5FbDB2315678afecb367f032d93F642f64180aa3",
                 "5fbdb2315678afecb367f032d93F642f64180aa3",
             ),
             good.replace(r#""from_block":7"#, r#""from_block":7,"x":1"#),
+            good.replace(r#","from_block":7"#, ""),
         ] {
             assert!(EthDeployment::from_json(&bad).is_err(), "{bad}");
         }

@@ -290,6 +290,8 @@ pub(crate) mod tests {
             version: 0,
             sweep_to: None,
             swept: false,
+            eth_from_block: None,
+            owed_checked: false,
         }
     }
 

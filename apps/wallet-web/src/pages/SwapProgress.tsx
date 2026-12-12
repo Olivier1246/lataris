@@ -659,10 +659,19 @@ function SwapActions({ s }: { s: SwapStatus }) {
     },
   });
   const refund = useMutation({ mutationFn: () => swaps.refund(s.id), onSuccess: refresh });
-  if (!s.can_cancel && !s.can_refund_now) return null;
-  const failure = cancel.error ?? refund.error;
+  const withdraw = useMutation({ mutationFn: () => swaps.withdraw(s.id), onSuccess: refresh });
+  if (!s.can_cancel && !s.can_refund_now && !s.can_withdraw) return null;
+  const failure = cancel.error ?? refund.error ?? withdraw.error;
   return (
     <div className="swap-actions">
+      {s.can_withdraw && (
+        <div className="stack-s">
+          <p className="hint">{t("swap.attention_owed")}</p>
+          <button type="button" className="button-secondary" onClick={() => withdraw.mutate()} disabled={withdraw.isPending}>
+            {t("swap.withdraw_now")}
+          </button>
+        </div>
+      )}
       {s.can_refund_now && (
         <div className="stack-s">
           <p className="hint">{t("swap.the_refund_is_open_send_it_now")}</p>

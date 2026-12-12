@@ -9,9 +9,7 @@ import {MockERC20, MockUSDT} from "./mocks/Tokens.sol";
 abstract contract SwapLockBase is Test {
     address internal constant ETH = address(0);
     uint256 internal constant ETH_PER_LOCK = 10 ether;
-    uint256 internal constant ETH_TOTAL = 20 ether;
     uint256 internal constant USD_PER_LOCK = 1_000e6;
-    uint256 internal constant USD_TOTAL = 1_500e6;
 
     SwapLock internal swap;
     MockERC20 internal usdc;
@@ -51,19 +49,17 @@ abstract contract SwapLockBase is Test {
     function deploy3(address a, address b) internal returns (SwapLock) {
         address[] memory t = new address[](3);
         uint256[] memory p = new uint256[](3);
-        uint256[] memory m = new uint256[](3);
-        (t[0], p[0], m[0]) = (ETH, ETH_PER_LOCK, ETH_TOTAL);
-        (t[1], p[1], m[1]) = (a, USD_PER_LOCK, USD_TOTAL);
-        (t[2], p[2], m[2]) = (b, USD_PER_LOCK, USD_TOTAL);
-        return new SwapLock(t, p, m);
+        (t[0], p[0]) = (ETH, ETH_PER_LOCK);
+        (t[1], p[1]) = (a, USD_PER_LOCK);
+        (t[2], p[2]) = (b, USD_PER_LOCK);
+        return new SwapLock(t, p);
     }
 
-    function deploy1(address token, uint256 perLock, uint256 total) internal returns (SwapLock) {
+    function deploy1(address token, uint256 perLock) internal returns (SwapLock) {
         address[] memory t = new address[](1);
         uint256[] memory p = new uint256[](1);
-        uint256[] memory m = new uint256[](1);
-        (t[0], p[0], m[0]) = (token, perLock, total);
-        return new SwapLock(t, p, m);
+        (t[0], p[0]) = (token, perLock);
+        return new SwapLock(t, p);
     }
 
     function hl() internal pure returns (bytes32) {

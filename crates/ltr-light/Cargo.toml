@@ -19,6 +19,8 @@ ltr-p2p = { workspace = true, default-features = false }
 ltr-wallet.workspace = true
 ltr-wallet-api.workspace = true
 ltr-json.workspace = true
+# The wallet service's fee answer (src/fees.rs).
+serde_json.workspace = true
 getrandom = "0.4"
 thiserror.workspace = true
 tracing.workspace = true
@@ -29,8 +31,9 @@ ltr-randomx.workspace = true
 ltr-functional-tests = { path = "../../tests/functional" }
 # The wallet service itself, run in-process over the light client in the tests.
 ltr-walletd = { path = "../../bins/ltr-walletd" }
+# The swap engine's Lataris side over that service (tests/swap_fees.rs).
+ltr-swap.workspace = true
 hex.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

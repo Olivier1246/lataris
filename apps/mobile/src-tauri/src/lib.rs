@@ -5,7 +5,8 @@
 //! page's wallet calls go through the one `api` command into the service's own routes
 //! ([`bridge`]). The four `biometric_*` commands are biometric unlock's ([`biometric_unlock`]):
 //! the page asks, the app prompts and unlocks, and the password the prompt opens never reaches
-//! the page. docs/ANDROID.md.
+//! the page. Swaps run in the service as on the desktop, with the light client's fee rate from
+//! the wallet service ([`swaps`]). docs/ANDROID.md.
 
 pub mod biometric;
 pub mod biometric_unlock;
@@ -13,6 +14,7 @@ pub mod bridge;
 pub mod node;
 pub mod phone;
 pub mod pow;
+pub mod swaps;
 
 use std::sync::Arc;
 

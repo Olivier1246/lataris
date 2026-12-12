@@ -13,6 +13,8 @@ use ltr_wallet_api::swap::SwapConfig;
 use ltr_walletd::service::{Service, ServiceConfig};
 use ltr_walletd::web::WebConfig;
 
+use crate::swaps;
+
 /// How long the service waits between asking the node, when nothing wakes it earlier.
 const POLL: std::time::Duration = std::time::Duration::from_secs(5);
 /// The user name of the in-process JSON-RPC API.
@@ -94,6 +96,17 @@ pub fn start_with(
     target: &Target,
     options: WalletOptions,
 ) -> Result<Running, String> {
+    start_with_swaps(files, target, options, swaps::config(target.network))
+}
+
+/// [`start_with`] with the swaps' settings `swap_config` instead of the network's
+/// ([`swaps::config`]): the swap end-to-end test gives regtest's Bitcoin servers and maker.
+pub fn start_with_swaps(
+    files: &Path,
+    target: &Target,
+    options: WalletOptions,
+    swap_config: SwapConfig,
+) -> Result<Running, String> {
     // The light client checks RandomX-LTR on its window and samples (docs/LIGHT.md): without an engine it accepts
     // no header at all.
     crate::pow::install().map_err(|e| format!("proof of work: {e}"))?;
@@ -110,7 +123,8 @@ pub fn start_with(
         light.fixed_seeds.clear();
     }
     let light = Arc::new(Light::start(light).map_err(|e| format!("the light client: {e}"))?);
-    let node = LightNode::new(Arc::clone(&light));
+    // Its fee rate is the wallet service's (src/swaps.rs), not the relay floor.
+    let node = LightNode::with_fees(Arc::clone(&light), swaps::fee_oracle(target.network));
     let config = ServiceConfig {
         network: target.network,
         dir: wallet_dir(files, target.network),
@@ -124,7 +138,9 @@ pub fn start_with(
         .passwords()
         .keep_in(&attempts_file(files, target.network))
         .map_err(|e| format!("the count of wrong passwords: {e}"))?;
-    service.attach_swaps(swap_config());
+    // Swaps (docs/SWAPS.md), as the desktop's wallet service runs them: the same runtime, sources
+    // and lock rules, stepped on the `wallet-swaps` thread.
+    service.attach_swaps(swap_config);
     let weak = Arc::downgrade(&service);
     node.follow_wallet(move || weak.upgrade()?.wallet());
     spawn_threads(&service).map_err(|e| format!("threads: {e}"))?;
@@ -167,18 +183,6 @@ fn attempts_file(files: &Path, network: Network) -> std::path::PathBuf {
         .join(format!("{}.attempts", network.name()))
 }
 
-/// Swaps (docs/SWAPS.md): the desktop wallet service's runtime, here too, refused for now. The light
-/// client's fee rate is the relay floor (it sees no mempool to estimate from), so a swap's lock and
-/// claims could not outbid congestion: swaps say `no_fee_estimates`, whatever Bitcoin sources a
-/// release names, until the app has a fee source (security review C, L9; docs/ANDROID.md). The app
-/// names no Bitcoin source either, so the Swap tab stays hidden.
-fn swap_config() -> SwapConfig {
-    SwapConfig {
-        lataris_fee_estimates: false,
-        ..SwapConfig::none()
-    }
-}
-
 /// The service's sync thread, the node's event follower, the unlock timer and the swaps' steps.
 fn spawn_threads(service: &Arc<Service>) -> std::io::Result<()> {
     let s = Arc::clone(service);
@@ -201,6 +205,7 @@ fn spawn_threads(service: &Arc<Service>) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -213,14 +218,6 @@ mod tests {
         let _ = t;
         assert_eq!(Target::release().network, Network::Devnet);
         assert_eq!(Target::release().peers.len(), 0);
-    }
-
-    #[test]
-    fn swaps_run_here_with_no_bitcoin_source_yet() {
-        assert_eq!(
-            swap_config().bitcoin,
-            ltr_wallet_api::swap::BitcoinSources::None
-        );
     }
 
     #[test]
@@ -242,9 +239,38 @@ mod tests {
     }
 
     #[test]
-    fn swaps_are_refused_until_the_app_has_a_fee_source() {
-        // Review C, L9: the light client's fee rate is the relay floor (docs/ANDROID.md).
-        assert!(!swap_config().lataris_fee_estimates);
+    fn the_app_runs_swaps_with_the_desktop_app_s_sources() {
+        // The testnet, pointed at a port where nothing listens: no seed is asked.
+        let dir = tempfile::tempdir().unwrap();
+        let target = Target {
+            network: Network::Devnet,
+            peers: vec!["127.0.0.1:9".parse().unwrap()],
+        };
+        let r = start_with(dir.path(), &target, crate::bridge::tests::quick()).unwrap();
+        assert!(r.service.swaps().is_some());
+        let info =
+            ltr_walletd::methods::call(&r.service, "getswapinfo", &serde_json::json!([])).unwrap();
+        // Past the fee check and the Bitcoin sources: only a wallet is missing.
+        assert_eq!(info["reason"], "no_wallet", "{info}");
+        assert_eq!(info["bitcoin_network"], "signet", "{info}");
+        assert_eq!(info["ethereum_network"], "sepolia", "{info}");
+        r.service.stop();
+    }
+
+    #[test]
+    fn without_a_wallet_service_the_fee_rate_is_ten_times_the_floor() {
+        // Regtest names no wallet service (docs/LIGHT.md, "Fee rates").
+        let dir = tempfile::tempdir().unwrap();
+        let target = Target {
+            network: Network::Regtest,
+            peers: Vec::new(),
+        };
+        let r = start_with(dir.path(), &target, crate::bridge::tests::quick()).unwrap();
+        assert_eq!(r.service.node().fee_rate(6), Some(10));
+        let info =
+            ltr_walletd::methods::call(&r.service, "getswapinfo", &serde_json::json!([])).unwrap();
+        assert_eq!(info["reason"], "no_bitcoin_sources", "{info}");
+        r.service.stop();
     }
 
     #[cfg(feature = "smoke")]

@@ -119,10 +119,10 @@ contract Handler is Test {
         } catch {}
     }
 
-    function withdraw(uint256 who, uint256 to, bool eth) external {
+    function withdraw(uint256 who, bool eth) external {
         address owner = actors[who % actors.length];
         vm.prank(owner);
-        try swap.withdraw(eth ? address(0) : address(token), actors[to % 2]) {} catch {}
+        try swap.withdraw(eth ? address(0) : address(token)) {} catch {}
     }
 
     function warp(uint256 secs) external {
@@ -145,10 +145,9 @@ contract SwapLockInvariantTest is Test {
         token = new MockERC20("USD Coin", "USDC", 6);
         address[] memory t = new address[](2);
         uint256[] memory p = new uint256[](2);
-        uint256[] memory m = new uint256[](2);
-        (t[0], p[0], m[0]) = (address(0), 10 ether, 30 ether);
-        (t[1], p[1], m[1]) = (address(token), 1_000e6, 3_000e6);
-        swap = new SwapLock(t, p, m);
+        (t[0], p[0]) = (address(0), 10 ether);
+        (t[1], p[1]) = (address(token), 1_000e6);
+        swap = new SwapLock(t, p);
         handler = new Handler(swap, token);
         targetContract(address(handler));
     }
@@ -163,12 +162,6 @@ contract SwapLockInvariantTest is Test {
     function invariant_balanceIsLockedPlusOwed() public view {
         assertEq(address(swap).balance, swap.locked(address(0)) + _owed(address(0)));
         assertEq(token.balanceOf(address(swap)), swap.locked(address(token)) + _owed(address(token)));
-    }
-
-    /// The exposure caps hold at every moment.
-    function invariant_lockedWithinCaps() public view {
-        assertLe(swap.locked(address(0)), 30 ether);
-        assertLe(swap.locked(address(token)), 3_000e6);
     }
 
     /// Each lock ends once: claimed XOR refunded, and a terminal status never changes.

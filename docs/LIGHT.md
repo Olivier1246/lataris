@@ -171,8 +171,9 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   refusal). Incoming payments are seen from their first confirmation: the client does not watch
   the mempool.
 - **`NodeApi`** (`LightNode`): `broadcast` sends to two peers (one when only two are connected)
-  and returns once a peer has it; `fee_rate` is the relay policy minimum, 1 unit/vB, since there is
-  no mempool to estimate from, and a payment that waits too long is sped up with `bumpfee`
+  and returns once a peer has it; `fee_rate` is the wallet service's estimate (below, "Fee rates"),
+  or the relay policy minimum, 1 unit/vB, on a `LightNode::new` without one, since there is no
+  mempool to estimate from; a payment that waits too long is sped up with `bumpfee`
   (replace-by-fee); `mempool_entry` is `None` (a light client never sees the coins a transaction
   spends, so never its fee: `cpfp` needs a node); `best_block_hash` and `header` come from the
   header chain (the last 50,000 blocks by hash); `follow_events` sends `block` whenever the tip or
@@ -180,6 +181,21 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
 - **Confirmations:** `LightNode::payment_state(height)` (`PaymentState::of`) counts a payment from
   1 confirmation (about a minute on the testnet's 30 s blocks) and calls it confirmed from
   `LightConfig::confirmed_at` (3) on.
+
+**Fee rates** (`src/fees.rs`, `LightNode::with_fees`). The light client sees no mempool, so it asks the wallet
+service the browser wallet uses (`ltr-explorer`'s `GET /api/wallet/v1/fees`, [EXPLORER.md](EXPLORER.md)) over
+HTTPS, through a fetch its host gives (the Android app gives `ltr-swap`'s HTTPS-only client). Its answer
+`{estimated, floor, fast, normal, slow}` is read as the browser wallet reads it (targets up to 2 blocks: `fast`;
+up to 6: `normal`; beyond: `slow`) and bounded: never below the relay floor (1 unit/vB, or the service's own
+`floor` when higher) and never above a ceiling, the wallet's own cap of 100 units/vB
+(`ltr_wallet::DEFAULT_MAX_FEE_RATE`, [ECONOMICS.md](ECONOMICS.md)), at which a claim of a swap's tree leaf
+(about 1,600 vB) costs about 0.0016 LTR. With several services named, each answer is bounded and the highest is
+used: a rate too low is what endangers a swap's deadlines, and a rate too high is held to the ceiling, so no
+one service can raise fees above it. An answer is kept for 60 s (the service keeps its own for 30 s). When no
+service answers (unreachable, a garbled answer, or none named, as on regtest), the rate is ten times the floor,
+10 units/vB, with a warning in the log, and the services are asked again after 20 s, not on every call. A swap's
+Lataris side takes this rate: the lock's funding and the claim and refund leaf spends
+(`tests/swap_fees.rs`).
 
 `ltr-light` depends on `ltr-p2p` without its `node` feature: `cargo tree -p ltr-light -e normal`
 lists no `ltr-node`, `ltr-chain`, `ltr-mempool` or `ltr-storage`.

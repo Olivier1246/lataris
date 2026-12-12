@@ -31,6 +31,8 @@ ltr-light = { path = "../../../crates/ltr-light" }
 ltr-randomx = { path = "../../../crates/ltr-randomx" }
 ltr-primitives = { path = "../../../crates/ltr-primitives" }
 ltr-rpc = { path = "../../../crates/ltr-rpc" }
+# Its HTTPS-only client reads the wallet service's fee rate for the light client (src/swaps.rs).
+ltr-swap = { path = "../../../crates/ltr-swap" }
 ltr-wallet = { path = "../../../crates/ltr-wallet" }
 ltr-wallet-api = { path = "../../../crates/ltr-wallet-api" }
 ltr-walletd = { path = "../../../bins/ltr-walletd" }
@@ -50,6 +52,9 @@ zeroize = "1"
 tracing = { version = "0.1", features = ["log"] }
 log = "0.4"
 
+# The swap end-to-end test's maker kit (feature `swap-e2e`, tests/swap_e2e.rs): never in an APK.
+ltr-maker = { path = "../../../bins/ltr-maker", optional = true }
+
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
 
@@ -61,6 +66,14 @@ tempfile = "3"
 # is built (LATARIS_SMOKE_PEER=host:port,host:port), instead of the testnet. Never in a release; the release
 # check (scripts/check-apk.sh) looks for the marker string in the library.
 smoke = []
+# The swap end-to-end test on the host (tests/swap_e2e.rs, scripts/swap-e2e.sh; docs/ANDROID.md, "Swaps"):
+# the app's own wiring against a regtest bitcoind, two regtest latarisd and the demo maker. Builds and the
+# APKs never enable it.
+swap-e2e = ["dep:ltr-maker"]
+
+[[test]]
+name = "swap_e2e"
+required-features = ["swap-e2e"]
 
 [lints.rust]
 missing_docs = "warn"

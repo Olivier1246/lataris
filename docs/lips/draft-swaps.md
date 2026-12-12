@@ -125,8 +125,8 @@ that swap refunds at T1).
 Everything above applies, with Ethereum in place of Bitcoin, except as follows.
 
 **The lock.** `SwapLock` (`contracts/evm/src/SwapLock.sol`, Solidity 0.8.28): no owner, upgrade, fee or
-pause; an immutable allowlist of at most three tokens (`address(0)` is ETH) with immutable per-lock and
-total caps; state `status[id]` (None, Locked, Claimed, Refunded), `owed[recipient][token]`,
+pause; an immutable allowlist of at most three tokens (`address(0)` is ETH) with immutable per-lock
+caps (no total cap: anyone could fill it and block every swap); state `status[id]` (None, Locked, Claimed, Refunded), `owed[recipient][token]`,
 `locked[token]`.
 ```
 id = keccak256(abi.encode(block.chainid, address(this), token, amount, recipient, refundTo,
@@ -134,7 +134,7 @@ id = keccak256(abi.encode(block.chainid, address(this), token, amount, recipient
 lock(token, amount, recipient, refundTo, hashlock, timelock, memo)        payable
 claim(token, amount, recipient, refundTo, hashlock, timelock, memoHash, preimage)
 refund(token, amount, recipient, refundTo, hashlock, timelock, memoHash)  from block.timestamp ≥ timelock
-release(…)  recipient only: back to refundTo        withdraw(token, to): what a failed payment credited
+release(…)  recipient only: back to refundTo        withdraw(token): what a failed payment credited, to the caller
 event Locked(id indexed, hashlock indexed, recipient indexed, token, amount, refundTo, timelock, memo)
 event Claimed(id indexed, preimage)   Refunded(id indexed)   Released(id indexed)
 ```
@@ -216,7 +216,7 @@ every failure case, and end to end against `bitcoind` 32.1 regtest and `latarisd
 - Each maker sees the app's IP address, amounts and hashes.
 - Main networks are refused in code until a legal opinion is recorded in the build.
 - Ethereum: a dollar token's issuer can freeze or blacklist the contract or a party, or upgrade the token;
-  the immutable caps bound what that can strand, and a credited payment can be withdrawn to another
+  the immutable per-lock caps bound each lock, and a credited payment is withdrawn by the credited
   address. A bug in `SwapLock` would hit every lock: the contract stays minimal and is tested with fuzz and
   invariants.
 

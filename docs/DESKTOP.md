@@ -681,12 +681,13 @@ defaults" button. The offline signer does not show it. The app passes each addre
 The Ethereum pairs (ETH and USDC) read Ethereum from two to eight JSON-RPC servers of independent operators, set the
 same way: Settings has an "Ethereum servers for swaps" field with its own "Restore defaults", passed to `ltr-walletd` as
 `--swap-eth-rpc`, and `"swap_eth_rpc"` in `settings.json` (absent: the network's defaults; `[]` turns them off). On
-Testnet the app starts with two Sepolia servers, `https://ethereum-sepolia-rpc.publicnode.com` (Allnodes) and
-`https://sepolia.gateway.tenderly.co` (Tenderly), both checked with real read-only requests (chain id, the finalized
-block, Circle's USDC contract, logs over a range); regtest and main start with none. The pairs also need the pinned
-`SwapLock` deployment: `"swap_eth_deployment"`, a JSON file of the values `contracts/evm/script/DeploySwapLock.s.sol`
-prints, else the release's own pin for the network (none yet). Until one is set the Swap tab shows ETH and USDC as not
-open on this network.
+Testnet the app starts with three Sepolia servers, `https://ethereum-sepolia-rpc.publicnode.com` (Allnodes),
+`https://sepolia.gateway.tenderly.co` (Tenderly) and `https://1rpc.io/sepolia` (Automata), all checked with real
+read-only requests (chain id, the finalized block, Circle's USDC contract, logs over a range): with three, fees and gas
+estimates are a real median and one operator failing leaves two (review E, M1); regtest and main start with none. The pairs also need the pinned
+`SwapLock` deployment: the release's own for the network (`crates/ltr-swap/src/eth/release.rs`, none deployed yet), or
+`"swap_eth_deployment"`, a JSON file of the values `contracts/evm/script/DeploySwapLock.s.sol` prints, which must run
+the code the release pins (review E, L5). Until there is one the Swap tab shows ETH and USDC as not open on this network.
 
 In `settings.json`, `"swap_esplora"` is the user's own list and always wins: `["https://…", "https://…"]`, or `[]`
 for none. When the key is absent the network's defaults apply (and follow a later version's defaults); "Restore

@@ -194,6 +194,54 @@ pub fn check_shared_with_evm(
     Ok(())
 }
 
+/// What accepted Ethereum-pair swaps still have to lock of `asset` from the inventory address:
+/// the maker's swaps selling `asset` that are accepted and have sent no lock yet.
+pub fn evm_promised(records: &[EvmSwapRecord], asset: Asset) -> u128 {
+    records
+        .iter()
+        .filter(|r| r.role == Role::Maker && evm_reserved(r))
+        .filter_map(evm_given)
+        .filter(|(p, _, _)| p.direction == EvmDirection::SellLtr && p.asset == asset)
+        .fold(0u128, |sum, (_, amount, _)| sum.saturating_add(amount))
+}
+
+/// Refuse a new Ethereum-pair swap the inventory address cannot honour: what it would lock
+/// (`amount_c2`, selling ETH or a token) on top of what accepted swaps still have to lock
+/// (`promised`), and `reserve` wei kept for gas. `have_eth` and `have_token` are the address's
+/// balances (review E, L4: quotes cannot promise the same coins twice).
+pub fn check_evm_inventory(
+    have_eth: u128,
+    have_token: u128,
+    reserve: u128,
+    pair: EvmPair,
+    amount_c2: u128,
+    promised: u128,
+) -> Result<()> {
+    let gives = pair.direction == EvmDirection::SellLtr;
+    let committed = if gives {
+        amount_c2.saturating_add(promised)
+    } else {
+        0
+    };
+    let need_eth = if pair.asset == Asset::Eth {
+        committed.saturating_add(reserve)
+    } else {
+        reserve
+    };
+    if have_eth < need_eth {
+        return Err(SwapError::Refused(
+            "the maker's ETH inventory is too low".into(),
+        ));
+    }
+    if gives && pair.asset != Asset::Eth && have_token < committed {
+        return Err(SwapError::Refused(format!(
+            "the maker's {} inventory is too low",
+            pair.asset.symbol()
+        )));
+    }
+    Ok(())
+}
+
 /// Whether the maker counts this Ethereum-pair record as reserved: accepted, nothing locked.
 fn evm_reserved(r: &EvmSwapRecord) -> bool {
     r.state == State::Accepted && r.ltr_lock.is_none() && r.eth_txs.is_empty()
@@ -351,6 +399,7 @@ mod tests {
             daily_cap_usdc: 700,
             daily_cap_usdt: 0,
             eth_gas_reserve: 0,
+            quotes_per_min: 120,
         }
     }
 
@@ -432,6 +481,36 @@ mod tests {
             check_shared_with_evm(&r, &[], &done, Direction::SellBtcForLtr, 1_001, 0).is_err(),
             "the maker gives LTR: max_locked_ltr"
         );
+    }
+
+    /// Review E, L4: what accepted swaps still have to lock counts against the inventory, so
+    /// quotes cannot promise the same ETH twice.
+    #[test]
+    fn inventory_counts_what_open_swaps_will_lock() {
+        let sell_eth = EvmPair {
+            asset: Asset::Eth,
+            direction: EvmDirection::SellLtr,
+        };
+        let eth = 1_000_000_000_000_000_000u128;
+        // 1 ETH at the address, 0.1 ETH kept for gas, nothing promised: 0.6 ETH fits.
+        assert!(check_evm_inventory(eth, 0, eth / 10, sell_eth, 6 * eth / 10, 0).is_ok());
+        // 0.6 ETH already promised to an accepted swap: another 0.6 ETH does not.
+        assert!(
+            check_evm_inventory(eth, 0, eth / 10, sell_eth, 6 * eth / 10, 6 * eth / 10).is_err()
+        );
+        // The maker buying ETH needs only the gas reserve.
+        let buy = EvmPair {
+            asset: Asset::Eth,
+            direction: EvmDirection::BuyLtr,
+        };
+        assert!(check_evm_inventory(eth / 10, 0, eth / 10, buy, 5 * eth, 0).is_ok());
+        // A token: its balance against the promised token units.
+        let sell_usdc = EvmPair {
+            asset: Asset::Usdc,
+            direction: EvmDirection::SellLtr,
+        };
+        assert!(check_evm_inventory(eth, 1_000, eth / 10, sell_usdc, 600, 0).is_ok());
+        assert!(check_evm_inventory(eth, 1_000, eth / 10, sell_usdc, 600, 600).is_err());
     }
 
     #[test]

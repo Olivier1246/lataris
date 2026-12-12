@@ -16,7 +16,8 @@ Lataris (one process)
  └─ Rust (src-tauri/src)
       ├─ bridge.rs   runs each `api` call through ltr-walletd's own routes (tower oneshot): the session,
       │              CSRF, Origin/Host and method-allowlist checks are walletd's, unchanged
-      ├─ ltr-walletd Service   the wallet, every method of ltr-wallet-api, over LightNode
+      ├─ ltr-walletd Service   the wallet, every method of ltr-wallet-api, over LightNode, and the swaps
+      ├─ swaps.rs    the swaps' sources (the desktop app's) and the light client's fee rate (HTTPS, the wallet service)
       ├─ biometric*.rs, phone.rs   biometric unlock: its rules and file; the plugin as the phone's side
       ├─ pow.rs      the RandomX-LTR engine the light client checks headers with (ltr-randomx, light mode)
       └─ ltr-light   header sync, compact-block filters, matching blocks, broadcast (P2P over TCP)
@@ -59,8 +60,8 @@ apps): `light/devnet/` (headers, filter headers), `wallet/devnet/` (the wallet f
 | Backup | `android:allowBackup="false"`, and `backup_rules.xml` / `data_extraction_rules.xml` exclude every domain from cloud backup and device-to-device transfer. The recovery words are the backup. |
 | Screenshots | `FLAG_SECURE` is **always on**, for the whole app (`MainActivity.kt`): no screenshot, screen recording or recent-apps picture of any screen. (A per-screen switch needs the web wallet to tell the app which screen it shows; always-on is simpler and also hides the balance.) Only the emulator smoke build turns it off: the activity asks the native library (`NativeBuild.allowsScreenshots`), which says yes only when compiled with the Cargo feature `smoke`, the feature whose marker `check-apk.sh` refuses in a release. No environment variable of the build decides it. |
 | Wrong passwords | Counted as on the desktop ([WALLET.md](WALLET.md), "Password attempts"), and kept in the app's private storage (`wallet/<network>.attempts`), so a force-stop does not start the count or its wait again. |
-| Permissions | `INTERNET` (the light client's peer-to-peer connections), and `USE_BIOMETRIC` with, for Android 8 and 8.1, `USE_FINGERPRINT` (biometric unlock; both normal permissions, from androidx.biometric's manifest, granted at install and never asked for). No dangerous permission: no storage, no camera in this pass, no location. `check-apk.sh` refuses any other. |
-| Cleartext | Not allowed for HTTP(S); the app makes no HTTP request. (The peer-to-peer protocol is raw TCP, which this setting does not govern; peers' traffic is the encrypted v2 transport when the peer offers it.) |
+| Permissions | `INTERNET` (the light client's peer-to-peer connections, and the HTTPS requests under "Swaps"), and `USE_BIOMETRIC` with, for Android 8 and 8.1, `USE_FINGERPRINT` (biometric unlock; both normal permissions, from androidx.biometric's manifest, granted at install and never asked for). No dangerous permission: no storage, no camera in this pass, no location. `check-apk.sh` refuses any other. |
+| Cleartext | Not allowed for HTTP(S). The WebView makes no request of its own; the Rust side's HTTP requests (the fee rate, and for swaps the Bitcoin and Ethereum servers and the makers; "Swaps" below) go through `ltr-swap`'s client: HTTPS with rustls and the Mozilla roots, no redirect followed. The one exception is the desktop's: a maker the user adds by hand may be plain `http://` on a loopback address. (The peer-to-peer protocol is raw TCP, which this setting does not govern; peers' traffic is the encrypted v2 transport when the peer offers it.) |
 | 16 KB pages | Native libraries are linked with `max-page-size=16384` (`src-tauri/.cargo/config.toml`) and stored uncompressed, 16 KB aligned, in the APK. `scripts/check-apk.sh` checks both. Tested on an Android 17 (API 37) 16 KB-page emulator image. |
 | WebView | The window has one capability (`api`), CSP `default-src 'self'`, no remote content, no plugins. |
 | Biometric unlock | Optional, off by default: the wallet password sealed by an AES-GCM key of the Android Keystore that only a strong biometric opens, once per use. See "Biometric unlock" below. |
@@ -174,6 +175,21 @@ signed with the debug key unless it is told it checks a test build (`--debug-sig
 is never a release (and cannot be updated by a release-signed one). `apps/mobile/scripts/signing_test.sh` checks both
 rules with fake Android tools.
 
+### Swap end to end (on the host)
+
+```sh
+apps/mobile/scripts/swap-e2e.sh      # builds latarisd, then src-tauri's tests/swap_e2e.rs with --features swap-e2e
+```
+
+The test (`tests/swap_e2e.rs`, behind the Cargo feature `swap-e2e`, which only adds the maker kit as a dependency and
+which no build or APK enables) starts the app's wallet service with `node::start_with_swaps` on regtest, connected to
+two `latarisd` serving filters, with the Esplora shims and the demo maker of the swap harness as its swap settings and
+the app's own fee rate (regtest names no wallet service, so 10 units/vB), and makes every call through the app's
+`Bridge` as the page does. It sells LTR for BTC twice: the first swap is claimed while the wallet is locked (the swap's
+keys stay, the seed's go), the second waits across a restart of the app (the service and light client stopped and
+started again on the same files) until the page unlocks the wallet. It needs `bitcoind` (`LTR_BITCOIND`, as
+`scripts/swap-e2e.sh`) and takes about 90 s. Run of 2026-12-12 (branch w-android-swaps): passed.
+
 ### Release signing (the owner's step)
 
 1. Make the release key once and keep it (and a copy) offline:
@@ -215,9 +231,8 @@ surfaceflinger down every few seconds while the gesture navigation bar samples t
 three-button bar, which does not. The emulator package was updated to 37.3.10 for this (36.5.10 crashed the same way).
 
 Last clean run (one heavy job, from a fresh AVD): 2026-12-12, branch w2-android-rx, exit 0, every check passed but one
-that this image cannot make (below). The app's wallet service attaches the swap runtime (`Service::attach_swaps`, docs/SWAPS.md) and
-steps it on a thread of its own; swaps are refused on the phone until it has a fee source ("Swaps and fee rates" below),
-so its Swap tab stays hidden.
+that this image cannot make (below). That run was before swaps were turned on; the smoke test runs no swap (see "Swaps":
+they are tested on the host).
 
 **Run of 2026-12-12 (branch w2-android-rx): exit 0.** The app installs RandomX-LTR (`jit+aes+ssse3` on the emulator) and
 the whole flow runs through its light client against the two regtest nodes: the coinbase seen at 1 and 3 confirmations,
@@ -231,16 +246,47 @@ the test now gives each regtest node one RandomX cache (`--randomxcaches 1`) and
 test does not use (with them, the app's 256 MiB cache made the 2.25 GB image's low-memory killer end the app's WebView);
 the lowest free memory on the build machine during the run was 1.5 GB.
 
-## Swaps and fee rates
+## Swaps
 
-The light client sees no mempool, so it has no fee estimate: the fee rate it gives the wallet is the relay floor
-(`ltr-light`, `LightNode::fee_rate`). Payments made at the floor confirm on an uncongested chain, but a swap must
-not depend on that: its lock, claim and refund have deadlines, and at the floor they could not outbid congestion.
-The app's swap runtime is therefore built with `lataris_fee_estimates: false` (`node.rs`, `swap_config`), and the
-runtime refuses swaps there (`getswapinfo` says `no_fee_estimates`, the Swap tab stays hidden) whatever Bitcoin
-sources a release names. Swaps open on Android only with a fee source of the light client's own (for example fee
-rates read from recent blocks' transactions it already downloads, or from the wallet service), at which point
-that switch is turned on in the same change.
+The app runs swaps as the desktop does ([SWAPS.md](SWAPS.md)): the wallet service's own swap runtime
+(`Service::attach_swaps`), stepped on its `wallet-swaps` thread, its methods reached through the bridge like every
+other call, and the Swap tab shown where `getswapinfo` says swaps are available. What is the app's own is in
+`src/swaps.rs`:
+
+- **Sources: the desktop app's.** On the testnet, Bitcoin is read from two signet Esplora servers of independent
+  operators (`https://mempool.space/signet/api`, `https://blockstream.info/signet/api`) and Ethereum, for the ETH and
+  USDC pairs, from two Sepolia JSON-RPC operators (`https://ethereum-sepolia-rpc.publicnode.com`,
+  `https://sepolia.gateway.tenderly.co`); the `SwapLock` deployment is the one the release pins (`swaplock_deployment`,
+  none yet, so the Ethereum pairs show as not open, as on the desktop). Regtest and main have none. A test checks them
+  against the desktop's `config.rs`, so the two apps cannot drift apart. The app has no Settings screen for them: a
+  change comes with a release. The user's Ethereum address is asked on the Swap screen when an Ethereum-pair swap
+  starts, as on the desktop.
+- **Fee rates** (security review C, L9). The light client sees no mempool, and at the relay floor a swap's lock, claim
+  and refund could not outbid congestion before their deadlines; a refund stuck past the maker's timeout would let the
+  maker take both sides. So the light client's fee rate is the wallet service's (`ltr-light`'s `fees`,
+  [LIGHT.md](LIGHT.md), "Fee rates"): `GET https://wallet.lataris.com/api/wallet/v1/fees`, the service the browser
+  wallet uses, read over HTTPS, kept for a minute, never below the relay floor and never above the wallet's own cap of
+  100 units/vB; while it does not answer, ten times the floor (10 units/vB) with a warning in the log. With it the
+  runtime is built with `lataris_fee_estimates` on. The same rate prices the app's ordinary payments.
+- **Keys and the lock**: the wallet service's rules. While the wallet is unlocked the runtime holds every swap key;
+  when it locks (the page's lock, the end of the 5-minute unlock, a sign-out) it keeps only the keys of open swaps, so
+  they still claim and refund; starting a swap needs an unlock made in the page's session (biometric unlock is made
+  there too).
+- **Restarts.** When Android ends the app's process, the swaps stop with it, and the chains keep what was sent. At the
+  next start the runtime has no swap key until the wallet is unlocked: open swaps wait for that unlock, and only what
+  their records already hold goes out meanwhile, the pre-signed Bitcoin refunds. Android may also freeze the process in
+  the background (see "Open points"): a swap's timeouts are hours long, but a swap is best left with the app open.
+- **What it asks, and when.** The fee rate is asked when the wallet prices a payment or a swap step, at most once a
+  minute; the request carries no key, address or transaction. The Bitcoin and Ethereum servers and the makers are asked
+  as on the desktop: only for open swaps, a quote or a start, or a restore from the recovery words (SWAPS.md, "When a
+  Bitcoin server is asked").
+
+**Tested on the host, not on the emulator.** The mobile crate's tests check the sources, the fee rate's source and the
+enabled runtime (`swaps::tests`, `node::tests`). A swap end to end runs the app's own `node::start_with` and `Bridge`
+against the swap end-to-end harness (a `bitcoind -regtest` through two Esplora shims, two regtest `latarisd` and the
+demo maker on loopback; `apps/mobile/scripts/swap-e2e.sh`, below). It is not an emulator step: a swap needs `bitcoind`, the
+shims and the maker beside the two regtest nodes and the emulator, which does not fit this machine's memory (the smoke
+run alone leaves 1.5 GB free), and the app's HTTP client reaches plain HTTP only on its own loopback.
 
 ## CI and release wiring
 
@@ -274,6 +320,8 @@ with a 16 KB-page system image, which does not fit the job's budget; it stays a 
 - **Biometric unlock on a device**: the rules, the steps and the plugin's own rules are unit-tested and the APKs build
   and pass `check-apk.sh`, but the prompt and the Keystore key have not run on a device: no phone with a sensor was at
   hand, and the emulator image cannot enrol a fingerprint (see "Biometric unlock").
+- **Swaps on a device**: run on the host against regtest (see "Swaps"), not yet on a phone or the emulator against the
+  testnet's servers.
 - **Background**: the light client runs while the app's process lives; Android may freeze it in the background. The wallet
   catches up on return (headers and filters are fetched from where it stopped). There is no foreground service and no
   notification of an incoming payment when the app is closed.

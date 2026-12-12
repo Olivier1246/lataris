@@ -214,7 +214,7 @@ mod tests {
                 "refund(address,uint256,address,address,bytes32,uint256,bytes32)",
                 "60db313c",
             ),
-            ("withdraw(address,address)", "f940e385"),
+            ("withdraw(address)", "51cff8d9"),
             ("status(bytes32)", "52ad0d5e"),
         ] {
             assert_eq!(hex::encode(selector(sig)), sel, "{sig}");

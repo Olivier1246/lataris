@@ -15,12 +15,15 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 /// fields back, and the contract recomputes `id` from them. `id` binds the chain, this contract,
 /// every field and the hash of the memo, so a lock with another memo is another lock.
 ///
-/// The contract has no owner, no upgrade, no fee and no pause. The tokens it accepts and how much
-/// of each it may hold are fixed at deployment (immutables, so the runtime code hash pins them).
+/// The contract has no owner, no upgrade, no fee and no pause. The tokens it accepts and the
+/// largest single lock of each are fixed at deployment (immutables, so the runtime code hash pins
+/// them). There is no cap on what all locks hold together: anyone could fill such a cap with locks
+/// to itself and block everyone else's swaps (review E, M3).
 ///
 /// Paying out is a push with a gas cap. A push that fails (a recipient contract that refuses ETH
 /// or burns gas, a blacklisted address, a token that returns `false`) credits `owed`, which the
-/// owed party withdraws to any address: a revealed preimage never leaves coins stranded.
+/// owed party withdraws to itself: a revealed preimage never leaves coins stranded, and a
+/// blocklisted owner cannot move a blocklisted token elsewhere through the contract (review E, L1).
 /// @dev Checks, then effects, then interactions; every external mutator is `nonReentrant`.
 contract SwapLock is ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -53,8 +56,8 @@ contract SwapLock is ReentrancyGuard {
     /// @notice What open locks hold, per token.
     mapping(address token => uint256) public locked;
 
-    // The allowlist: up to three tokens with their caps. Slots at `COUNT` and above are never
-    // matched (they hold address(0), which is ETH only when it is listed).
+    // The allowlist: up to three tokens with their per-lock caps. Slots at `COUNT` and above are
+    // never matched (they hold address(0), which is ETH only when it is listed).
     uint256 private immutable COUNT;
     address private immutable TOKEN_0;
     address private immutable TOKEN_1;
@@ -62,9 +65,6 @@ contract SwapLock is ReentrancyGuard {
     uint256 private immutable PER_LOCK_0;
     uint256 private immutable PER_LOCK_1;
     uint256 private immutable PER_LOCK_2;
-    uint256 private immutable TOTAL_0;
-    uint256 private immutable TOTAL_1;
-    uint256 private immutable TOTAL_2;
 
     /// @notice A lock was created.
     event Locked(
@@ -85,23 +85,23 @@ contract SwapLock is ReentrancyGuard {
     event Released(bytes32 indexed id);
     /// @notice A push failed; `amount` of `token` is owed to `to`.
     event Credited(address indexed to, address indexed token, uint256 amount);
-    /// @notice `owner` withdrew `amount` of `token` it was owed, to `to`.
-    event Withdrawn(address indexed owner, address indexed token, address to, uint256 amount);
+    /// @notice `owner` withdrew `amount` of `token` it was owed.
+    event Withdrawn(address indexed owner, address indexed token, uint256 amount);
 
-    /// @notice The allowlist is empty, longer than 3, mismatched, repeats a token, has a zero or
-    /// inverted cap, or names a token address without code.
+    /// @notice The allowlist is empty, longer than 3, mismatched, repeats a token, has a zero cap,
+    /// or names a token address without code.
     error BadConfig();
     /// @notice The token is not on the allowlist.
     error NotAllowed();
     /// @notice A lock of nothing.
     error ZeroAmount();
-    /// @notice A zero recipient, refund or withdrawal address.
+    /// @notice A zero recipient or refund address.
     error ZeroAddress();
     /// @notice The memo is longer than `MAX_MEMO`.
     error MemoTooLong();
     /// @notice The timelock is not between now + `MIN_TIMELOCK` and now + `MAX_TIMELOCK`.
     error TimelockOutOfRange();
-    /// @notice The lock is above the token's per-lock cap, or would take the total above its cap.
+    /// @notice The lock is above the token's per-lock cap.
     error CapExceeded();
     /// @notice A lock with this id exists (or existed).
     error Duplicate();
@@ -127,12 +127,11 @@ contract SwapLock is ReentrancyGuard {
 
     /// @param tokens Allowed tokens, `address(0)` for ETH; one to three, distinct.
     /// @param maxPerLock The largest single lock of each token (above zero).
-    /// @param maxTotal The most of each token open locks may hold at once (at least `maxPerLock`).
-    constructor(address[] memory tokens, uint256[] memory maxPerLock, uint256[] memory maxTotal) {
+    constructor(address[] memory tokens, uint256[] memory maxPerLock) {
         uint256 n = tokens.length;
-        if (n == 0 || n > 3 || maxPerLock.length != n || maxTotal.length != n) revert BadConfig();
+        if (n == 0 || n > 3 || maxPerLock.length != n) revert BadConfig();
         for (uint256 i; i < n; ++i) {
-            if (maxPerLock[i] == 0 || maxPerLock[i] > maxTotal[i]) revert BadConfig();
+            if (maxPerLock[i] == 0) revert BadConfig();
             if (tokens[i] != ETH && tokens[i].code.length == 0) revert BadConfig();
             for (uint256 j; j < i; ++j) {
                 if (tokens[j] == tokens[i]) revert BadConfig();
@@ -141,21 +140,18 @@ contract SwapLock is ReentrancyGuard {
         COUNT = n;
         TOKEN_0 = tokens[0];
         PER_LOCK_0 = maxPerLock[0];
-        TOTAL_0 = maxTotal[0];
         TOKEN_1 = n > 1 ? tokens[1] : ETH;
         PER_LOCK_1 = n > 1 ? maxPerLock[1] : 0;
-        TOTAL_1 = n > 1 ? maxTotal[1] : 0;
         TOKEN_2 = n > 2 ? tokens[2] : ETH;
         PER_LOCK_2 = n > 2 ? maxPerLock[2] : 0;
-        TOTAL_2 = n > 2 ? maxTotal[2] : 0;
     }
 
-    /// @notice Whether `token` is allowed, and its caps.
-    function caps(address token) public view returns (bool allowed, uint256 maxPerLock, uint256 maxTotal) {
-        if (token == TOKEN_0) return (true, PER_LOCK_0, TOTAL_0);
-        if (COUNT > 1 && token == TOKEN_1) return (true, PER_LOCK_1, TOTAL_1);
-        if (COUNT > 2 && token == TOKEN_2) return (true, PER_LOCK_2, TOTAL_2);
-        return (false, 0, 0);
+    /// @notice Whether `token` is allowed, and its per-lock cap.
+    function caps(address token) public view returns (bool allowed, uint256 maxPerLock) {
+        if (token == TOKEN_0) return (true, PER_LOCK_0);
+        if (COUNT > 1 && token == TOKEN_1) return (true, PER_LOCK_1);
+        if (COUNT > 2 && token == TOKEN_2) return (true, PER_LOCK_2);
+        return (false, 0);
     }
 
     /// @notice The id of a lock: `keccak256(abi.encode(block.chainid, address(this), token,
@@ -261,24 +257,23 @@ contract SwapLock is ReentrancyGuard {
         _push(token, refundTo, amount);
     }
 
-    /// @notice Withdraw everything of `token` owed to the caller, to `to` (any address: a
-    /// blacklisted or refusing owner sends it elsewhere).
-    function withdraw(address token, address to) external nonReentrant {
-        if (to == address(0)) revert ZeroAddress();
+    /// @notice Withdraw everything of `token` owed to the caller, to the caller (with all the gas
+    /// the call has: a recipient that needed more than the push's cap is paid here).
+    function withdraw(address token) external nonReentrant {
         uint256 amount = owed[msg.sender][token];
         if (amount == 0) revert NothingOwed();
 
         owed[msg.sender][token] = 0;
-        emit Withdrawn(msg.sender, token, to, amount);
+        emit Withdrawn(msg.sender, token, amount);
 
         if (token == ETH) {
             bool ok;
             assembly ("memory-safe") {
-                ok := call(gas(), to, amount, 0, 0, 0, 0)
+                ok := call(gas(), caller(), amount, 0, 0, 0, 0)
             }
             if (!ok) revert TransferFailed();
         } else {
-            IERC20(token).safeTransfer(to, amount);
+            IERC20(token).safeTransfer(msg.sender, amount);
         }
     }
 
@@ -291,7 +286,7 @@ contract SwapLock is ReentrancyGuard {
         uint256 timelock,
         uint256 memoLength
     ) private view {
-        (bool allowed, uint256 maxPerLock, uint256 maxTotal) = caps(token);
+        (bool allowed, uint256 maxPerLock) = caps(token);
         if (!allowed) revert NotAllowed();
         if (amount == 0) revert ZeroAmount();
         if (recipient == address(0) || refundTo == address(0)) revert ZeroAddress();
@@ -299,7 +294,7 @@ contract SwapLock is ReentrancyGuard {
         if (timelock < block.timestamp + MIN_TIMELOCK || timelock > block.timestamp + MAX_TIMELOCK) {
             revert TimelockOutOfRange();
         }
-        if (amount > maxPerLock || locked[token] + amount > maxTotal) revert CapExceeded();
+        if (amount > maxPerLock) revert CapExceeded();
         if (token == ETH ? msg.value != amount : msg.value != 0) revert BadValue();
     }
 

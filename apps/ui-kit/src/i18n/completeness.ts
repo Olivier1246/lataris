@@ -5,7 +5,7 @@
 //   const problems = checkCatalogues({ en, es, "pt-BR": ptBR, … });
 
 import { pluralCategories } from "./intl";
-import { BRAND_NAMES, LOCALES, type Locale } from "./locales";
+import { BRAND_LOCAL_FORMS, BRAND_NAMES, LOCALES, type Locale } from "./locales";
 import { type Catalogue, PLURAL_CATEGORIES, placeholders } from "./t";
 
 export interface CheckOptions {
@@ -33,10 +33,20 @@ const requiredCategories = (locale: Locale) => pluralCategories(locale);
 const baseOf = (key: string) => key.replace(SUFFIX, "");
 const isVariant = (key: string) => SUFFIX.test(key);
 
-/** A brand name inside a word, or with a declension ending ("Lataris'in", "LTRs"): not left as written. */
+/**
+ * A brand name inside a word, or with a declension ending ("Lataris'in", "LTRs", "Bitcoin'i"): not left as written.
+ * A longer brand name that starts with this one ("Ethereum" for "Ether") is taken out first: it is itself a name.
+ */
 function brandMangled(text: string, brand: string): boolean {
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])${brand}(?=[\\p{Ll}’'])|[\\p{L}]${brand}(?![\\p{L}])`, "gu");
-  return re.test(text);
+  let rest = text;
+  for (const other of BRAND_NAMES) if (other !== brand && other.startsWith(brand)) rest = rest.split(other).join(" ");
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${brand}(?=[\\p{Ll}’'])|[\\p{L}]${brand}`, "gu");
+  return re.test(rest);
+}
+
+/** The name as a whole word of the English text ("Ether" is not in "Ethereum", "LTR" not in "LTRs"). */
+function namedIn(source: string, brand: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}])${brand}(?![\\p{L}\\p{N}])`, "u").test(source);
 }
 
 export function checkCatalogues(catalogues: Readonly<Partial<Record<Locale, Catalogue>>>, { allowSame = [], locales = LOCALES }: CheckOptions = {}): string[] {
@@ -82,9 +92,11 @@ export function checkCatalogues(catalogues: Readonly<Partial<Record<Locale, Cata
         problems.push(`${locale}: ${key} placeholders {${gotNames.join(",")}} differ from English {${wantNames.join(",")}}`);
       }
       for (const brand of BRAND_NAMES) {
-        if (source.includes(brand) && !text.includes(brand)) problems.push(`${locale}: ${key} lost the name ${brand}`);
+        if (namedIn(source, brand) && !text.includes(brand)) problems.push(`${locale}: ${key} lost the name ${brand}`);
         if (brandMangled(text, brand)) problems.push(`${locale}: ${key} changes the name ${brand} (ending or joined word)`);
       }
+      const local = locale === "en" ? undefined : BRAND_LOCAL_FORMS[locale];
+      if (local && local.test(text)) problems.push(`${locale}: ${key} writes a coin or network name in the language's script (${text.match(local)?.[0]}): keep it as in English`);
       if (/^\s/.test(source) !== /^\s/.test(text) || /\s$/.test(source) !== /\s$/.test(text)) {
         problems.push(`${locale}: ${key} leading or trailing space differs from English`);
       }

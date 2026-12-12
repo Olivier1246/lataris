@@ -361,10 +361,11 @@ pub struct Settings {
     /// choice; an empty list turns the Ethereum pairs off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_eth_rpc: Option<Vec<String>>,
-    /// Swaps, the Ethereum pairs: a JSON file pinning the `SwapLock` deployment
-    /// (`--swap-eth-deployment`, the values `contracts/evm/script/DeploySwapLock.s.sol` prints).
-    /// Absent: the release's own pin for the network ([`swaplock_deployment`], none yet), and
-    /// without one the Ethereum pairs show as unavailable. Set by editing the file.
+    /// Swaps, the Ethereum pairs: a JSON file naming the `SwapLock` deployment
+    /// (`--swap-eth-deployment`, the values `contracts/evm/script/DeploySwapLock.s.sol` prints;
+    /// it must run the code the release pins). Absent: the release's own deployment for the
+    /// network (`ltr_swap::eth::release`, none deployed yet), and without one the Ethereum pairs
+    /// show as unavailable. Set by editing the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_eth_deployment: Option<PathBuf>,
 }
@@ -407,19 +408,11 @@ impl Settings {
             .unwrap_or_else(|| default_swap_eth_rpc(self.network))
     }
 
-    /// The `SwapLock` deployment file the wallet service is given: the user's, else the
-    /// release's own pin for the network ([`swaplock_deployment`]) written to
-    /// `<datadir>/<network>/swaplock.json` when the wallet service starts; none without either.
+    /// The `SwapLock` deployment file the wallet service is given: the user's, if any (else the
+    /// wallet service uses the release's own deployment of the network).
     #[must_use]
     pub fn swap_eth_deployment_file(&self) -> Option<PathBuf> {
-        if let Some(d) = &self.swap_eth_deployment {
-            return Some(d.clone());
-        }
-        let pin = swaplock_deployment(self.network)?;
-        let path = self.net_dir().join("swaplock.json");
-        fs::create_dir_all(self.net_dir()).ok()?;
-        fs::write(&path, pin).ok()?;
-        Some(path)
+        self.swap_eth_deployment.clone()
     }
 
     /// The same settings without the remote node's password, for the screen.
@@ -487,7 +480,11 @@ impl Settings {
             check_peer(p)?;
         }
         check_swap_esplora(&self.swap_servers())?;
-        check_servers("swap_eth_rpc", "Ethereum JSON-RPC", &self.swap_eth_servers())?;
+        check_servers(
+            "swap_eth_rpc",
+            "Ethereum JSON-RPC",
+            &self.swap_eth_servers(),
+        )?;
         if self
             .swap_eth_deployment
             .as_ref()
@@ -536,13 +533,16 @@ pub fn default_swap_esplora(network: Network) -> Vec<String> {
     }
 }
 
-/// The Sepolia JSON-RPC servers the testnet's Ethereum pairs read by default: two public
-/// endpoints of independent operators (Allnodes' `PublicNode` and Tenderly), checked on 2026-12-12
-/// with real read-only requests (chain id 11155111, the finalized block, Circle's USDC code,
-/// `eth_getLogs` over 50 blocks). The user can change them on the Settings screen.
-pub const TESTNET_SWAP_ETH_RPC: [&str; 2] = [
+/// The Sepolia JSON-RPC servers the testnet's Ethereum pairs read by default: three public
+/// endpoints of independent operators (Allnodes' `PublicNode`, Tenderly and Automata's 1RPC),
+/// checked on 2026-12-12 with real read-only requests (chain id 11155111, the finalized block,
+/// Circle's USDC code, `eth_getLogs` over 50 blocks). Three, so the medians of fees and estimates
+/// are a real middle and one operator answering nothing or nonsense leaves two (review E, M1). The
+/// user can change them on the Settings screen.
+pub const TESTNET_SWAP_ETH_RPC: [&str; 3] = [
     "https://ethereum-sepolia-rpc.publicnode.com",
     "https://sepolia.gateway.tenderly.co",
+    "https://1rpc.io/sepolia",
 ];
 
 /// The Ethereum JSON-RPC servers a network starts with: the Sepolia pair on the testnet; none on
@@ -554,16 +554,6 @@ pub fn default_swap_eth_rpc(network: Network) -> Vec<String> {
             .map(|u| (*u).to_owned())
             .collect(),
         Network::Main | Network::Regtest => Vec::new(),
-    }
-}
-
-/// The release's own `SwapLock` deployment for a network, as the JSON the deployment script's
-/// values are written in (`chain_id`, `contract`, `code_hash`, `usdc`, `from_block`). None yet:
-/// the owner deploys the contract with `contracts/evm/script/DeploySwapLock.s.sol`, and its
-/// values go here (or, for one computer, in a file named by [`Settings::swap_eth_deployment`]).
-pub const fn swaplock_deployment(network: Network) -> Option<&'static str> {
-    match network {
-        Network::Devnet | Network::Main | Network::Regtest => None,
     }
 }
 

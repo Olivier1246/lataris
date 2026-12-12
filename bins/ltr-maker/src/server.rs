@@ -29,7 +29,10 @@ use ltr_swap::{Result, SwapError};
 use crate::config::{Config, evm_pairs};
 use crate::guard::paused;
 use crate::pricing::{EvmRate, RateSource, amount_c2, evm_amount_c2, evm_spread_bps, spread_bps};
-use crate::risk::{RateLimiter, check_new_evm_swap, check_new_swap, check_shared_with_evm};
+use crate::risk::{
+    RateLimiter, check_evm_inventory, check_new_evm_swap, check_new_swap, check_shared_with_evm,
+    evm_promised,
+};
 
 /// What the handlers share.
 pub struct App {
@@ -349,50 +352,60 @@ impl App {
             evm_spread_bps(p, amount_c1),
         )
         .ok_or_else(|| SwapError::Refused("the amount is out of range".into()))?;
+        let records = evm.store().list()?;
         check_new_evm_swap(
             &self.config.risk,
             &self.config.evm_risk,
             &self.engine.store().list()?,
-            &evm.store().list()?,
+            &records,
             pair,
             c2,
             self.clock.now(),
         )?;
-        self.evm_inventory(evm, pair, c2)?;
+        let (have_eth, have_token) = evm_balances(evm, pair)?;
+        check_evm_inventory(
+            have_eth,
+            have_token,
+            self.config.evm_risk.eth_gas_reserve,
+            pair,
+            c2,
+            evm_promised(&records, pair.asset),
+        )?;
         Ok(c2)
     }
 
-    /// Refuse a quote the inventory address cannot honour: the ETH or tokens it would lock,
-    /// and the gas reserve for its claims and refunds.
-    fn evm_inventory(&self, evm: &EvmEngine, pair: EvmPair, amount_c2: u128) -> Result<()> {
-        let me = evm.maker_address()?;
-        let reserve = self.config.evm_risk.eth_gas_reserve;
-        let eth = evm.eth().balance(&me)?;
-        let gives = pair.direction == EvmDirection::SellLtr;
-        let need_eth = if gives && pair.asset == Asset::Eth {
-            amount_c2.saturating_add(reserve)
+    /// The limit on Ethereum-pair quotes from all clients together (counted under the unspecified
+    /// address, which no client has).
+    fn admit_evm_quote(&self) -> std::result::Result<(), ApiError> {
+        let all = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+        let ok = self
+            .limiter
+            .lock()
+            .is_ok_and(|mut l| l.allow(all, self.clock.now(), self.config.evm_risk.quotes_per_min));
+        if ok {
+            Ok(())
         } else {
-            reserve
-        };
-        if eth < need_eth {
-            return Err(SwapError::Refused(
-                "the maker's ETH inventory is too low".into(),
-            ));
+            Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many quotes just now: try again in a minute".into(),
+            ))
         }
-        if gives && pair.asset != Asset::Eth {
-            let token = evm.deployment().token(pair.asset)?;
-            let have = evm
-                .eth()
-                .call_u128(&token, &ltr_swap::eth::contract::erc20_balance_data(&me))?;
-            if have < amount_c2 {
-                return Err(SwapError::Refused(format!(
-                    "the maker's {} inventory is too low",
-                    pair.asset.symbol()
-                )));
-            }
-        }
-        Ok(())
     }
+}
+
+/// The inventory address's ETH and, selling a token, its token balance (read before any lock
+/// is taken: one slow endpoint never holds up the acceptances of both books).
+fn evm_balances(evm: &EvmEngine, pair: EvmPair) -> Result<(u128, u128)> {
+    let me = evm.maker_address()?;
+    let eth = evm.eth().balance(&me)?;
+    let token = if pair.direction == EvmDirection::SellLtr && pair.asset != Asset::Eth {
+        let token = evm.deployment().token(pair.asset)?;
+        evm.eth()
+            .call_u128(&token, &ltr_swap::eth::contract::erc20_balance_data(&me))?
+    } else {
+        0
+    };
+    Ok((eth, token))
 }
 
 async fn evm_info(
@@ -448,6 +461,7 @@ async fn evm_quote(
     Json(req): Json<EvmQuoteRequest>,
 ) -> ApiResult<ltr_swap::terms::Signed> {
     app.admit(peer, &headers)?;
+    app.admit_evm_quote()?;
     let a = app.clone();
     let r = blocking(move || {
         let c2 = a.evm_price(req.pair, req.amount_c1)?;
@@ -467,24 +481,37 @@ async fn evm_accept(
     app.admit(peer, &headers)?;
     let a = app.clone();
     let r = blocking(move || {
+        let evm = a.evm()?;
+        let q = EvmQuote::decode(&req.quote.bytes)?;
+        // The chain reads first, outside the lock: the terms (tips, keys) and the inventory's
+        // balances (review E, L4).
+        let prepared = evm.maker_prepare(&req)?;
+        let (have_eth, have_token) = evm_balances(evm, q.pair)?;
         // One acceptance at a time, shared with the Bitcoin pairs: the limits read both books,
         // and two acceptances racing would both pass them.
         let _one = ACCEPTS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let evm = a.evm()?;
-        let q = EvmQuote::decode(&req.quote.bytes)?;
-        // Limits again: the book may have filled since the quote.
+        let records = evm.store().list()?;
+        // Limits and inventory again: the book may have filled since the quote.
         check_new_evm_swap(
             &a.config.risk,
             &a.config.evm_risk,
             &a.engine.store().list()?,
-            &evm.store().list()?,
+            &records,
             q.pair,
             q.amount_c2,
             a.clock.now(),
         )?;
-        evm.maker_accept(&req)
+        check_evm_inventory(
+            have_eth,
+            have_token,
+            a.config.evm_risk.eth_gas_reserve,
+            q.pair,
+            q.amount_c2,
+            evm_promised(&records, q.pair.asset),
+        )?;
+        evm.maker_commit(prepared)
     })
     .await?;
     Ok(Json(r))

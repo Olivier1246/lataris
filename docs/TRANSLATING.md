@@ -34,7 +34,7 @@ The till's keypad accepts the language's decimal mark only as a key (English: `.
 
 ## Rules
 
-1. **Brand names stay exactly as written, in every language and script:** Lataris and LTR are never translated, transliterated, declined or given an ending. Rephrase the sentence instead (Turkish "Lataris cuzdani", never a suffix on the name; Chinese and Japanese keep Latin letters). `checkCatalogues` fails a text that loses the name or adds an ending or apostrophe suffix.
+1. **Brand and product names stay exactly as written, in every language and script:** Lataris, LTR, RandomX and the coin and network names of the swaps (Bitcoin, Ethereum, Ether, USDC, USDT) are never translated, transliterated, declined or given an ending. Rephrase the sentence instead (Turkish "Lataris cuzdani", never a suffix on the name; Russian "адрес Bitcoin", "монеты Bitcoin", never "Биткоина"; Korean "Bitcoin 주소"; Japanese "Bitcoin アドレス"; Chinese "Bitcoin 地址"). In Chinese, Japanese and Korean the name is set apart by a space from the words next to it, and in Arabic the conjunction و is not joined to a Latin name ("ETH و USDC"). `BRAND_NAMES` (`apps/ui-kit/src/i18n/locales.ts`) lists the names; `checkCatalogues` fails a text that loses a name the English text has, joins it to a word, or adds an ending or apostrophe suffix (Turkish "Bitcoin'i"), and `BRAND_LOCAL_FORMS` fails a transliteration in the language's own script (比特币, ビットコイン, 비트코인, Биткоин, بيتكوين and the like) even beside the Latin name.
 2. **Recovery words stay in the English word list.** The words themselves are never translated or transliterated; only the screens around them are.
 3. **Forms, questionnaires, legal and clinical documents are translated literally**: same questions, same order, same meaning, no paraphrase. Wallet and till screens follow the same discipline: a sentence about money says the same thing as the English one.
 4. **Use the glossary.** The same word for the same thing, in the way each language's mainstream wallets say it. No other cryptocurrency is named in the glossary.
@@ -382,3 +382,48 @@ Declined: Korean's 22 (each asked to write Ethereum in Hangul, 이더리움; nam
 Rules 1, though the Korean catalogue's older swap texts write 비트코인 and 이더리움, and the Russian ones Биткоин); the
 Arabic two (the proposed لاحقًا means "later", which changes the meaning); the German two and four Portuguese and Turkish
 items (identical to the draft, or an optional article).
+
+### Coin and network names written as in English (2026-12-12)
+
+The owner's rule (Rules, 1) covers Bitcoin, Ethereum, Ether, USDC and USDT, and the web wallet's swap texts broke it: 61
+strings wrote Bitcoin in the local script (Korean 24, Russian 21, Chinese 8, Japanese 8; the earlier note on the Ethereum
+pairs, which left Korean's 비트코인 and 이더리움 and Russian's Биткоин, is superseded) and 6 Turkish ones put an apostrophe
+suffix on it ("Bitcoin'i", "Bitcoin'iniz"). Every app's catalogues in the 13 languages were scanned for any other spelling of the five names, also lower case
+and with endings: the other languages were clean. Rewritten with
+the name unchanged and the sentence built around it: Russian puts the name after the noun that carries the case
+("адрес Bitcoin", "кошелька Bitcoin", "монеты Bitcoin" for "Биткоины"); Turkish says "Bitcoin tutarınız", "Bitcoin tutarını"
+(the amount takes the ending, not the name); Korean says "Bitcoin 주소", "Bitcoin 코인을", "Bitcoin 체인을" (a noun between the
+name and the particle, also for Ethereum in 5 more texts); Chinese and Japanese set the name between spaces (about 80
+texts of the wallet and desktop, spacing only, also ETH and USDC beside Chinese and Japanese text); Arabic "ETH وUSDC" became
+"ETH و USDC" (4 texts). Drafts: the Codex CLI on `gpt-6-luna`, one call per language with the rule, the current wording and the
+English source. Check: a separate fresh-context `gpt-6-luna` call per language (back-translation, meaning, placeholders,
+names; 68 texts) flagged 8. Applied: Korean "LTR을" to "LTR 코인을" in two texts, Korean "spends" as "지출" instead of
+"사용" and the Korean "from any wallet" sentence, Russian "enter the address the wallet claims to" (now says the wallet sends
+the coins to it), Japanese "your Bitcoin" restored and "LTR を Bitcoin と". Declined: Japanese "does not use it
+automatically" for "spend" (the same wording as before the change). The kit's test (`t.test.ts`, "keeps the coin and network names as written") covers a kept name, a transliteration, a
+transliteration beside the Latin name, an apostrophe suffix, a joined word, and "Ethereum" not reading as "Ether" with an ending.
+
+### Swap card: the desktop and Android apps (2026-12-12)
+
+The browser wallet's Swap card named only the desktop app ("Swaps run in the Lataris desktop app.", button "Get the
+desktop app"). With swaps on in the Android app it says "Swaps run in the Lataris desktop and Android apps."
+(`dashboard.swaps_run_in_the_lataris_desktop_and_android_apps`, one new key) and its button reuses
+`swap.get_the_lataris_app` ("Get the Lataris app", already in every catalogue); the two old keys are gone from all 13.
+Drafts by the Codex CLI on `gpt-6-luna` (one call for the 12 languages, given each catalogue's old card line, its
+`err.swaps_elsewhere`, which says the same thing as an error, and the button's text), then a separate fresh-context
+`gpt-6-luna` call: a back-translation of each, any change of meaning (one app instead of two, "available", "only") and
+the names. None flagged; "Lataris" and "Android" stay in Latin letters, undeclined, in all 12.
+
+### Swap screen: withdrawing what the contract holds, and the Ethereum address's checksum (2026-12-12)
+
+5 new keys of the web wallet in the 12 other languages, from review E's fixes of the Ethereum pairs: what the contract
+holds for a swap whose payment failed (`swap.attention_owed`, `swap.next_your_wallet_withdraws_what_the_contract_holds`,
+the button `swap.withdraw_now`) and the address field's EIP-55 check (`swap.the_address_checksum_does_not_match`, and
+`swap.check_it_against_your_wallet`, which shows a lower-case address back in its checksum form). Drafts by the Codex CLI
+on `gpt-6-luna`, one call per language with that catalogue's own Ethereum-pair texts, validated for keys, placeholders
+and names; then a separate fresh-context `gpt-6-luna` call per language: a back-translation and a correction for any
+change of meaning, placeholder, name or term. It flagged 3. Applied: Korean "코인" for what the contract holds (the draft
+had "금액", amount), and Korean "holds them for you" made explicit ("사용자를 위해"; the checker's own sentence had left it
+out again). Declined: Albanian "Tërhiqni tani" (the catalogue's buttons use the singular, "Rimburso tani", "Anuloje
+këmbimin"). Japanese and Chinese set Ethereum apart by a space ("Ethereum ウォレット", "你的 Ethereum 钱包"), as Rule 1
+asks on main.

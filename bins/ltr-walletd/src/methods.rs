@@ -84,9 +84,11 @@ pub fn lock_web_unlock(svc: &Service) -> bool {
 }
 
 /// A browser session's call of `method`, one of [`crate::web::WEB_METHODS`] that has no
-/// handler of its own: signing (`signpslt`, `signmessage`, a `migrate` run) needs an unlock
-/// made by this same browser session, and `getwalletinfo` shows the wallet locked unless this
-/// session unlocked it, so the page asks for the password.
+/// handler of its own: signing (`signpslt`, `signmessage`, a `migrate` run) and the swap methods
+/// that use the wallet's keys (`startswap`, `restoreswaps`, `cancelswap`) need an unlock made by
+/// this same browser session (in the Android app, the page's session: its biometric unlock is
+/// made there too), and `getwalletinfo` shows the wallet locked unless this session unlocked it,
+/// so the page asks for the password.
 pub fn web_call(svc: &Service, session: &str, method: &str, params: &Value) -> R {
     let p = Params(params);
     match method {

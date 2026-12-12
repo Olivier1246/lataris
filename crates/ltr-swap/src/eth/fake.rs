@@ -17,6 +17,7 @@ use crate::eth::{Address, Log, keccak256};
 
 /// What a [`FakeSource`] holds.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // independent fault switches of a test source
 pub(crate) struct FakeState {
     pub(crate) chain_id: u64,
     pub(crate) code: Vec<u8>,
@@ -32,6 +33,14 @@ pub(crate) struct FakeState {
     pub(crate) balance: u128,
     pub(crate) sent: Vec<Vec<u8>>,
     pub(crate) down: bool,
+    /// `eth_getLogs` fails (a provider's range cap, a timeout), the rest answers.
+    pub(crate) logs_fail: bool,
+    /// `eth_getTransactionReceipt` fails, the rest answers.
+    pub(crate) receipts_fail: bool,
+    /// `eth_getLogs` refuses a range of more blocks than this (public providers cap it).
+    pub(crate) max_log_range: Option<u64>,
+    /// What `owed(owner, token)` answers (a failed push credited it).
+    pub(crate) owed: u128,
 }
 
 /// A scripted source.
@@ -111,9 +120,30 @@ impl EthSource for FakeSource {
 
     fn logs(&self, f: &LogFilter) -> Result<Vec<Log>> {
         let s = self.up()?;
+        if s.logs_fail {
+            return Err(SwapError::Source {
+                source_name: self.name.clone(),
+                detail: "logs: range too large".into(),
+            });
+        }
+        let tip = s.blocks.keys().next_back().copied().unwrap_or(0);
+        let to = match f.to_block {
+            BlockTag::Number(n) => n,
+            BlockTag::Latest | BlockTag::Finalized => tip,
+        };
+        if s.max_log_range
+            .is_some_and(|cap| to.saturating_sub(f.from_block) >= cap)
+        {
+            return Err(SwapError::Source {
+                source_name: self.name.clone(),
+                detail: "logs: block range too large".into(),
+            });
+        }
         Ok(s.logs
             .iter()
-            .filter(|l| l.address == f.address && l.block_number >= f.from_block)
+            .filter(|l| {
+                l.address == f.address && l.block_number >= f.from_block && l.block_number <= to
+            })
             .filter(|l| {
                 f.topics
                     .iter()
@@ -132,6 +162,13 @@ impl EthSource for FakeSource {
         let s = self.up()?;
         if s.reverts {
             return Ok(Err("execution reverted".into()));
+        }
+        // owed(owner, token): the scripted credit.
+        if req.data.get(..4) == Some(&crate::eth::abi::selector(crate::eth::contract::OWED_SIG)[..])
+        {
+            let mut w = [0u8; 32];
+            w[16..].copy_from_slice(&s.owed.to_be_bytes());
+            return Ok(Ok(w.to_vec()));
         }
         // status(id): the scripted status, else None.
         if req.data.len() == 36 {
@@ -167,6 +204,12 @@ impl EthSource for FakeSource {
     }
 
     fn receipt(&self, hash: &[u8; 32]) -> Result<Option<Receipt>> {
+        if self.up()?.receipts_fail {
+            return Err(SwapError::Source {
+                source_name: self.name.clone(),
+                detail: "receipt: timeout".into(),
+            });
+        }
         Ok(self.up()?.receipts.get(hash).cloned())
     }
 
@@ -206,5 +249,18 @@ pub(crate) fn locked_log(
         block_hash: blk.hash,
         tx_hash: [0x77; 32],
         log_index: 0,
+    }
+}
+
+/// A `Claimed(id, preimage)` log in `blk`.
+pub(crate) fn claimed_log(contract: Address, id: [u8; 32], preimage: [u8; 32], blk: &Block) -> Log {
+    Log {
+        address: contract,
+        topics: vec![crate::eth::contract::CLAIMED_TOPIC, id],
+        data: preimage.to_vec(),
+        block_number: blk.number,
+        block_hash: blk.hash,
+        tx_hash: [0x78; 32],
+        log_index: 1,
     }
 }

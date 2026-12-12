@@ -1,6 +1,7 @@
 // The languages of the Lataris apps and sites: thirteen, each with its own name (endonym), its
-// writing direction and the face its script is drawn in. Brand and product names (Lataris, LTR, RandomX) are
-// never translated in any of them.
+// writing direction and the face its script is drawn in. Brand and product names (Lataris, LTR, RandomX, and the
+// names of the coins and networks the swaps name: Bitcoin, Ethereum, Ether, USDC, USDT) are never translated,
+// transliterated or declined in any of them.
 
 export const LOCALES = ["en", "es", "pt-BR", "fr", "de", "zh-CN", "ja", "it", "tr", "ko", "ru", "ar", "sq"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -8,7 +9,20 @@ export type Locale = (typeof LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = "en";
 
 /** The names that stay as written in every language and script. */
-export const BRAND_NAMES = ["Lataris", "LTR", "RandomX"] as const;
+export const BRAND_NAMES = ["Lataris", "LTR", "RandomX", "Bitcoin", "Ethereum", "Ether", "USDC", "USDT"] as const;
+
+/**
+ * How a language's own script spells the names of BRAND_NAMES that are coins and networks (a transliteration or a
+ * translated name): never used, not even beside the Latin name. A language that writes in Latin letters has none
+ * (a declension there is caught by its ending or apostrophe).
+ */
+export const BRAND_LOCAL_FORMS: Readonly<Partial<Record<Locale, RegExp>>> = {
+  ru: /биткоин|биткойн|эфириум|эфир(?![\p{L}])|эфира|эфиру|эфиром|тезер|тетер|юэсдиси/iu,
+  ar: /بيتكوين|بتكوين|بيتكويت|ايثريوم|إيثريوم|إيثيريوم|ايثيريوم|إيثر(?![\p{L}])|ايثر(?![\p{L}])|تيثر|يو\s?إس\s?دي\s?سي/u,
+  ja: /ビットコイン|イーサリアム|イーサ(?![\p{L}])|イーサー|テザー|ユーエスディーシー/u,
+  ko: /비트코인|이더리움|이더(?![\p{L}])|테더|유에스디씨/u,
+  "zh-CN": /比特币|比特幣|以太坊|以太币|以太幣|泰达币|泰達幣/u,
+};
 
 export interface LocaleInfo {
   code: Locale;

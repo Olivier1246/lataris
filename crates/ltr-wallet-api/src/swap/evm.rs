@@ -321,7 +321,9 @@ fn next_of(rec: &EvmSwapRecord, terms: &EvmTerms, facts: &EvmFacts, keys: bool) 
         State::RefundPending => "wait_refund_time",
         State::Refunding => "wait_refund",
         State::Done | State::Refunded | State::Abandoned => {
-            if rec.needs_sweep() {
+            if rec.needs_withdraw() {
+                "withdraw"
+            } else if rec.needs_sweep() {
                 "send_on"
             } else {
                 "none"
@@ -480,7 +482,9 @@ pub fn evm_status_json(rec: &EvmSwapRecord, facts: &EvmFacts, ctx: &EvmContext) 
         "sweep": sweep,
         "attention": attention,
         "can_cancel": rec.role == Role::Taker && rec.state == State::Accepted && nothing_sent,
-        "can_refund_now": refund_open && matches!(rec.state, State::Locked | State::RefundPending),
+        "can_refund_now": refund_open
+            && matches!(rec.state, State::Locked | State::RefundPending | State::Claiming),
+        "can_withdraw": rec.needs_withdraw(),
         "keys_in_memory": ctx.keys_in_memory,
         "read_at": facts.read_at,
     });
@@ -499,18 +503,39 @@ pub fn evm_attention_code(note: &str) -> &'static str {
         "fees_high"
     } else if n.contains("too small to claim") {
         "lock_too_small"
+    } else if n.contains("the contract holds") || n.contains("contract still holds") {
+        "owed"
     } else {
         attention_code(note)
     }
 }
 
-/// Why the Ethereum pairs cannot run with this configuration, if they cannot.
-pub fn evm_config_unavailable(rt_config: &super::config::SwapConfig) -> Option<&'static str> {
-    let e = &rt_config.ethereum;
-    if e.rpc.len() < 2 {
+/// The `SwapLock` deployment the Ethereum pairs use on `network`, with its first block: the
+/// configured file's (checked against the release's pin), else the release's own pinned
+/// deployment (review E, L5).
+pub fn evm_deployment(
+    rt_config: &super::config::SwapConfig,
+    network: ltr_swap::eth::EvmNetwork,
+) -> Option<(ltr_swap::eth::Deployment, u64)> {
+    match &rt_config.ethereum.deployment {
+        Some(d) => d
+            .deployment()
+            .ok()
+            .filter(|dep| dep.network == network)
+            .map(|dep| (dep, d.from_block)),
+        None => ltr_swap::eth::release::pinned_deployment(network),
+    }
+}
+
+/// Why the Ethereum pairs cannot run with this configuration on `network`, if they cannot.
+pub fn evm_config_unavailable(
+    rt_config: &super::config::SwapConfig,
+    network: ltr_swap::eth::EvmNetwork,
+) -> Option<&'static str> {
+    if rt_config.ethereum.rpc.len() < 2 {
         return Some("no_ethereum_sources");
     }
-    if e.deployment.is_none() {
+    if evm_deployment(rt_config, network).is_none() {
         return Some("no_ethereum_deployment");
     }
     None
@@ -594,16 +619,10 @@ impl SwapRuntime {
     /// The Ethereum quorum of the configuration (no request made).
     pub(super) fn eth_quorum(&self) -> Result<EthQuorum> {
         let cfg = &self.config().ethereum;
-        let deployment = cfg
-            .deployment
-            .as_ref()
-            .ok_or_else(|| SwapError::Config("no SwapLock deployment configured".into()))?;
-        let d = deployment.deployment().map_err(SwapError::Config)?;
-        if d.network != evm_network_for(self.networks().lataris) {
-            return Err(SwapError::Config(
-                "the SwapLock deployment is on another Ethereum network".into(),
-            ));
-        }
+        let (d, from_block) =
+            evm_deployment(self.config(), evm_network_for(self.networks().lataris)).ok_or_else(
+                || SwapError::Config("no SwapLock deployment for this network".into()),
+            )?;
         let sources: Vec<Arc<dyn EthSource>> = cfg
             .rpc
             .iter()
@@ -616,7 +635,7 @@ impl SwapRuntime {
                 )) as Arc<dyn EthSource>
             })
             .collect();
-        Ok(EthQuorum::new(sources, d)?.with_from_block(deployment.from_block))
+        Ok(EthQuorum::new(sources, d)?.with_from_block(from_block))
     }
 
     /// The engine of Ethereum pairs over `parts` with `keys` (the operators answer, the chain id
@@ -818,13 +837,32 @@ impl SwapRuntime {
         Ok(json!({ "state": State::Abandoned }))
     }
 
+    /// `withdrawswap` of an Ethereum-pair swap: withdraw what the contract owes for it now (the
+    /// engine also does it by itself at its steps, review E, M4).
+    pub(super) fn evm_withdraw_now(
+        evm: &EvmEngine,
+        rec: &EvmSwapRecord,
+    ) -> std::result::Result<Value, RpcError> {
+        if !rec.needs_withdraw() {
+            return Err(rpc_err(&SwapError::Refused(
+                "nothing to withdraw: the contract owes this swap nothing".into(),
+            )));
+        }
+        let state = evm.step(&rec.id).map_err(|e| rpc_err(&e))?;
+        Ok(json!({ "state": state }))
+    }
+
     /// `refundswap` of an Ethereum-pair swap: step it once its refund is open.
     pub(super) fn evm_refund_now(
         evm: &EvmEngine,
         rec: &EvmSwapRecord,
     ) -> std::result::Result<Value, RpcError> {
         let terms = rec.terms().map_err(|e| rpc_err(&e))?;
-        if !matches!(rec.state, State::Locked | State::RefundPending) {
+        // Claiming too: a claim that never mined leaves the own refund due (review E, H2).
+        if !matches!(
+            rec.state,
+            State::Locked | State::RefundPending | State::Claiming
+        ) {
             return Err(rpc_err(&SwapError::Refused(format!(
                 "nothing to refund: the swap is {:?}",
                 rec.state
@@ -891,15 +929,19 @@ pub(super) fn evm_facts(live: &Live, evm: &EvmEngine, rec: &EvmSwapRecord, now: 
     };
     let maker_lock = if rec.state == State::Locked {
         match terms.pair.direction {
-            EvmDirection::SellLtr => evm.eth().locks(&terms.hash_lock).ok().and_then(|facts| {
-                let want = terms.eth_lock(&[]);
-                facts.into_iter().find(|f| f.event.params == want).map(|f| {
-                    (
-                        f.confirmations,
-                        format!("0x{}", hex::encode(f.event.tx_hash)),
-                    )
-                })
-            }),
+            EvmDirection::SellLtr => evm
+                .eth()
+                .locks_from(&terms.hash_lock, evm.search_from(rec))
+                .ok()
+                .and_then(|facts| {
+                    let want = terms.eth_lock(&[]);
+                    facts.into_iter().find(|f| f.event.params == want).map(|f| {
+                        (
+                            f.confirmations,
+                            format!("0x{}", hex::encode(f.event.tx_hash)),
+                        )
+                    })
+                }),
             EvmDirection::BuyLtr => terms.ltr_amount().ok().and_then(|amount| {
                 live.parts
                     .ltr
@@ -1084,6 +1126,8 @@ mod tests {
             version: 0,
             sweep_to: Some([0x77; 20]),
             swept: false,
+            eth_from_block: None,
+            owed_checked: false,
         }
     }
 

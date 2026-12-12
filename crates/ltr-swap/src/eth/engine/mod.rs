@@ -60,6 +60,23 @@ use crate::timeouts::{Views, freshness};
 pub const BUMP_AFTER_BLOCKS: u64 = 3;
 /// The highest `maxFeePerGas` a transaction or its replacement offers (1,000 gwei).
 pub const MAX_FEE_CAP: u128 = crate::eth::quorum::MAX_FEE_PER_GAS;
+/// The most gas a call of `kind` is ever sent with: twice the gas report's maximum for the call
+/// (`token`: a token's lock or transfer). An estimate above it is refused, never clamped (a
+/// transaction that runs out of gas still shows a claim's x), so one operator's answer cannot
+/// make a transaction no honest node takes (review E, H2).
+pub const fn gas_cap(kind: EthTxKind, token: bool) -> u64 {
+    use crate::eth::contract::{APPROVE_GAS, CLAIM_GAS, LOCK_GAS_ETH, LOCK_GAS_TOKEN};
+    let one = match kind {
+        EthTxKind::Approve => APPROVE_GAS,
+        EthTxKind::Lock if token => LOCK_GAS_TOKEN,
+        EthTxKind::Lock => LOCK_GAS_ETH,
+        EthTxKind::Claim | EthTxKind::Refund | EthTxKind::Withdraw => CLAIM_GAS,
+        EthTxKind::Sweep if token => 100_000,
+        EthTxKind::Sweep => 50_000,
+    };
+    one.saturating_mul(2)
+}
+
 /// A transaction that commits ETH (a lock, or the claim a taker selling LTR will need) may cost
 /// at most this share of the ETH amount in gas at its maximum fee, in basis points (10 %, as the
 /// Bitcoin funding); above it the swap waits for lower fees. Tokens have no common unit with
@@ -70,6 +87,11 @@ pub const MAX_GAS_SHARE_BPS: u128 = 1_000;
 pub const GAS_SHOWN_FACTOR: u128 = 3;
 /// Confirmations after which a claim or refund counts as done.
 pub const DONE_CONFIRMATIONS: u64 = 1;
+/// Blocks a failed withdrawal waits before it is tried again (about an hour on Ethereum).
+pub const WITHDRAW_RETRY_BLOCKS: u64 = 300;
+/// Blocks under the tip a new swap's log searches start (a source a little behind still answers
+/// the window that holds the swap's events).
+pub const SEARCH_MARGIN: u64 = 16;
 
 /// What a swap's lock guards: nothing but the right to read, decide and store its record.
 type SwapLock = Arc<Mutex<()>>;
@@ -150,7 +172,20 @@ impl EvmEngine {
             ));
         }
         parts.eth.verify()?;
-        Ok(Self {
+        Ok(Self::assemble(parts, lataris, genesis))
+    }
+
+    /// An engine over a deployment the release does not pin (scripted operators on a public
+    /// network's chain id): for tests of what happens before any chain is read.
+    #[cfg(test)]
+    pub(crate) fn new_unpinned(parts: EvmEngineParts) -> Self {
+        let lataris = parts.keys.networks().lataris;
+        let genesis = *ltr_wallet::genesis_hash(lataris).as_bytes();
+        Self::assemble(parts, lataris, genesis)
+    }
+
+    fn assemble(parts: EvmEngineParts, lataris: Network, genesis: [u8; 32]) -> Self {
+        Self {
             lataris,
             genesis,
             keys: parts.keys,
@@ -165,7 +200,7 @@ impl EvmEngine {
             fund_by_secs: FUND_BY_SECS,
             lock_by_secs: LOCK_BY_SECS,
             swap_locks: Mutex::new(HashMap::new()),
-        })
+        }
     }
 
     /// The maker's kill switch.
@@ -315,13 +350,13 @@ impl EvmEngine {
         let lock = self.swap_lock(id);
         let _held = Self::hold(&lock);
         let mut rec = self.get(id)?;
-        if rec.state.is_final() && !rec.needs_sweep() {
+        if rec.state.is_final() && !rec.needs_settling() {
             return Ok(rec.state);
         }
         let before = rec.clone();
         rec.attention.clear();
         let r = if rec.state.is_final() {
-            self.sweep(&mut rec)
+            self.settle(&mut rec)
         } else {
             match rec.role {
                 Role::Taker => self.taker_step(&mut rec),
@@ -343,13 +378,24 @@ impl EvmEngine {
         Ok(rec.state)
     }
 
+    /// An ended swap: withdraw what the contract owes, then send the swap address's coins on.
+    fn settle(&self, rec: &mut EvmSwapRecord) -> Result<()> {
+        if rec.needs_withdraw() {
+            self.withdraw(rec)?;
+        }
+        if rec.needs_sweep() {
+            self.sweep(rec)?;
+        }
+        Ok(())
+    }
+
     /// Step every swap that is not finished.
     pub fn step_all(&self) -> Result<Vec<([u8; 16], Result<State>)>> {
         Ok(self
             .store
             .list()?
             .into_iter()
-            .filter(|r| !r.state.is_final() || r.needs_sweep())
+            .filter(|r| !r.state.is_final() || r.needs_settling())
             .map(|r| (r.id, self.step(&r.id)))
             .collect())
     }
@@ -409,13 +455,31 @@ impl EvmEngine {
         Ok(c)
     }
 
-    /// Build and sign `kind` calls from `key` with consecutive nonces from the next one.
+    /// Build and sign `kind` calls from `key` with consecutive nonces from the next one. Refused
+    /// when the address (the least balance any operator reports) cannot pay every call's value and
+    /// its gas at the maximum fee: such a transaction is refused by honest nodes, and a claim
+    /// handed to a dishonest one would show x without being mined (review E, H2).
     fn build_eth(
         &self,
         key: &EthKey,
         calls: &[(EthTxKind, Address, u128, Vec<u8>, u64)],
     ) -> Result<Vec<EthTx>> {
-        let fees = self.eth.fees()?;
+        let fees = if calls.iter().any(|c| urgent(c.0)) {
+            self.eth.urgent_fees()?
+        } else {
+            self.eth.fees()?
+        };
+        let need = calls.iter().fold(0u128, |sum, (_, _, value, _, gas)| {
+            sum.saturating_add(*value)
+                .saturating_add(wei(*gas, fees.max_fee))
+        });
+        let have = self.eth.balance(&key.address())?;
+        if have < need {
+            return Err(SwapError::Refused(format!(
+                "not sending: {} holds {have} wei, the transactions need up to {need} wei with their gas",
+                crate::eth::keys::to_checksum(&key.address())
+            )));
+        }
         let height = self.eth.tip_view()?.height_max;
         let mut nonce = self.eth.nonce(&key.address())?;
         let mut out = Vec::with_capacity(calls.len());
@@ -497,32 +561,73 @@ impl EvmEngine {
         Ok(())
     }
 
-    /// The gas limit of a call, from the simulation on every operator, with a margin.
-    fn gas_limit(&self, from: &Address, to: &Address, value: u128, data: &[u8]) -> Result<u64> {
+    /// The gas limit of a call, from the median simulation of the operators, with a margin; refused
+    /// above `cap` ([`gas_cap`]).
+    fn gas_limit(
+        &self,
+        cap: u64,
+        from: &Address,
+        to: &Address,
+        value: u128,
+        data: &[u8],
+    ) -> Result<u64> {
         let est = self.eth.simulate(&crate::eth::rpc::CallRequest {
             from: Some(*from),
             to: *to,
             value,
             data: data.to_vec(),
         })?;
-        Ok(est
+        let limit = est
             .saturating_mul(13)
             .checked_div(10)
             .unwrap_or(est)
-            .saturating_add(10_000))
+            .saturating_add(10_000)
+            .min(cap.max(est));
+        if est > cap {
+            return Err(SwapError::Refused(format!(
+                "not sending: the operators estimate {est} gas, above the cap of {cap}"
+            )));
+        }
+        Ok(limit)
     }
 
-    /// The fact of the Ethereum lock with exactly `want`'s fields (any memo when `any_memo`).
-    fn eth_lock_fact(&self, want: &LockParams, any_memo: bool) -> Result<Option<LockFact>> {
-        Ok(self.eth.locks(&want.hash_lock)?.into_iter().find(|f| {
-            let p = &f.event.params;
-            p.token == want.token
-                && p.amount == want.amount
-                && p.recipient == want.recipient
-                && p.refund_to == want.refund_to
-                && p.timelock == want.timelock
-                && (any_memo || p.memo_hash == want.memo_hash)
-        }))
+    /// The block `rec`'s logs are searched from: a little under the tip when the swap began, or
+    /// the deployment's block (review E, M2: never the whole chain in one query).
+    pub fn search_from(&self, rec: &EvmSwapRecord) -> u64 {
+        rec.eth_from_block.unwrap_or(0).max(self.eth.from_block())
+    }
+
+    /// The block a new swap's logs are searched from: [`SEARCH_MARGIN`] under the lowest tip.
+    pub(crate) fn search_start(&self) -> Result<u64> {
+        Ok(self
+            .eth
+            .tip_view()?
+            .height_min
+            .saturating_sub(SEARCH_MARGIN)
+            .max(self.eth.from_block()))
+    }
+
+    /// The fact of the Ethereum lock with exactly `want`'s fields (any memo when `any_memo`),
+    /// searched from block `from`.
+    fn eth_lock_fact(
+        &self,
+        want: &LockParams,
+        any_memo: bool,
+        from: u64,
+    ) -> Result<Option<LockFact>> {
+        Ok(self
+            .eth
+            .locks_from(&want.hash_lock, from)?
+            .into_iter()
+            .find(|f| {
+                let p = &f.event.params;
+                p.token == want.token
+                    && p.amount == want.amount
+                    && p.recipient == want.recipient
+                    && p.refund_to == want.refund_to
+                    && p.timelock == want.timelock
+                    && (any_memo || p.memo_hash == want.memo_hash)
+            }))
     }
 
     /// The id of an Ethereum lock with these fields.
@@ -629,6 +734,15 @@ impl EvmEngine {
         let address = self.eth_key(&rec)?.address();
         self.need_for(&terms, rec.role, &address)
     }
+}
+
+/// Whether a transaction of `kind` must be mined in time (a claim, a refund, a withdrawal): it
+/// takes the operators' higher fees ([`EthQuorum::urgent_fees`]).
+pub(crate) const fn urgent(kind: EthTxKind) -> bool {
+    matches!(
+        kind,
+        EthTxKind::Claim | EthTxKind::Refund | EthTxKind::Withdraw
+    )
 }
 
 /// `a × b`, saturating (gas × fee, in wei).

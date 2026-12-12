@@ -54,6 +54,9 @@ pub struct Fees {
     pub priority: u128,
 }
 
+/// The most blocks one `eth_getLogs` asks for: public providers cap the range (review E, M2).
+pub const LOG_WINDOW: u64 = 1_000;
+
 /// The least tip offered (1 gwei) when sources suggest less.
 pub const MIN_PRIORITY_FEE: u128 = 1_000_000_000;
 /// The highest tip ever offered (100 gwei): no source, nor all of them together, sets more.
@@ -71,12 +74,22 @@ fn median(mut values: Vec<u128>, min: usize) -> Option<u128> {
     values.get(values.len().saturating_sub(1) / 2).copied()
 }
 
+/// The upper median (the higher middle one of an even count): with two sources, the higher.
+fn upper_median(mut values: Vec<u128>, min: usize) -> Option<u128> {
+    if values.is_empty() || values.len() < min {
+        return None;
+    }
+    values.sort_unstable();
+    values.get(values.len() / 2).copied()
+}
+
 /// Several sources read as one.
 pub struct EthQuorum {
     sources: Vec<Arc<dyn EthSource>>,
     deployment: Deployment,
     min_sources: usize,
     from_block: u64,
+    log_window: u64,
 }
 
 impl EthQuorum {
@@ -92,6 +105,7 @@ impl EthQuorum {
             deployment,
             min_sources: 2,
             from_block: 0,
+            log_window: LOG_WINDOW,
         })
     }
 
@@ -102,6 +116,7 @@ impl EthQuorum {
             deployment,
             min_sources: 1,
             from_block: 0,
+            log_window: LOG_WINDOW,
         }
     }
 
@@ -110,6 +125,47 @@ impl EthQuorum {
     pub const fn with_from_block(mut self, block: u64) -> Self {
         self.from_block = block;
         self
+    }
+
+    /// Ask `eth_getLogs` for at most `blocks` blocks at a time.
+    #[must_use]
+    pub const fn with_log_window(mut self, blocks: u64) -> Self {
+        self.log_window = if blocks == 0 { 1 } else { blocks };
+        self
+    }
+
+    /// The deployment's block: logs are never searched before it.
+    pub const fn from_block(&self) -> u64 {
+        self.from_block
+    }
+
+    /// `source`'s logs matching `address` and `topics` from block `from` (never before the
+    /// deployment's) up to `to`, asked for in windows of at most `log_window` blocks.
+    fn logs_from(
+        &self,
+        source: &dyn EthSource,
+        topics: &[Option<[u8; 32]>],
+        from: u64,
+        to: u64,
+    ) -> Result<Vec<crate::eth::Log>> {
+        let mut out = Vec::new();
+        let mut start = from.max(self.from_block);
+        while start <= to {
+            let end = start
+                .saturating_add(self.log_window.saturating_sub(1))
+                .min(to);
+            out.extend(source.logs(&LogFilter {
+                address: self.deployment.contract,
+                topics: topics.to_vec(),
+                from_block: start,
+                to_block: BlockTag::Number(end),
+            })?);
+            start = match end.checked_add(1) {
+                Some(s) => s,
+                None => break,
+            };
+        }
+        Ok(out)
     }
 
     /// The pinned deployment.
@@ -253,18 +309,21 @@ impl EthQuorum {
         matches!(source.block(BlockTag::Number(n)), Ok(Some(b)) if b.hash == *hash)
     }
 
-    /// The locks of `hash_lock` seen by enough sources (design §6).
+    /// The locks of `hash_lock` seen by enough sources (design §6), searched from the deployment.
     pub fn locks(&self, hash_lock: &[u8; 32]) -> Result<Vec<LockFact>> {
-        let filter = LogFilter {
-            address: self.deployment.contract,
-            topics: vec![Some(LOCKED_TOPIC), None, Some(*hash_lock)],
-            from_block: self.from_block,
-            to_block: BlockTag::Latest,
-        };
+        self.locks_from(hash_lock, self.from_block)
+    }
+
+    /// The locks of `hash_lock` seen by enough sources, searched from block `from` (a swap's own
+    /// start) in bounded windows.
+    pub fn locks_from(&self, hash_lock: &[u8; 32], from: u64) -> Result<Vec<LockFact>> {
+        let topics = [Some(LOCKED_TOPIC), None, Some(*hash_lock)];
+        let to = self.tip_view()?.height_max;
         let chain_id = self.chain_id();
         // Each source's canonical, well-formed events of this contract.
         let seen: Vec<Vec<LockedEvent>> = self.each("locks", |s| {
-            Ok(s.logs(&filter)?
+            Ok(self
+                .logs_from(s, &topics, from, to)?
                 .iter()
                 .filter(|l| l.address == self.deployment.contract)
                 .filter_map(parse_locked)
@@ -316,13 +375,25 @@ impl EthQuorum {
 
     /// The status of lock `id`, the same on every answering source.
     pub fn status(&self, id: &[u8; 32]) -> Result<Status> {
+        self.status_at(id, BlockTag::Latest)
+    }
+
+    /// The status of lock `id` at the decisive height (finalized on main, `K − 1` blocks under the
+    /// lowest tip elsewhere), the same on every answering source: what a reorganisation no longer
+    /// takes back.
+    pub fn decisive_status(&self, id: &[u8; 32]) -> Result<Status> {
+        self.status_at(id, BlockTag::Number(self.decisive_height()?))
+    }
+
+    /// The status of lock `id` in block `tag`, the same on every answering source.
+    fn status_at(&self, id: &[u8; 32], tag: BlockTag) -> Result<Status> {
         let req = CallRequest {
             from: None,
             to: self.deployment.contract,
             value: 0,
             data: status_data(id),
         };
-        let all = self.each("status", |s| match s.call(&req, BlockTag::Latest)? {
+        let all = self.each("status", |s| match s.call(&req, tag)? {
             Ok(w) => Status::from_word(&w),
             Err(why) => Err(SwapError::Source {
                 source_name: s.name().to_string(),
@@ -338,17 +409,25 @@ impl EthQuorum {
         }
     }
 
-    /// The preimage of `hash_lock` revealed by a claim of lock `id`, from any source.
-    pub fn preimage(&self, id: &[u8; 32], hash_lock: &[u8; 32]) -> Result<Option<[u8; 32]>> {
-        let filter = LogFilter {
-            address: self.deployment.contract,
-            topics: vec![Some(CLAIMED_TOPIC), Some(*id)],
-            from_block: self.from_block,
-            to_block: BlockTag::Latest,
-        };
+    /// The preimage of `hash_lock` revealed by a claim of lock `id`, from any source (it proves
+    /// itself). `Ok(None)` only when every source answered and none shows it: a source that fails
+    /// is an error, never "nothing found" (review E, H1), so a caller waiting for x tries again.
+    pub fn preimage(
+        &self,
+        id: &[u8; 32],
+        hash_lock: &[u8; 32],
+        from: u64,
+    ) -> Result<Option<[u8; 32]>> {
+        let topics = [Some(CLAIMED_TOPIC), Some(*id)];
+        let to = self.tip_view()?.height_max;
+        let mut errors = Vec::new();
         for s in &self.sources {
-            let Ok(logs) = s.logs(&filter) else {
-                continue;
+            let logs = match self.logs_from(&**s, &topics, from, to) {
+                Ok(l) => l,
+                Err(e) => {
+                    errors.push(format!("{}: {e}", s.name()));
+                    continue;
+                }
             };
             let x = logs
                 .iter()
@@ -361,7 +440,14 @@ impl EthQuorum {
                 return Ok(x);
             }
         }
-        Ok(None)
+        if errors.is_empty() {
+            Ok(None)
+        } else {
+            Err(SwapError::Disagree(format!(
+                "the claim's logs: {}",
+                errors.join("; ")
+            )))
+        }
     }
 
     /// The receipt of `hash` and its confirmations, once enough sources have it in a block that
@@ -395,20 +481,22 @@ impl EthQuorum {
         Ok(Some(((*first).clone(), conf)))
     }
 
-    /// Simulate on every source; the highest gas estimate. Refused if any source says it
-    /// reverts (every claim is simulated, design §6).
+    /// Simulate on every source; the median gas estimate (one source cannot inflate it: review E,
+    /// H2). Refused if any source says it reverts (every claim is simulated, design §6).
     pub fn simulate(&self, req: &CallRequest) -> Result<u64> {
         let all = self.each("simulation", |s| s.estimate_gas(req))?;
-        let mut gas = 0u64;
+        let mut gas = Vec::with_capacity(all.len());
         for r in all {
             match r {
-                Ok(g) => gas = gas.max(g),
+                Ok(g) => gas.push(u128::from(g)),
                 Err(why) => {
                     return Err(SwapError::Refused(format!("the call would revert: {why}")));
                 }
             }
         }
-        Ok(gas)
+        median(gas, self.min_sources)
+            .and_then(|g| u64::try_from(g).ok())
+            .ok_or_else(|| SwapError::Disagree("simulation: too few answers".into()))
     }
 
     /// A read-only call answered the same by every source (a token balance, an allowance).
@@ -439,14 +527,26 @@ impl EthQuorum {
     /// [`MIN_PRIORITY_FEE`] when fewer than `min_sources` suggest one), never above
     /// [`MAX_FEE_PER_GAS`]. One lying source cannot raise them past an honest source's values.
     pub fn fees(&self) -> Result<Fees> {
+        self.fees_by(median)
+    }
+
+    /// Fees for a claim, refund or withdrawal, which must be mined in time: as [`Self::fees`] but
+    /// the upper median (with two sources, the higher value), so one source answering a base fee
+    /// of 0 cannot price the transaction at the tip alone (review E, M1). Still within
+    /// [`MAX_FEE_PER_GAS`] and [`MAX_PRIORITY_FEE`].
+    pub fn urgent_fees(&self) -> Result<Fees> {
+        self.fees_by(upper_median)
+    }
+
+    fn fees_by(&self, pick: fn(Vec<u128>, usize) -> Option<u128>) -> Result<Fees> {
         let bases: Vec<u128> = self.latest_blocks()?.iter().map(|b| b.base_fee).collect();
-        let base = median(bases, self.min_sources).unwrap_or(0);
+        let base = pick(bases, self.min_sources).unwrap_or(0);
         let tips: Vec<u128> = self
             .sources
             .iter()
             .filter_map(|s| s.priority_fee().ok())
             .collect();
-        let priority = median(tips, self.min_sources)
+        let priority = pick(tips, self.min_sources)
             .unwrap_or(MIN_PRIORITY_FEE)
             .clamp(MIN_PRIORITY_FEE, MAX_PRIORITY_FEE);
         let max_fee = base
@@ -785,12 +885,12 @@ mod tests {
             });
         });
         assert_eq!(
-            q.preimage(&[4; 32], &h).unwrap(),
+            q.preimage(&[4; 32], &h, 0).unwrap(),
             None,
             "not the preimage of H"
         );
         a.with(|s| s.logs[0].data = x.to_vec());
-        assert_eq!(q.preimage(&[4; 32], &h).unwrap(), Some(x));
+        assert_eq!(q.preimage(&[4; 32], &h, 0).unwrap(), Some(x));
     }
 
     #[test]
@@ -916,5 +1016,22 @@ mod tests {
         assert_eq!(a.with(|s| s.sent.len()), 1);
         a.with(|s| s.down = true);
         assert!(q.broadcast(&[2, 0xc0]).is_err(), "no source took it");
+    }
+
+    #[test]
+    fn logs_are_read_in_windows_from_the_given_block() {
+        // Both operators refuse ranges of 60 blocks or more; the tip is at 200.
+        let (a, b, q) = two(200, 200);
+        let q = q.with_log_window(50);
+        let p = params(&[5; 32]);
+        add_lock(&a, &p, 180);
+        add_lock(&b, &p, 180);
+        for s in [&a, &b] {
+            s.with(|st| st.max_log_range = Some(60));
+        }
+        assert_eq!(q.locks_from(&p.hash_lock, 0).unwrap().len(), 1);
+        assert_eq!(q.locks(&p.hash_lock).unwrap().len(), 1);
+        // Not before the block a search starts from.
+        assert_eq!(q.locks_from(&p.hash_lock, 190).unwrap().len(), 0);
     }
 }

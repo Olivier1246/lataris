@@ -57,6 +57,9 @@ for its wallet: `--swap-esplora` (two or more) or `--swap-bitcoind` for Bitcoin,
 The desktop app gives the testnet's wallet service two Bitcoin signet Esplora servers by default
 (`https://mempool.space/signet/api` and `https://blockstream.info/signet/api`, different operators); the user can
 change them in Settings and restore the defaults (docs/DESKTOP.md, "Swaps"). Regtest and main have no default.
+The Android app reads the same servers, fixed in the release (it has no Settings screen for them), and its light
+client prices the Lataris side (the lock's funding, the claim and refund leaf spends) at the wallet service's fee rate,
+bounded by the relay floor and the wallet's cap (docs/LIGHT.md, "Fee rates"; docs/ANDROID.md, "Swaps").
 - **When a Bitcoin server is asked** (security review D, L4): only for an open swap (the records are the reason), when
   the user opens the Swap screen to quote or start one, or when they ask `restoreswaps` ("Look for swaps in the
   recovery words"). An unlock of a wallet with no swap records asks none, so a testnet user who never swaps sends no
@@ -79,20 +82,21 @@ change them in Settings and restore the defaults (docs/DESKTOP.md, "Swaps"). Reg
   outlives it by more than a moment.
 - The swap screens (New swap, Your swaps, one swap) read `getswap`; the Swap tab shows where
   `getswapinfo.available` (the testnet and regtest; on main, once a legal opinion is recorded in the build).
-- **Ethereum pairs** (ETH and USDC, desktop): `--swap-eth-rpc` (two or more JSON-RPC operators) and
+- **Ethereum pairs** (ETH and USDC, desktop and Android): `--swap-eth-rpc` (two or more JSON-RPC operators) and
   `--swap-eth-deployment` (the pinned `SwapLock`: chain id, address, code hash, USDC, first block). The runtime builds
   the engine of Ethereum pairs once the operators answer (chain id and code hash checked) and tries again every
   minute while they do not; each pair says why it waits (`no_ethereum_sources`, `no_ethereum_deployment`,
   `ethereum_unreachable`). Records are swap rows of the same database, tagged apart from the Bitcoin pairs'; keys
   follow the lock state the same way (`EthKeys::retain`). The claim pays the swap's own address; once the swap ends
   the engine sends what that address holds (the coins, a refund, unused gas) to the address the user gave at the
-  start (`eth_address`). The desktop app's testnet defaults are two public Sepolia endpoints; no deployment is pinned
-  yet, so the pairs show as not open until the owner deploys `SwapLock` (`contracts/evm/README.md`, "Deploying").
-  Android still refuses swaps (no fee source).
+  start (`eth_address`). The desktop and Android apps share their testnet defaults, public Sepolia endpoints (a test
+  keeps the two lists the same). The release pins each network's `SwapLock` (`ltr_swap::eth::release`: the runtime
+  code hash, and the address once deployed); a `--swap-eth-deployment` file must run the pinned code. No address is
+  pinned yet, so the pairs show as not open until the owner deploys `SwapLock` (`contracts/evm/README.md`, "Deploying").
 
 ## Ethereum pairs
 The Ethereum leg is a lock in `SwapLock` (`contracts/evm/README.md`): a hashed-timelock vault with an
-immutable allowlist (ETH, USDC, and USDT on main) and per-token caps. A lock's id is
+immutable allowlist (ETH, USDC, and USDT on main) and per-lock caps. A lock's id is
 `keccak256(abi.encode(chainid, contract, token, amount, recipient, refundTo, hashlock, timelock,
 keccak256(memo)))`. Anyone may claim it with `x` (`sha256(x) = hashlock`; the claim pays the recipient) or
 refund it once the block timestamp reaches `timelock` (the refund pays `refundTo`); a payment that fails is
@@ -141,6 +145,7 @@ scripts/heavy.sh cargo test -p ltr-swap --features sim   # unit tests and the en
 scripts/heavy.sh cargo test -p ltr-maker                  # the kit
 scripts/swap-e2e.sh                                       # end to end: bitcoind 32.1 regtest + latarisd regtest
 scripts/swap-e2e.sh walletd_                              # the same through ltr-walletd's API (the apps' path)
+apps/mobile/scripts/swap-e2e.sh                           # the same through the Android app's own wiring, on the host
 scripts/swap-e2e-eth.sh                                   # end to end: anvil (Foundry 1.10.1) + latarisd regtest
 (cd contracts/evm && forge test)                          # the contract: unit, fuzz and invariant tests
 ```
@@ -150,14 +155,17 @@ signatures and kept outside the repository (`LTR_BITCOIND`, default
 against its published SHA-256 and kept outside the repository (`LTR_FOUNDRY`, default
 `~/Downloads/lataris-plans/tools/foundry-1.10.1`); it runs swaps each way with ETH and with a test token
 standing in for USDC, forced refunds on both sides, a lying operator, a reorganisation on anvil, and a
-restore next to a copied lock with a bogus memo.
+restore next to a copied lock with a bogus memo. `apps/mobile/scripts/swap-e2e.sh` (the same `bitcoind`) runs the
+Android app's wallet service and page bridge (`node::start_with_swaps`, `Bridge`) over its light client, against two
+regtest `latarisd` serving filters: two LTR-for-BTC swaps, one claimed while the wallet is locked, one across a restart
+of the app (docs/ANDROID.md, "Swaps").
 
 ## Not yet
-- The Android shell attaches the swap runtime to its in-process service (`Service::attach_swaps`), with
-  Bitcoin sources of its own; the light client then serves the blocks the tree-output index reads.
+- A swap from the Android app on a phone or the emulator against the testnet's servers (it runs on the host against
+  regtest: `apps/mobile/scripts/swap-e2e.sh`).
 - A `SwapLock` deployment on Sepolia (`contracts/evm/script/DeploySwapLock.s.sol`, run by the owner with a funded
-  key) and its values in the app's configuration (`config::swaplock_deployment` in the desktop app, or a
-  `--swap-eth-deployment` file); a manual pass with Circle's USDC.
+  key) and its address and block in the release (`crates/ltr-swap/src/eth/release.rs`, which already pins the code
+  hash of the script's Sepolia build); a manual pass with Circle's USDC.
 - The engines of Bitcoin and Ethereum pairs are separate (`Engine`, `EvmEngine`); they share keys, the
   counter, the Lataris adapter and the checks I1–I3.
 - SSHSIG verification of fetched maker lists comes with the release-signature code; until release keys exist,

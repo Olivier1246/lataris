@@ -1,11 +1,14 @@
 //! [`NodeApi`] over the light client: the wallet service (`ltr-walletd`'s `Service` and every
 //! `ltr-wallet-api` method) runs on it unchanged, as the Android app does.
 //!
-//! What a light client cannot know, it says so:
-//! - **Fees.** It sees no mempool to estimate from: [`NodeApi::fee_rate`] is the relay policy
-//!   minimum. A payment that waits too long is sped up with `bumpfee` (replace-by-fee), which
-//!   needs nothing from the node; `cpfp` needs a parent's fee, which a light client never learns
-//!   (it does not see the coins a transaction spends), so it is refused here.
+//! What a light client cannot know, it says so, or asks for:
+//! - **Fees.** It sees no mempool to estimate from: [`NodeApi::fee_rate`] is the wallet
+//!   service's estimate ([`LightNode::with_fees`], [`crate::fees`]: bounded by the relay floor and
+//!   a ceiling, a fallback of ten times the floor while no service answers), or the relay policy
+//!   minimum on a node made without one ([`LightNode::new`]). A payment that waits too long is
+//!   sped up with `bumpfee` (replace-by-fee), which needs nothing from the node; `cpfp` needs a
+//!   parent's fee, which a light client never learns (it does not see the coins a transaction
+//!   spends), so it is refused here.
 //! - **Headers** of blocks older than the hash index ([`crate::headers::RECENT`] blocks) are not
 //!   found by hash: the work figure of so old a payment is not given.
 
@@ -20,10 +23,11 @@ use ltr_wallet_api::{HeaderInfo, NodeApi};
 use crate::block::PaymentState;
 use crate::driver::Light;
 use crate::error::LightError;
+use crate::fees::FeeOracle;
 use crate::source::{LightSource, LockProvider};
 
-/// The fee rate a light client offers (units/vB): the relay policy minimum, `ltr-mempool`'s
-/// default `min_relay_fee_rate`.
+/// The relay policy minimum (units/vB), `ltr-mempool`'s default `min_relay_fee_rate`: the fee
+/// rate of a light client without a wallet service, and the floor of one with it.
 pub const POLICY_MIN_FEE_RATE: u64 = 1;
 /// How long [`NodeApi::broadcast`] waits for a peer to take the transaction.
 const BROADCAST_WAIT: Duration = Duration::from_secs(10);
@@ -37,6 +41,8 @@ struct Inner {
     source: LightSource,
     wallet: Arc<Mutex<Option<WalletFn>>>,
     url: String,
+    /// The fee rate's source; none: the relay floor.
+    fees: Option<FeeOracle>,
 }
 
 /// The light client as the wallet service's node. Clones share one client.
@@ -55,8 +61,18 @@ fn locks_of(w: &Mutex<Wallet>) -> Option<Vec<OutputLock>> {
 }
 
 impl LightNode {
-    /// A node over `light`. It watches no lock until [`LightNode::follow_wallet`] says whose.
+    /// A node over `light` whose fee rate is the relay floor. It watches no lock until
+    /// [`LightNode::follow_wallet`] says whose.
     pub fn new(light: Arc<Light>) -> Self {
+        Self::make(light, None)
+    }
+
+    /// A node over `light` whose fee rate is `fees`'s (the wallet service's), not the relay floor.
+    pub fn with_fees(light: Arc<Light>, fees: FeeOracle) -> Self {
+        Self::make(light, Some(fees))
+    }
+
+    fn make(light: Arc<Light>, fees: Option<FeeOracle>) -> Self {
         let wallet: Arc<Mutex<Option<WalletFn>>> = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&wallet);
         let locks: LockProvider = Arc::new(move || -> Option<Vec<OutputLock>> {
@@ -77,6 +93,7 @@ impl LightNode {
                 light,
                 wallet,
                 url,
+                fees,
             }),
         }
     }
@@ -179,8 +196,15 @@ impl NodeApi for LightNode {
         None
     }
 
-    fn fee_rate(&self, _target: u32) -> Option<u64> {
-        Some(POLICY_MIN_FEE_RATE)
+    /// The wallet service's rate for `target` within its bounds ([`crate::fees`]), or the relay
+    /// floor on a node made without one.
+    fn fee_rate(&self, target: u32) -> Option<u64> {
+        Some(
+            self.inner
+                .fees
+                .as_ref()
+                .map_or(POLICY_MIN_FEE_RATE, |f| f.rate(target)),
+        )
     }
 
     fn best_block_hash(&self) -> Result<BlockHash, String> {
@@ -235,5 +259,57 @@ impl NodeApi for LightNode {
                 Err(e) => return Err(e.to_string()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::LightConfig;
+    use crate::fees::{FeePolicy, Fetch};
+
+    /// A light client on regtest that connects nowhere.
+    fn offline(dir: &std::path::Path) -> Arc<Light> {
+        let mut cfg = LightConfig::new(Network::Regtest, dir);
+        cfg.dns_seeds.clear();
+        cfg.fixed_seeds.clear();
+        Arc::new(Light::start(cfg).unwrap())
+    }
+
+    #[test]
+    fn the_fee_rate_is_the_wallet_service_s_when_one_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let light = offline(dir.path());
+        let fetch: Fetch = Arc::new(|_: &str| {
+            Ok(br#"{"estimated":true,"floor":1,"fast":40,"normal":25,"slow":3}"#.to_vec())
+        });
+        let fees = FeeOracle::new(
+            vec!["https://wallet.example/api/wallet/v1".into()],
+            fetch,
+            FeePolicy::default(),
+        );
+        let node = LightNode::with_fees(Arc::clone(&light), fees);
+        assert_eq!(node.fee_rate(1), Some(40));
+        assert_eq!(node.fee_rate(6), Some(25));
+        assert_eq!(node.fee_rate(144), Some(3));
+        // Without one, the relay floor.
+        assert_eq!(LightNode::new(light).fee_rate(6), Some(POLICY_MIN_FEE_RATE));
+    }
+
+    #[test]
+    fn with_the_service_unreachable_the_fee_rate_is_the_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetch: Fetch = Arc::new(|_: &str| Err("unreachable".into()));
+        let fees = FeeOracle::new(
+            vec!["https://wallet.example/api/wallet/v1".into()],
+            fetch,
+            FeePolicy::default(),
+        );
+        let node = LightNode::with_fees(offline(dir.path()), fees);
+        assert_eq!(
+            node.fee_rate(6),
+            Some(POLICY_MIN_FEE_RATE * crate::fees::DEFAULT_MULTIPLIER)
+        );
     }
 }

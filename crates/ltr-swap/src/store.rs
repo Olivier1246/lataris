@@ -210,7 +210,7 @@ impl WalletStore {
         self.wallet().hold_swap_rows(Arc::new(|row: &[u8]| {
             match crate::eth::store::evm_row(row) {
                 Some(json) => serde_json::from_slice::<crate::eth::record::EvmSwapRecord>(json)
-                    .is_ok_and(|r| !r.state.is_final() || r.needs_sweep()),
+                    .is_ok_and(|r| !r.state.is_final() || r.needs_settling()),
                 None => {
                     serde_json::from_slice::<SwapRecord>(row).is_ok_and(|r| !r.state.is_final())
                 }

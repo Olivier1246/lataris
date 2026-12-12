@@ -20,7 +20,9 @@ ltr-maker run --config maker.toml
 ```
 Fund the LTR wallet (the seed's first receive address) and the `bitcoind` wallet. For Ethereum pairs,
 `ltr-maker eth-address --config maker.toml` prints the inventory address (`m/44'/60'/7'/0/0` of the
-maker's seed): fund it with the ETH and USDC the maker trades, plus `evm_risk.eth_gas_reserve` for gas.
+maker's seed): fund it with the ETH and USDC the maker trades, plus `evm_risk.eth_gas_reserve` for gas. A quote and an
+acceptance count what accepted swaps still have to lock against it, so the same coins are never promised twice; the
+acceptance reads the chains before it takes the kit's one acceptance lock (review E, L4).
 
 ## Keys and backups
 - Use a fresh seed that is used nowhere else. The seed file is sealed like a wallet file ([WAL-3]), mode 0600,
@@ -52,7 +54,7 @@ chain_id = 11155111                  # Sepolia with the Lataris testnet; 31337 w
 contract = "0x…"                     # the SwapLock deployment
 code_hash = "0x…"                    # keccak256 of its runtime code
 usdc = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"   # Circle's USDC on Sepolia
-from_block = 0                       # the deployment's block
+from_block = 7_123_456               # the deployment's block (required on Sepolia and main; logs are read from it in 1,000-block windows)
 
 [evm_pair.sell_ltr_for_eth]          # also sell_eth_for_ltr, sell_ltr_for_usdc, sell_usdc_for_ltr
 rate_source = "fixed:1000000000000000"   # base units of the asset per LTR (wei; USDC millionths)
@@ -66,6 +68,7 @@ max_locked_usdc = "10000000000"
 daily_cap_eth = "5000000000000000000"
 daily_cap_usdc = "50000000000"
 eth_gas_reserve = "50000000000000000"
+quotes_per_min = 120                 # Ethereum-pair quotes per minute from all clients together (each reads the endpoints a few times)
 ```
 Amounts are strings because wei do not fit TOML's integers. Pairs selling USDT (`…_usdt…`) are accepted
 only on the main network. The timeouts are D1 7 h, M 4 h, D2 3 h, R 1 h in both directions. The maker locks

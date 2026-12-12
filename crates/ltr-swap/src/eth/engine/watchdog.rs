@@ -12,8 +12,13 @@
 use crate::chain::ChainId;
 use crate::error::{Result, SwapError};
 use crate::eth::ZERO_ADDRESS;
-use crate::eth::contract::{Status, erc20_balance_data, erc20_transfer_data, refund_data};
-use crate::eth::engine::{BUMP_AFTER_BLOCKS, DONE_CONFIRMATIONS, EvmEngine, MAX_FEE_CAP, wei};
+use crate::eth::contract::{
+    Status, erc20_balance_data, erc20_transfer_data, owed_data, refund_data, withdraw_data,
+};
+use crate::eth::engine::{
+    BUMP_AFTER_BLOCKS, DONE_CONFIRMATIONS, EvmEngine, MAX_FEE_CAP, WITHDRAW_RETRY_BLOCKS, gas_cap,
+    urgent, wei,
+};
 use crate::eth::quorum::Fees;
 use crate::eth::record::{EthTx, EthTxKind, EvmSwapRecord};
 use crate::eth::terms::{EvmDirection, EvmTerms};
@@ -61,19 +66,29 @@ impl EvmEngine {
             .filter(|t| t.kind == kind && t.from == last.from && t.nonce == last.nonce)
             .cloned()
             .collect();
+        // A read that fails or disagrees is noted, never the end of the step: the pending
+        // transactions are sent again (and bumped) whatever the reads say (review E, M1).
         for t in &same {
-            if let Some((r, confirmations)) = self.eth.receipt(&t.hash)? {
-                return Ok(Progress::Mined {
-                    success: r.success,
-                    confirmations,
-                });
+            match self.eth.receipt(&t.hash) {
+                Ok(Some((r, confirmations))) => {
+                    return Ok(Progress::Mined {
+                        success: r.success,
+                        confirmations,
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => rec.attention.push(format!("receipt not read: {e}")),
             }
         }
-        let mined = self.eth.mined_nonce(&last.from)?;
-        if mined > last.nonce {
-            return Ok(Progress::Dropped);
-        }
-        let height = self.eth.tip_view()?.height_max;
+        let mined = match self.eth.mined_nonce(&last.from) {
+            Ok(m) if m > last.nonce => return Ok(Progress::Dropped),
+            Ok(m) => m,
+            Err(e) => {
+                rec.attention.push(format!("nonce not read: {e}"));
+                last.nonce
+            }
+        };
+        let height = self.eth.tip_view().map(|v| v.height_max);
         // The sender's transactions of this swap still pending, latest of each nonce.
         let mut pending: Vec<EthTx> = Vec::new();
         for t in rec.eth_txs.iter().rev() {
@@ -85,7 +100,8 @@ impl EvmEngine {
             }
         }
         pending.sort_by_key(|t| t.nonce);
-        if let Some(head) = pending.first().cloned()
+        if let Ok(height) = height
+            && let Some(head) = pending.first().cloned()
             && height >= head.sent_height.saturating_add(BUMP_AFTER_BLOCKS)
             && let Some(bumped) = self.bumped(rec, &head, height)?
         {
@@ -108,10 +124,23 @@ impl EvmEngine {
         Ok(Progress::Pending)
     }
 
-    /// `old` signed again with the same nonce at higher fees; `None` at the cap.
+    /// `old` signed again with the same nonce at higher fees; `None` at the cap. The fee never
+    /// rises past what the address (the least balance any operator reports) can pay with the
+    /// transaction's gas limit and value: a replacement honest nodes refuse would only show what
+    /// it carries (review E, H2).
     fn bumped(&self, rec: &EvmSwapRecord, old: &EthTx, height: u64) -> Result<Option<EthTx>> {
-        let now = self.eth.fees()?;
-        let max_fee = raised(old.max_fee, now.max_fee).min(MAX_FEE_CAP);
+        let now = if urgent(old.kind) {
+            self.eth.urgent_fees()?
+        } else {
+            self.eth.fees()?
+        };
+        let funds = self
+            .eth
+            .balance(&old.from)?
+            .saturating_sub(old.value)
+            .checked_div(u128::from(old.gas_limit.max(1)))
+            .unwrap_or(0);
+        let max_fee = raised(old.max_fee, now.max_fee).min(MAX_FEE_CAP).min(funds);
         if max_fee <= old.max_fee {
             return Ok(None);
         }
@@ -145,12 +174,25 @@ impl EvmEngine {
                 return Err(SwapError::Store("claiming without a claim".into()));
             };
             let conf = self.resend_ltr(rec, &raw)?;
-            if conf.is_some_and(|c| u64::from(c) >= DONE_CONFIRMATIONS) {
+            // Final at the Lataris K: a reorganisation of fewer blocks could take the claim back
+            // and let the counterparty's refund win; until then it is sent again.
+            let k = u64::from(self.ltr_confirmations()).max(DONE_CONFIRMATIONS);
+            if conf.is_some_and(|c| u64::from(c) >= k) {
                 self.set_state(rec, State::Done, "claim confirmed");
             } else if let Some(op) = rec.ltr_outpoint
                 && let Some(spend) = self.ltr.find_spend(&op)?
                 && spend.txid != raw.txid
             {
+                if rec.role == Role::Taker {
+                    // The maker refunded its LTR first: the taker's own lock (ETH or a token)
+                    // comes back at T1 (review E, H2: never left without its refund).
+                    self.set_state(
+                        rec,
+                        State::RefundPending,
+                        "the maker's lock was refunded before the claim: refund at T1",
+                    );
+                    return self.refund(rec, terms);
+                }
                 rec.attention.push(
                     "the lock was spent by another transaction (a refund won the race)".into(),
                 );
@@ -163,9 +205,22 @@ impl EvmEngine {
         let progress = self.track(rec, EthTxKind::Claim)?;
         match self.status_of(&p)? {
             Status::Claimed => {
-                // Whoever sent it, a claim pays the lock's recipient.
-                self.set_state(rec, State::Done, "claim confirmed");
+                // Whoever sent it, a claim pays the lock's recipient; done once it is claimed at
+                // the decisive height (finalized on main).
+                if self.eth.decisive_status(&self.id_of(&p))? == Status::Claimed {
+                    self.set_state(rec, State::Done, "claim confirmed");
+                }
                 Ok(())
+            }
+            Status::Refunded if rec.role == Role::Taker => {
+                // The claim never mined and the maker took its ETH back after T2: the taker's
+                // LTR refund at T1 is due, and always goes out (review E, H2).
+                self.set_state(
+                    rec,
+                    State::RefundPending,
+                    "the maker's lock was refunded before the claim was mined: refund at T1",
+                );
+                self.refund(rec, terms)
             }
             Status::Refunded => {
                 self.set_state(
@@ -178,6 +233,19 @@ impl EvmEngine {
             Status::None => {
                 rec.attention.push("the Ethereum lock is not seen".into());
                 Ok(())
+            }
+            Status::Locked
+                if rec.role == Role::Taker
+                    && refund_open(terms.t1, &self.view(ChainId::Lataris)?) =>
+            {
+                // T1 came with the claim still unmined: the taker's LTR refund goes out (the claim
+                // stays sent and may still be mined first).
+                self.set_state(
+                    rec,
+                    State::RefundPending,
+                    "T1 passed with the claim unmined: refund the LTR",
+                );
+                self.refund(rec, terms)
             }
             Status::Locked => match progress {
                 Progress::Pending | Progress::Mined { success: true, .. } => Ok(()),
@@ -201,7 +269,7 @@ impl EvmEngine {
             Role::Maker => (terms.pair.direction.c2(), terms.t2),
         };
         match chain {
-            ChainId::Ethereum => self.refund_eth(rec, t),
+            ChainId::Ethereum => self.refund_eth(rec, terms, t),
             ChainId::Lataris | ChainId::Bitcoin => self.refund_ltr(rec, terms, t),
         }
     }
@@ -226,14 +294,31 @@ impl EvmEngine {
             return Ok(());
         }
         if let Some(spend) = self.ltr.find_spend(&op)? {
-            if spend.preimage.is_some() {
-                self.set_state(
+            match (rec.role, spend.preimage) {
+                // The maker's LTR were claimed with x: it claims the taker's lock with it, never
+                // ends the swap there (review E, H1).
+                (Role::Maker, Some(x)) => return self.maker_claim_c1(rec, terms, x),
+                (Role::Taker, Some(_))
+                    if terms.pair.direction == EvmDirection::SellLtr
+                        && rec.eth_lock.is_some_and(|p| {
+                            self.status_of(&p).is_ok_and(|s| s == Status::Locked)
+                        }) =>
+                {
+                    // x is public (the taker's claim was sent) and the maker took the LTR; the
+                    // maker's ETH lock is still open: keep claiming it.
+                    self.set_state(
+                        rec,
+                        State::Claiming,
+                        "the LTR were claimed: claiming the ETH",
+                    );
+                    return self.claiming(rec, terms);
+                }
+                (Role::Taker, Some(_)) => self.set_state(
                     rec,
                     State::Done,
                     "the counterparty claimed this lock with x",
-                );
-            } else {
-                rec.attention.push("the lock is already spent".into());
+                ),
+                (_, None) => rec.attention.push("the lock is already spent".into()),
             }
             return Ok(());
         }
@@ -247,7 +332,7 @@ impl EvmEngine {
         self.send_ltr(rec, &raw, "refund")
     }
 
-    fn refund_eth(&self, rec: &mut EvmSwapRecord, t: u64) -> Result<()> {
+    fn refund_eth(&self, rec: &mut EvmSwapRecord, terms: &EvmTerms, t: u64) -> Result<()> {
         let Some(p) = rec.eth_lock else {
             self.set_state(rec, State::Abandoned, "nothing was locked");
             return Ok(());
@@ -256,6 +341,18 @@ impl EvmEngine {
             Status::Refunded => {
                 self.set_state(rec, State::Refunded, "refund confirmed");
                 return Ok(());
+            }
+            Status::Claimed if rec.role == Role::Maker => {
+                // The taker claimed (also after T2: a claim is valid until refunded). The maker
+                // reads x and claims the taker's LTR; while x cannot be read the step notes it
+                // and tries again; the swap never ends here (review E, H1).
+                return match self.maker_find_preimage(rec, terms)? {
+                    Some(x) => self.maker_claim_c1(rec, terms, x),
+                    None => Err(SwapError::Source {
+                        source_name: "ethereum".into(),
+                        detail: "the lock is claimed but x is not read yet".into(),
+                    }),
+                };
             }
             Status::Claimed => {
                 self.set_state(
@@ -282,7 +379,13 @@ impl EvmEngine {
                 let key = self.eth_key(rec)?;
                 let contract = self.deployment().contract;
                 let data = refund_data(&p);
-                let gas = self.gas_limit(&key.address(), &contract, 0, &data)?;
+                let gas = self.gas_limit(
+                    gas_cap(EthTxKind::Refund, false),
+                    &key.address(),
+                    &contract,
+                    0,
+                    &data,
+                )?;
                 let txs = self.build_eth(&key, &[(EthTxKind::Refund, contract, 0, data, gas)])?;
                 self.set_state(rec, State::Refunding, "refund open: refund sent");
                 self.send_eth(rec, &txs, "refund")
@@ -311,7 +414,13 @@ impl EvmEngine {
                 .call_u128(&terms.token, &erc20_balance_data(&from))?;
             if tokens > 0 {
                 let data = erc20_transfer_data(&to, tokens);
-                let gas = self.gas_limit(&from, &terms.token, 0, &data)?;
+                let gas = self.gas_limit(
+                    gas_cap(EthTxKind::Sweep, true),
+                    &from,
+                    &terms.token,
+                    0,
+                    &data,
+                )?;
                 let have = self.eth.balance(&from)?;
                 if have < wei(gas, fees.max_fee) {
                     rec.attention.push(format!(
@@ -336,7 +445,7 @@ impl EvmEngine {
         let gas = if est <= 21_000 {
             21_000
         } else {
-            self.gas_limit(&from, &to, 1, &[])?
+            self.gas_limit(gas_cap(EthTxKind::Sweep, false), &from, &to, 1, &[])?
         };
         let cost = wei(gas, fees.max_fee);
         if have > cost {
@@ -346,11 +455,69 @@ impl EvmEngine {
             )?;
             return self.send_eth(rec, &txs, "sending the ETH on");
         }
+        // Done only when not even a plain transfer's gas is left: an estimate above 21,000 that
+        // eats the balance is reported and tried again, never silently left (review E, L2).
+        if have > wei(21_000, fees.max_fee) {
+            rec.attention.push(format!(
+                "{have} wei stay at the swap address: the operators estimate {gas} gas to send them \
+                 on, more than they are worth now; trying again"
+            ));
+            return Ok(());
+        }
         rec.swept = true;
         rec.note(
             self.clock.now(),
             format!("sent on to {}", crate::eth::keys::to_checksum(&to)),
         );
         Ok(())
+    }
+
+    /// Withdraw what the contract owes this wallet for an ended swap: a claim or refund whose
+    /// payment failed (a paused token, a blocked address) is credited to `owed` and is withdrawn
+    /// here, before the sending on (review E, M4). Read once the swap ended; a withdrawal that
+    /// fails is tried again after [`WITHDRAW_RETRY_BLOCKS`].
+    pub(crate) fn withdraw(&self, rec: &mut EvmSwapRecord) -> Result<()> {
+        match self.track(rec, EthTxKind::Withdraw)? {
+            Progress::Pending => return Ok(()),
+            Progress::Mined { success: false, .. } => {
+                let tip = self.eth.tip_view()?.height_max;
+                let last = rec
+                    .latest_tx(EthTxKind::Withdraw)
+                    .map_or(0, |t| t.sent_height);
+                if tip < last.saturating_add(WITHDRAW_RETRY_BLOCKS) {
+                    rec.attention.push(
+                        "the contract still holds coins for this swap: the withdrawal failed, \
+                         trying again later"
+                            .into(),
+                    );
+                    return Ok(());
+                }
+            }
+            Progress::Nothing | Progress::Dropped | Progress::Mined { success: true, .. } => {}
+        }
+        let terms = rec.terms()?;
+        let key = self.eth_key(rec)?;
+        let me = key.address();
+        let contract = self.deployment().contract;
+        let owed = self
+            .eth
+            .call_u128(&contract, &owed_data(&me, &terms.token))?;
+        if owed == 0 {
+            rec.owed_checked = true;
+            return Ok(());
+        }
+        rec.attention.push(format!(
+            "the contract holds {owed} base units for this swap (its payment failed): withdrawing them"
+        ));
+        let data = withdraw_data(&terms.token);
+        let gas = self.gas_limit(
+            gas_cap(EthTxKind::Withdraw, false),
+            &me,
+            &contract,
+            0,
+            &data,
+        )?;
+        let txs = self.build_eth(&key, &[(EthTxKind::Withdraw, contract, 0, data, gas)])?;
+        self.send_eth(rec, &txs, "withdrawing what the contract owes")
     }
 }

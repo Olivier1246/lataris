@@ -82,9 +82,9 @@ pub fn wallet_args(s: &Settings, ports: Ports, web_dir: &Path) -> Vec<OsString> 
         v.push("--swap-esplora".into());
         v.push(u.into());
     }
-    // The Ethereum pairs: the JSON-RPC servers and the pinned SwapLock deployment (the user's
-    // file, else the release's own pin written into the network's directory). Without a
-    // deployment the wallet service shows the Ethereum pairs as unavailable.
+    // The Ethereum pairs: the JSON-RPC servers, and the user's SwapLock deployment file if any
+    // (else the wallet service uses the release's own deployment of the network; without one
+    // it shows the Ethereum pairs as unavailable).
     for u in &s.swap_eth_servers() {
         v.push("--swap-eth-rpc".into());
         v.push(u.into());
@@ -294,7 +294,8 @@ mod tests {
             after(&testnet, "--swap-eth-rpc"),
             [
                 "https://ethereum-sepolia-rpc.publicnode.com",
-                "https://sepolia.gateway.tenderly.co"
+                "https://sepolia.gateway.tenderly.co",
+                "https://1rpc.io/sepolia"
             ]
         );
         // No deployment is pinned yet: the wallet service shows the Ethereum pairs as unavailable.
@@ -303,10 +304,19 @@ mod tests {
         assert!(after(&wallet(&s(Network::Main, 0)), "--swap-eth-rpc").is_empty());
         let mut own = s(Network::Devnet, 0);
         own.swap_eth_rpc = Some(Vec::new());
-        own.swap_eth_deployment = Some(PathBuf::from("/home/u/swaplock.json"));
+        // An absolute path on this system ("/home/u" has no drive letter on Windows).
+        let deployment = PathBuf::from(if cfg!(windows) {
+            r"C:\home\u\swaplock.json"
+        } else {
+            "/home/u/swaplock.json"
+        });
+        own.swap_eth_deployment = Some(deployment.clone());
         let a = wallet(&own);
         assert!(after(&a, "--swap-eth-rpc").is_empty(), "turned off");
-        assert_eq!(after(&a, "--swap-eth-deployment"), ["/home/u/swaplock.json"]);
+        assert_eq!(
+            after(&a, "--swap-eth-deployment"),
+            [deployment.display().to_string()]
+        );
         // One server alone is refused, as for Bitcoin.
         own.swap_eth_rpc = Some(vec!["https://a.example".into()]);
         assert!(own.validate().unwrap_err().contains("swap_eth_rpc"));

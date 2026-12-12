@@ -9,7 +9,7 @@ use crate::eth::contract::{
     APPROVE_GAS, CLAIM_GAS, LOCK_GAS_ETH, LOCK_GAS_TOKEN, REFUND_GAS, Status, claim_data,
     erc20_allowance_data, erc20_approve_data, erc20_balance_data, lock_data,
 };
-use crate::eth::engine::{EvmEngine, GAS_SHOWN_FACTOR, GasNeed, gas_share_too_high, wei};
+use crate::eth::engine::{EvmEngine, GAS_SHOWN_FACTOR, GasNeed, gas_cap, gas_share_too_high, wei};
 use crate::eth::memo::{EvmMemoFields, seal_evm};
 use crate::eth::protocol::{EvmAcceptRequest, EvmMakerApi};
 use crate::eth::record::{EthTxKind, EvmSwapRecord};
@@ -123,7 +123,10 @@ impl EvmEngine {
             version: 0,
             sweep_to: None,
             swept: false,
+            eth_from_block: None,
+            owed_checked: false,
         };
+        rec.eth_from_block = Some(self.search_start()?);
         rec.note(self.clock.now(), "terms signed; the Lataris lock rebuilt");
         self.create(&rec, "a swap with this id exists")?;
         Ok(rec.id)
@@ -314,14 +317,21 @@ impl EvmEngine {
         let data = lock_data(&p, memo);
         let mut calls = Vec::new();
         if p.token == ZERO_ADDRESS {
-            let gas = self.gas_limit(&from, &contract, p.amount, &data)?;
+            let gas = self.gas_limit(
+                gas_cap(EthTxKind::Lock, false),
+                &from,
+                &contract,
+                p.amount,
+                &data,
+            )?;
             calls.push((EthTxKind::Lock, contract, p.amount, data, gas));
         } else {
             let allowance = self
                 .eth
                 .call_u128(&p.token, &erc20_allowance_data(&from, &contract))?;
             if allowance == p.amount {
-                let gas = self.gas_limit(&from, &contract, 0, &data)?;
+                let gas =
+                    self.gas_limit(gas_cap(EthTxKind::Lock, true), &from, &contract, 0, &data)?;
                 calls.push((EthTxKind::Lock, contract, 0, data, gas));
             } else {
                 if allowance != 0 {
@@ -396,7 +406,7 @@ impl EvmEngine {
             return self.refund(rec, terms);
         }
         let want = terms.eth_lock(&[]);
-        let Some(fact) = self.eth_lock_fact(&want, false)? else {
+        let Some(fact) = self.eth_lock_fact(&want, false, self.search_from(rec))? else {
             if self.clock.now() > terms.lock_by {
                 rec.attention
                     .push("the maker has not locked: the refund opens at T1".into());
@@ -585,7 +595,13 @@ impl EvmEngine {
         let key = self.eth_key(rec)?;
         let contract = self.deployment().contract;
         let data = claim_data(p, x);
-        let gas = self.gas_limit(&key.address(), &contract, 0, &data)?;
+        let gas = self.gas_limit(
+            gas_cap(EthTxKind::Claim, false),
+            &key.address(),
+            &contract,
+            0,
+            &data,
+        )?;
         let txs = self.build_eth(&key, &[(EthTxKind::Claim, contract, 0, data, gas)])?;
         self.set_state(
             rec,

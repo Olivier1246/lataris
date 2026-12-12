@@ -245,6 +245,8 @@ impl EvmEngine {
             version: 0,
             sweep_to: None,
             swept: false,
+            eth_from_block: None,
+            owed_checked: false,
         };
         fill(&mut rec);
         rec.note(self.clock.now(), "restored from the recovery words");

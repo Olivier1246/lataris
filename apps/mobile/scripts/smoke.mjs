@@ -250,7 +250,16 @@ async function startEmulator() {
   // This image's surfaceflinger aborts in RegionSampling (mapper.ranchu: hasReadColorBufferDma) a few
   // seconds after boot with the gesture navigation bar, which registers a sampling listener; the
   // three-button bar does not, so the device stays up.
-  shell("cmd overlay enable com.android.internal.systemui.navbar.threebutton");
+  // sys.boot_completed can come before the overlay service answers (it failed once on a CI runner): try
+  // until it takes the command.
+  await until("the three-button navigation bar", () => {
+    try {
+      shell("cmd overlay enable com.android.internal.systemui.navbar.threebutton");
+      return true;
+    } catch {
+      return false;
+    }
+  }, { timeout: 120_000, every: 3000 });
   shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
   // The image runs Google apps this test never uses. Beside the app's 256 MiB RandomX cache they leave a 2.25 GB device
   // so little memory that the low-memory killer ends the app's WebView (and with it the app): off for the run.

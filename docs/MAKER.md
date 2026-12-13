@@ -69,6 +69,7 @@ daily_cap_eth = "5000000000000000000"
 daily_cap_usdc = "50000000000"
 eth_gas_reserve = "50000000000000000"
 quotes_per_min = 120                 # Ethereum-pair quotes per minute from all clients together (each reads the endpoints a few times)
+quotes_per_client_per_min = 6        # of those, from one client (an IPv4 address or IPv6 /64), counted first
 ```
 Amounts are strings because wei do not fit TOML's integers. Pairs selling USDT (`…_usdt…`) are accepted
 only on the main network. The timeouts are D1 7 h, M 4 h, D2 3 h, R 1 h in both directions. The maker locks
@@ -89,7 +90,7 @@ With `demo = true` the kit refuses to start unless the Lataris genesis is the te
 faucets.
 
 ## Deploying the demo maker (the testnet)
-The deploy kit runs the demo maker on the testnet (`contrib/deploy/README.md`, "The owner's runbook", steps 8 and 9):
+The deploy kit runs the demo maker on the testnet (`contrib/deploy/README.md`, "The owner's runbook", steps 9 and 10):
 the role `maker` of `contrib/deploy/site.testnet.env`, at `testnet-maker.<domain>`, and nowhere else: the kit refuses it
 on main, and `demo = true` makes `ltr-maker` refuse to start on main's chains whatever the settings say.
 - **What runs.** `lataris-maker.service` (`ltr-maker`, on loopback behind Caddy), a Bitcoin Core on **signet** of its own

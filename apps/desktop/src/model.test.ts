@@ -65,7 +65,7 @@ const d: Defaults = {
   settings_file: "/home/u/.config/org.lataris.desktop/settings.json",
   swap_esplora_devnet: ["https://mempool.space/signet/api", "https://blockstream.info/signet/api"],
   swap_eth_rpc_devnet: ["https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.gateway.tenderly.co", "https://1rpc.io/sepolia"],
-  swap_esplora_main: ["https://mempool.space/api", "https://blockstream.info/api"],
+  swap_esplora_main: ["https://mempool.space/api", "https://blockstream.info/api", "https://mempool.emzy.de/api"],
   swap_eth_rpc_main: ["https://ethereum-rpc.publicnode.com", "https://mainnet.gateway.tenderly.co", "https://eth.drpc.org"],
 };
 
@@ -640,7 +640,7 @@ describe("the Bitcoin servers for swaps", () => {
   it("start from the network's defaults: the main-network pair on main, the signet pair on Testnet, none on regtest", () => {
     expect(defaultSwapServers("devnet", d)).toEqual(signet);
     expect(defaultSwapServers("regtest", d)).toEqual([]);
-    expect(defaultSwapServers("main", d)).toEqual(["https://mempool.space/api", "https://blockstream.info/api"]);
+    expect(defaultSwapServers("main", d)).toEqual(["https://mempool.space/api", "https://blockstream.info/api", "https://mempool.emzy.de/api"]);
     expect(initialForm(null, d).swapEsplora).toBeNull();
     expect(swapServersText(initialForm(null, d), d)).toBe(d.swap_esplora_main.join(" "));
     expect(swapServersText({ network: "devnet", swapEsplora: null }, d)).toBe(signet.join(" "));

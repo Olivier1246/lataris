@@ -28,7 +28,9 @@ pub enum BitcoinSources {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EthDeployment {
-    /// The chain id (11155111 Sepolia, 31337 a local anvil; main is refused).
+    /// The chain id (1 Ethereum main, 11155111 Sepolia, 31337 a local anvil). A public network is
+    /// refused while this release pins no `SwapLock` code for it (`ltr_swap::eth::release`; main
+    /// today).
     pub chain_id: u64,
     /// The contract's address.
     pub contract: String,
@@ -66,8 +68,18 @@ impl EthDeployment {
             tokens.push((Asset::Usdc, addr(u)?));
         }
         let contract = addr(&self.contract)?;
-        // The release's pin wins over the file (review E, L5).
-        if let Some(pin) = ltr_swap::eth::release::pin(network) {
+        // The release's pin wins over the file (review E, L5). On a public network without one
+        // (main today) the file's code hash could only be checked against the file itself, so no
+        // file opens the Ethereum pairs there until a release pins the code (review F, M3).
+        let pin = ltr_swap::eth::release::pin(network);
+        if network != EvmNetwork::Anvil && pin.is_none() {
+            return Err(format!(
+                "this release pins no SwapLock code for chain id {}: a deployment file cannot open \
+                 the Ethereum pairs there until a release pins it",
+                self.chain_id
+            ));
+        }
+        if let Some(pin) = pin {
             if code_hash != pin.code_hash {
                 return Err(
                     "code_hash is not the SwapLock code this release pins for the network".into(),
@@ -196,5 +208,25 @@ mod tests {
             assert!(EthDeployment::from_json(&bad).is_err(), "{bad}");
         }
         assert_eq!(evm_network_for(Network::Devnet), EvmNetwork::Sepolia);
+    }
+
+    /// Review F, M3: on a public network whose `SwapLock` code this release does not pin (main
+    /// today), the file's code hash would be checked only against itself, so a file is refused
+    /// there whatever it names. A local anvil, with no pin either, still takes one.
+    #[test]
+    fn a_deployment_file_is_refused_on_a_public_network_without_a_pin() {
+        assert_eq!(ltr_swap::eth::release::pin(EvmNetwork::Mainnet), None);
+        let main = r#"{"chain_id":1,"contract":"0x5FbDB2315678afecb367f032d93F642f64180aa3","code_hash":"0x8dd1579b33ef5b70c0d4f3595e13bf4ec9d0554660f95ebfca557246bf1f7693","usdc":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","from_block":21000000}"#;
+        let e = EthDeployment::from_json(main).unwrap_err();
+        assert!(e.contains("pins no SwapLock code"), "{e}");
+        let anvil = r#"{"chain_id":31337,"contract":"0x5FbDB2315678afecb367f032d93F642f64180aa3","code_hash":"0x1111111111111111111111111111111111111111111111111111111111111111"}"#;
+        assert_eq!(
+            EthDeployment::from_json(anvil)
+                .unwrap()
+                .deployment()
+                .unwrap()
+                .network,
+            EvmNetwork::Anvil
+        );
     }
 }

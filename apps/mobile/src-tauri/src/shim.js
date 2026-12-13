@@ -46,6 +46,15 @@
     unlock: (secs, texts) => invoke("biometric_unlock", { secs, texts }),
   });
 
+  // Which network the app is on (docs/ANDROID.md, "Networks"): `status()` answers {network, choices, error}, with
+  // `choices` empty when the app cannot switch; `choose(network)` switches (the app stops the wallet service and the
+  // light client and starts them on the other network) and answers {outcome, state, error}. The page reloads after
+  // `done`: its session is the other network's.
+  window.__LATARIS_NETWORK__ = Object.freeze({
+    status: () => invoke("network_status"),
+    choose: (network) => invoke("network_choose", { network }),
+  });
+
   // wallet-web signs in when the address carries `#token=<64 hex>`: that is how the app starts it.
   // The value is never used (the app signs in itself).
   if (!/token=[0-9a-f]{64}/i.test(window.location.hash)) {

@@ -194,6 +194,7 @@ export const de: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "Im Hauptnetz starten",
   "home.join.text": "Das Hauptnetz startet am {date} mit einem Genesis-Block, der im Code festgelegt ist. Laden Sie die Desktop-App herunter, die standardmäßig dem Hauptnetz beitritt, oder öffnen Sie Ihre Wallet im Browser. Jeder Coin wird gemined.",
+  "home.join.provisional": "Das Hauptnetz startet mit seinem Genesis-Block, der beim Start veröffentlicht wird. Laden Sie die Desktop-App herunter, die standardmäßig dem Hauptnetz beitritt, oder öffnen Sie Ihre Wallet im Browser. Jeder Coin wird gemined.",
   "home.join.link": "App herunterladen",
   "home.join.testnet": "Um Lataris zuerst auszuprobieren, nutzen Sie das [Testnetz](/testnet): ein separates Netzwerk, dessen Coins keinen Wert haben.",
 
@@ -417,6 +418,7 @@ export const de: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "Keine Gründerbelohnung, kein Token-Verkauf, keine Zuteilung irgendeiner Art. Jeder Coin wird gemined, und die Coinbase-Regel erlaubt nur die Subvention plus Gebühren.",
   "monetary.premine.li3": "Kein Admin-Schlüssel, kein Alarmschlüssel und kein Notausschalter, und keine aus der Ferne änderbaren Checkpoints.",
   "monetary.premine.p1": "Der Genesis-Block des Hauptnetzes ist im Code festgelegt, wird nicht gemined und trägt seinen Startzeitpunkt, {date}. Nodes akzeptieren Hauptnetz-Blöcke erst ab zwei Stunden vor diesem Zeitpunkt.",
+  "monetary.premine.provisional": "Der Genesis-Block des Hauptnetzes wird nicht gemined und beim Start mit seinem Startzeitpunkt veröffentlicht. Nodes akzeptieren Hauptnetz-Blöcke erst ab zwei Stunden vor diesem Zeitpunkt.",
   "monetary.premine.more": "Die Prinzipien für den Start",
 
   "monetary.other.title": "Andere Netzwerke",
@@ -996,6 +998,7 @@ export const de: Readonly<Record<string, string>> = {
   "faq.ltr.a": "Durch Mining oder durch Tauschen. [Minen Sie](/mining) auf dem Prozessor Ihres Computers, solo oder über einen Pool. Oder tauschen Sie Bitcoin, Ether oder USDC in der Desktop-App in LTR: siehe [Swaps](/wallets#swaps). Das Projekt verkauft kein LTR, und es gibt weder Premine noch Token-Verkauf oder Zuteilung: Jeder Coin wird gemined.",
   "faq.live.q": "Wann startet das Hauptnetz?",
   "faq.live.a": "Das Hauptnetz startet am {date}. Sein Genesis-Block ist im Code festgelegt und trägt diesen Zeitpunkt, und Nodes akzeptieren Hauptnetz-Blöcke erst ab zwei Stunden davor. Die ersten {blocks} Blöcke zahlen keine Subvention, es gibt also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Siehe [Mining](/mining#launch).",
+  "faq.live.provisional": "Das Hauptnetz startet mit seinem Genesis-Block, der beim Start veröffentlicht wird, und Nodes akzeptieren Hauptnetz-Blöcke erst ab zwei Stunden vor dessen Zeitpunkt. Die ersten {blocks} Blöcke zahlen keine Subvention, es gibt also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Siehe [Mining](/mining#launch).",
   "faq.genesis.q": "Was ist der Genesis-Block des Hauptnetzes?",
   "faq.genesis.a": "Sein erster Block, der im Code und in der Spezifikation festgelegt ist. Sein Zeitpunkt ist {date}, und er trägt die Nachricht „{message}“. Sein einziger Output ist ein Datenträger, der nicht ausgegeben werden kann, sodass niemand Coins hält, die nicht gemined wurden. Sein Hash ist `{hash}`. Ein Node im Hauptnetz gibt ihn mit `{command}` aus, und jeder kann den Block neu erstellen und vergleichen.",
   "faq.networks.q": "Was ist der Unterschied zwischen Hauptnetz und Testnetz?",

@@ -78,11 +78,14 @@ jobs:
           scripts/fuzz_test.sh
           scripts/release_test.sh
           python3 -I scripts/assurance_test.py
-      - name: site data and addresses (the LIP index is current, its tests, the status probe tests, the address vectors against the bech32m reference)
+      - name: site data and addresses (the LIP index is current, its tests, the status probe tests, the genesis ceremony's checks, the address vectors against the bech32m reference)
         run: |
           python3 -I scripts/lips_index.py --check
           python3 -I scripts/lips_index_test.py
           python3 -I scripts/status_probe_test.py
+          scripts/genesis_ceremony.sh --self-test
+          scripts/genesis_ceremony.sh --verify-current
+          python3 -I scripts/genesis_ceremony_test.py
           python3 -I scripts/vectors/bech32m_ref.py --check
       - name: devnet scripts (syntax, shellcheck, the compose file)
         run: |

@@ -68,6 +68,15 @@ pub fn install() -> Result<Arc<RandomxEngine>, String> {
         .clone()
 }
 
+/// Give every cache back now (a switch to another network: the old network's key is no longer pinned, and the new one
+/// builds its own when its light client first checks a header).
+pub fn release_all() -> usize {
+    ENGINE
+        .get()
+        .and_then(|e| e.as_ref().ok())
+        .map_or(0, |e| e.release_idle(Duration::ZERO))
+}
+
 /// When to give the caches back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Due {

@@ -15,6 +15,12 @@ pub const MAIN_GENESIS_TIME: u64 = 1_797_292_800;
 /// Main's genesis coinbase's data-carrier message: the launch headline (docs/GENESIS.md).
 pub const MAIN_GENESIS_MESSAGE: &[u8] =
     b"Lataris genesis 2026-12-15: post-quantum sound money, every coin mined";
+/// Whether main's genesis above is provisional: true until the launch ceremony
+/// (`scripts/genesis_ceremony.sh --launch`, docs/GENESIS.md) sets the launch time and a message
+/// quoting the latest Bitcoin block, and sets this false. A message known in advance lets blocks
+/// after genesis be mined in advance (review F, M1), so a provisional genesis is not the launch:
+/// the website shows main's start time only once this is false.
+pub const MAIN_GENESIS_PROVISIONAL: bool = true;
 /// The test networks' (devnet and regtest) genesis timestamp: 2026-12-05T00:00:00Z.
 pub const TEST_GENESIS_TIME: u64 = 1_796_428_800;
 /// The test networks' (devnet and regtest) genesis coinbase's data-carrier message.
@@ -504,9 +510,9 @@ mod tests {
     #[test]
     fn main_genesis_is_the_launch_block() {
         // covers: [GEN-1]
-        // SPEC §6.1: main's genesis carries the launch time, 2026-12-15T00:00:00Z, and the launch
-        // message in its coinbase's only output (the pinned hash below fixes the message's bytes);
-        // devnet and regtest keep the test networks' genesis.
+        // SPEC §6.1: main's genesis carries the launch time and the launch message in its
+        // coinbase's only output (the pinned hash below fixes the message's bytes); devnet and
+        // regtest keep the test networks' genesis.
         let main = params(Network::Main);
         assert_eq!(MAIN_GENESIS_TIME, 1_797_292_800);
         assert_eq!(main.genesis.header.time, MAIN_GENESIS_TIME);

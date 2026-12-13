@@ -1,7 +1,8 @@
 # The end-of-wave checks that need a machine with memory and time to spare, on GitHub's runners instead of a
 # contributor's: the staging rehearsal and the seed memory test (contrib/deploy/README.md, "Staging"), and the
 # devnet's end-to-end success check (docs/DEVNET.md), and the website's and the desktop-mode wallet's Playwright
-# suites on Firefox and WebKit (check.yml runs them on Chromium). Weekly, on release tags, and by hand
+# suites on Firefox and WebKit (check.yml runs them on Chromium), and the Android app's emulator smoke test
+# (apps/mobile/scripts/smoke.mjs; check.yml builds the app but does not run it). Weekly, on release tags, and by hand
 # (docs/TESTING.md, "Continuous integration"). check.yml runs on every push and does not repeat them.
 # Actions are pinned by commit SHA; the comment beside each names the release it was taken from.
 name: rehearsal
@@ -23,6 +24,15 @@ env:
   # The versions the repository names, as in check.yml.
   NODE_VERSION: 26.13.0
   PNPM_VERSION: 12.21.0
+  # The Android toolchain of the smoke job, the same pins as check.yml's `android` job (docs/ANDROID.md, "Build").
+  ANDROID_JAVA_VERSION: 21.0.13
+  ANDROID_CMDLINE_TOOLS_BUILD: "11076708"
+  ANDROID_CMDLINE_TOOLS_SHA256: 2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258
+  ANDROID_PLATFORM: android-37.0
+  ANDROID_BUILD_TOOLS: 36.0.0
+  ANDROID_NDK_VERSION: 27.1.12297006
+  # The emulator's system image, the one smoke.mjs creates its AVD from: Android 17 (API 37) with 16 KB pages.
+  ANDROID_SMOKE_IMAGE: system-images;android-37.0;google_apis_ps16k;x86_64
 
 jobs:
   # contrib/deploy/staging/staging.sh up builds the pinned runtime image (docker build on the runner: the
@@ -216,7 +226,7 @@ jobs:
       # The processes' logs only: devnet/data also holds the wallets' passwords and words (worthless coins).
       - name: keep the logs of a failed run
         if: failure()
-        run: mkdir -p devnet-logs && cp -r devnet/data/logs devnet-logs/process-logs
+        run: mkdir -p devnet-logs && cp -R devnet/data/logs devnet-logs/process-logs
       - name: upload the logs of a failed run
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -292,3 +302,137 @@ jobs:
           path: apps/*/test-results/
           retention-days: 14
           if-no-files-found: ignore
+
+  # The Android app's emulator smoke test (docs/ANDROID.md, "Smoke test on an emulator"): two regtest latarisd and a
+  # regtest ltr-walletd (debug builds of this workspace), the x86_64 emulator on the 16 KB-page image under KVM, the
+  # smoke build of the app, and smoke.mjs driving the page: a wallet created, coins mined, seen at 1 and 3
+  # confirmations, spent, the RandomX cache given back, a restart, FLAG_SECURE on the release build (the debug-signed
+  # x86_64 APK). It runs on the regtest the build names, so it does not touch main or the testnet. The same script
+  # as on a developer's machine, one job on its own runner, where the 16 GB the emulator and the nodes want exist.
+  android-smoke:
+    name: Android app - emulator smoke test (x86_64, 16 KB pages, KVM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GitHub's documented way to let the runner user open /dev/kvm (the emulator's hardware acceleration).
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      # The emulator image, the Gradle build and two cargo targets need room; the runner's preinstalled SDKs are not
+      # used (the job installs its own, pinned).
+      - name: free disk space (the SDKs this job does not use)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Tauri's Linux build dependencies (the build scripts of the app's crate)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+      - name: Rust toolchain from rust-toolchain.toml, and the Android target
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-linux-android
+          rustc -vV
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            apps/mobile/src-tauri/target
+          key: android-smoke-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/mobile/src-tauri/Cargo.lock') }}
+          restore-keys: android-smoke-cargo-
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.ANDROID_JAVA_VERSION }}
+      - name: Android SDK location (ANDROID_HOME, NDK_HOME) for the later steps
+        run: |
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$HOME/android-sdk/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: android-smoke-sdk-${{ env.ANDROID_CMDLINE_TOOLS_BUILD }}-${{ env.ANDROID_PLATFORM }}-${{ env.ANDROID_BUILD_TOOLS }}-${{ env.ANDROID_NDK_VERSION }}-${{ env.ANDROID_SMOKE_IMAGE }}
+      - name: Android SDK - command-line tools (SHA-256 checked), platform, build-tools, NDK, emulator, platform-tools, the 16 KB image
+        run: |
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+              "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip"
+            echo "$ANDROID_CMDLINE_TOOLS_SHA256  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$RUNNER_TEMP/cmdline-tools"
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            mv "$RUNNER_TEMP/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          fi
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
+          # sdkmanager checks every package against the SHA-1 in Google's index; the emulator and platform-tools are
+          # the current ones (they are not versioned in this file), the image is the one smoke.mjs creates its AVD from.
+          "$sdkmanager" --install "platforms;$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION" \
+            "emulator" "platform-tools" "$ANDROID_SMOKE_IMAGE"
+          "$sdkmanager" --list_installed
+          test -d "$NDK_HOME" && java -version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: android-smoke-gradle-${{ hashFiles('apps/mobile/src-tauri/gen/android/**/*.kts', 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/src-tauri/gen/android/gradle.properties') }}
+          restore-keys: android-smoke-gradle-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: pnpm, the version package.json names
+        run: npm install -g "pnpm@$PNPM_VERSION" && pnpm --version
+      - name: the web wallet's dist (apps/wallet-web/dist, which the app embeds)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r --filter "./packages/*" --if-present run build
+          pnpm --filter @ltr/wallet-web run build
+          test -f apps/wallet-web/dist/index.html
+      # What smoke.mjs starts beside the emulator, from target/debug: two regtest nodes and the "other side" wallet.
+      - name: the regtest services (debug builds of latarisd and ltr-walletd)
+        run: scripts/heavy.sh cargo build --locked -p latarisd -p ltr-walletd
+      # The release code's APK (debug-signed: CI has no release key) is what the test installs last to check FLAG_SECURE;
+      # the smoke build connects to the two regtest nodes through 10.0.2.2, the emulator's name for the runner's loopback.
+      - name: APKs - the release code's x86_64, debug-signed, and the smoke build
+        env:
+          LATARIS_ONLY_X86_64: "1"
+        run: |
+          scripts/heavy.sh apps/mobile/scripts/build-apk.sh --debug-sign
+          scripts/heavy.sh apps/mobile/scripts/build-apk.sh --smoke 10.0.2.2:38601,10.0.2.2:38602
+      - name: APK checks (apps/mobile/scripts/check-apk.sh)
+        run: |
+          apps/mobile/scripts/check-apk.sh apps/mobile/out/lataris-x86_64.apk --debug-signed
+          apps/mobile/scripts/check-apk.sh apps/mobile/out/lataris-x86_64-smoke.apk --smoke
+      # TMPDIR is in the workspace so the test's own logs (the nodes', the wallet's, the emulator's) can be kept.
+      - name: smoke test (apps/mobile/scripts/smoke.mjs)
+        env:
+          TMPDIR: ${{ github.workspace }}/smoke-tmp
+        run: |
+          mkdir -p "$TMPDIR"
+          scripts/heavy.sh node apps/mobile/scripts/smoke.mjs --apk apps/mobile/out/lataris-x86_64-smoke.apk \
+            --release-apk apps/mobile/out/lataris-x86_64.apk --out apps/mobile/smoke-out
+      # Regtest only: the wallets in these files hold coins that exist on no network.
+      - name: keep the logs and screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-smoke
+          path: |
+            apps/mobile/smoke-out/
+            smoke-tmp/**/*.log
+          retention-days: 14
+          if-no-files-found: warn

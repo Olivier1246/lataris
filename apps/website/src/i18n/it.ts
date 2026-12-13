@@ -194,6 +194,7 @@ export const it: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "Inizia sulla rete principale",
   "home.join.text": "La rete principale inizia il {date}, con un blocco genesi fissato nel codice. Scarica l’app desktop, che vi si unisce per impostazione predefinita, oppure apri il tuo portafoglio nel browser. Ogni moneta viene minata.",
+  "home.join.provisional": "La rete principale inizia dal suo blocco genesi, pubblicato al lancio. Scarica l’app desktop, che vi si unisce per impostazione predefinita, oppure apri il tuo portafoglio nel browser. Ogni moneta viene minata.",
   "home.join.link": "Scarica l’app",
   "home.join.testnet": "Per provare prima Lataris, usa [Rete di test](/testnet): una rete separata le cui monete non hanno valore.",
 
@@ -417,6 +418,7 @@ export const it: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "Nessuna ricompensa per i fondatori, nessuna vendita di token, nessuna allocazione di alcun tipo. Ogni moneta è minata, e la regola della coinbase consente solo il sussidio più le commissioni.",
   "monetary.premine.li3": "Nessuna chiave di amministrazione, chiave di allerta o interruttore di spegnimento, e nessun checkpoint modificabile da remoto.",
   "monetary.premine.p1": "Il blocco genesi della rete principale è fissato nel codice, non viene minato e riporta il suo orario di inizio, {date}. I nodi accettano i blocchi della rete principale solo a partire da due ore prima di quell’orario.",
+  "monetary.premine.provisional": "Il blocco genesi della rete principale non viene minato e viene pubblicato al lancio con il suo orario di inizio. I nodi accettano i blocchi della rete principale solo a partire da due ore prima di quell’orario.",
   "monetary.premine.more": "I principi di lancio",
 
   "monetary.other.title": "Altre reti",
@@ -996,6 +998,7 @@ export const it: Readonly<Record<string, string>> = {
   "faq.ltr.a": "Facendo mining o scambiandolo. Fai [mining](/mining) sul processore del tuo computer, in solo o tramite un pool. Oppure scambia Bitcoin, Ether o USDC con LTR nell’app desktop: vedi [Swap](/wallets#swaps). Il progetto non vende LTR e non ci sono premining, vendita di token o assegnazioni: ogni moneta viene minata.",
   "faq.live.q": "Quando inizia la rete principale?",
   "faq.live.a": "La rete principale inizia il {date}. Il suo blocco genesi è fissato nel codice e riporta quell’ora, e i nodi accettano i blocchi della rete principale solo a partire da due ore prima. I primi {blocks} blocchi non prevedono alcun sussidio, quindi non c’è alcuna ricompensa per chi gareggia con la difficoltà all’inizio. Vedi [Mining](/mining#launch).",
+  "faq.live.provisional": "La rete principale inizia dal suo blocco genesi, pubblicato al lancio, e i nodi accettano i blocchi della rete principale solo a partire da due ore prima del suo orario. I primi {blocks} blocchi non prevedono alcun sussidio, quindi non c’è alcuna ricompensa per chi gareggia con la difficoltà all’inizio. Vedi [Mining](/mining#launch).",
   "faq.genesis.q": "Che cos’è il blocco genesi della rete principale?",
   "faq.genesis.a": "È il suo primo blocco, fissato nel codice e nella specifica. La sua ora è {date} e riporta il messaggio “{message}”. La sua unica uscita è un portatore di dati che non può essere speso, quindi nessuno detiene monete che non siano state minate. Il suo hash è `{hash}`. Un nodo sulla rete principale lo stampa con `{command}`, e chiunque può ricostruire il blocco e confrontarlo.",
   "faq.networks.q": "Qual è la differenza tra la rete principale e la Rete di test?",

@@ -4,20 +4,23 @@ A Tauri 2 app, "Lataris", for Android 8 (API 26) and newer. It holds the wallet 
 itself, through the light client ([LIGHT.md](LIGHT.md)); it runs no node and no server. The screens are
 the web wallet's (`apps/wallet-web`).
 
-**Pre-launch.** The app connects to the public test network only (the app shows Testnet; its
-identifier is `devnet`). The coins have no value.
+**Networks.** A new install is on **main**, where coins have value. **Testnet** (the public test network; its
+identifier is `devnet`, its coins have no value) is chosen in Settings, and an install that already has a testnet
+wallet stays on it. See "Networks" below.
 
 ```
 Lataris (one process)
  ├─ webview "main"   wallet-web, embedded in the app (local origin), no network of its own
  │                    ├─ IPC: `api`  ←  window.fetch for /api/session and /api/rpc (src/shim.js)
- │                    └─ IPC: biometric_status/enable/disable/unlock  ←  window.__LATARIS_BIOMETRIC__ (src/shim.js)
+ │                    ├─ IPC: biometric_status/enable/disable/unlock  ←  window.__LATARIS_BIOMETRIC__ (src/shim.js)
+ │                    └─ IPC: network_status/choose  ←  window.__LATARIS_NETWORK__ (src/shim.js)
  ├─ Kotlin           BiometricPlugin.kt: the sensor, one Keystore key, the biometric prompt
  └─ Rust (src-tauri/src)
       ├─ bridge.rs   runs each `api` call through ltr-walletd's own routes (tower oneshot): the session,
       │              CSRF, Origin/Host and method-allowlist checks are walletd's, unchanged
       ├─ ltr-walletd Service   the wallet, every method of ltr-wallet-api, over LightNode, and the swaps
-      ├─ swaps.rs    the swaps' sources (the desktop app's) and the light client's fee rate (HTTPS, the wallet service)
+      ├─ network.rs  which network the app is on (main for a new install) and the file that keeps the choice
+      ├─ swaps.rs    the swaps' sources (the desktop app's, per network) and the light client's fee rate (HTTPS, the network's wallet service)
       ├─ biometric*.rs, phone.rs   biometric unlock: its rules and file; the plugin as the phone's side
       ├─ pow.rs      the RandomX-LTR engine the light client checks headers with (ltr-randomx, light mode)
       └─ ltr-light   header sync, compact-block filters, matching blocks, broadcast (P2P over TCP)
@@ -32,7 +35,8 @@ The app has no listener at all: the page's calls reach the service as function c
   and `/api/rpc` only; every other request is the browser's own, and the app's files come from the app
   itself (Tauri's embedded assets). (Android's custom-protocol interception does not give the app a
   request's body, so a custom protocol could not carry the wallet's POSTs. The `api` command does.)
-- The `api` command (`capabilities/main.json`: the app's own window only, with biometric unlock's four commands) takes
+- The `api` command (`capabilities/main.json`: the app's own window only, with biometric unlock's four commands and the
+  network's two) takes
   `{method, path, headers, body}`, refuses any other path or method, and runs it through
   `ltr_walletd::router(...)`.
 - **The bridge is the walletd client.** It signs in with a one-time token from walletd's cookie-protected
@@ -46,12 +50,33 @@ The app has no listener at all: the page's calls reach the service as function c
 - No walletd change was needed: the bridge presents the loopback names walletd already accepts, and only
   calls from this app's own window reach the bridge.
 
+## Networks
+
+| | |
+|---|---|
+| A new install | **Main.** Its light client connects through the DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com` (P2P port 47333), checks proof of work under main's own RandomX key schedule (a key every 4,096 blocks, announced 128 ahead) and starts from main's launch block (`83826e4b…de06`). At launch the release names no light checkpoint and the minimum chain work is 0, so only genesis is trusted ([LIGHT.md](LIGHT.md), "The main network"). |
+| Testnet | Chosen in Settings, "Network": Main and Testnet as two choices, as on the desktop app's first-run and Settings screens, the same words for each. The page shows the network's badge (a small "Testnet" plate beside the logo) on a test network only, and "Get test coins" (the faucet) on testnet only; main shows neither. |
+| An existing install | Keeps its network. An install made before the choice existed has `wallet/devnet/` or `light/devnet/` and no `network.json`, and reads as testnet; nothing moves its wallet. |
+| Where the choice is kept | `network.json` in the app's private storage (`{"network":"main"}` or `{"network":"devnet"}`; `testnet` is read as `devnet`), written aside and renamed, read at every start. Regtest is never a choice. |
+| Switching | `window.__LATARIS_NETWORK__.choose(network)` (`network_choose`): the app writes the choice, stops the wallet service and its light client (the connections close and the light client's thread ends), gives the RandomX caches back, waits for the old service to be dropped (its wallet folder is locked until then), and starts both on the other network, in the same process. The page reloads into the new session. If the other network cannot start, the one it left is started again and the choice put back; Settings says why. |
+| Open swaps | A swap that is not finished (any state but done, refunded and abandoned) keeps the app on its network: a refund waits for its time lock and needs that network's light client, so Settings refuses to switch until it ends. |
+| Separate wallets | Each network has its own wallet, light client files, count of wrong passwords and biometric file (below). Switching never mixes or deletes them: the wallet of the network left stays on the phone, and switching back finds it as it was. A network with no wallet yet shows the create-or-restore screen. Biometric unlock is per network: it is turned on for the wallet of the network it was turned on in. |
+| The emulator smoke build | Pinned to named regtest peers, so it offers no choice (`status()` answers an empty `choices`; Settings shows no network section). |
+
+**Main cannot be smoke-tested yet.** The emulator smoke test runs regtest nodes of this repository, and there is no main
+network to connect to before launch (2026-12-15); main's seeds answer only once the seed servers run a main node. Until
+then main is covered by the unit tests: the light client's (`crates/ltr-light/tests/main_network.rs`: seeds, launch block,
+key schedule, no checkpoint, no work floor, files that never open as another network's) and the app's
+(`network::tests`, `node::tests`, `swaps::tests`, and the switch in `tests`: both networks started, stopped and started
+again over one folder). The smoke test still runs on regtest, and the app on testnet through the same code.
+
 ## Files
 
 Under the app's private directory (`/data/data/org.lataris.wallet/files`, mode 700, not readable by other
-apps): `light/devnet/` (headers, filter headers), `wallet/devnet/` (the wallet file, its database),
-`wallet/devnet.attempts` (the count of wrong passwords) and, once biometric unlock is turned on,
-`wallet/devnet.biometric` (the sealed password and its rules' state, below).
+apps): `network.json` (the network chosen, above) and, for each network `<network>` (`main` or `devnet`):
+`light/<network>/` (headers, filter headers), `wallet/<network>/` (the wallet file, its database),
+`wallet/<network>.attempts` (the count of wrong passwords) and, once biometric unlock is turned on,
+`wallet/<network>.biometric` (the sealed password and its rules' state, below).
 
 ## Security
 
@@ -193,7 +218,10 @@ started again on the same files) until the page unlocks the wallet. It needs `bi
 ### Release signing (the owner's step)
 
 The release APKs are built by the `release-android` workflow (`.github/workflows/release-android.yml`, docs/RELEASE.md,
-"Android") from a keystore held in the GitHub Environment `release`. Making and keeping the key is done once:
+"Android") and signed with a keystore held in the GitHub Environment `release`. The build runs in a job with no secret
+(every build dependency runs there, unsigned APKs out); a second job, in the Environment, runs only `zipalign` and
+`apksigner` from Google's build-tools archive (SHA-256 pinned) with the key, then deletes it (review F, M2). Making and
+keeping the key is done once:
 
 1. **Make the key** on your own machine (not on a build machine), and choose two long passwords:
    `keytool -genkeypair -v -keystore lataris-release.jks -alias lataris -keyalg EC -groupname secp256r1 -validity 10000`
@@ -201,9 +229,11 @@ The release APKs are built by the `release-android` workflow (`.github/workflows
    then the key password (it may offer to reuse the store's), and the certificate's name fields. A key of this kind
    cannot be replaced later without breaking updates: an APK signed by another key cannot update an installed one, the
    owner would have to ask everyone to uninstall first.
-2. **Note its certificate fingerprint** and keep it with this file's text, so anyone can compare a download with it:
-   `keytool -list -v -keystore lataris-release.jks -alias lataris | grep 'SHA256:'`. After a build,
-   `apksigner verify --print-certs lataris-<version>-arm64.apk` prints the same digest (the workflow's run summary shows it).
+2. **Note its certificate fingerprint** and commit it as `contrib/android-release-cert.sha256` (64 lowercase hex
+   digits, no colons), so the workflow and anyone can compare an APK with it:
+   `keytool -list -v -keystore lataris-release.jks -alias lataris | sed -n 's/.*SHA256: //p' | tr -d : | tr A-F a-f`.
+   The workflow signs nothing until the file holds it, and fails a signature by any other certificate; after a build,
+   `apksigner verify --print-certs lataris-<version>-arm64.apk` prints the same digest (the run's summary shows it).
 3. **Back it up** before it is used: at least two copies of `lataris-release.jks` on separate offline media (an encrypted
    USB stick, kept apart from the one holding the release signing keys' backup), and the two passwords and the alias on
    paper or in a password manager, not beside the file. A lost keystore cannot be recovered. `keytool -list -keystore
@@ -224,18 +254,19 @@ The release APKs are built by the `release-android` workflow (`.github/workflows
    `base64 -w0 lataris-release.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env release --repo lataris-network/lataris`, then
    `gh secret set ANDROID_KEYSTORE_PASSWORD --env release --repo lataris-network/lataris` (and the same for the alias and the
    key password). Use passwords without backslashes or line breaks.
-   The workflow stops before building if any of the four is missing, and checks that the keystore opens with the
-   alias and store password.
-5. **Release**: push the `v<version>` tag; the Environment's reviewers approve the run; it writes the artifact
-   `lataris-android` (`lataris-<version>-arm64.apk`, `lataris-<version>-x86_64.apk`, `SHA256SUMS.android`).
+   The signing job stops before it writes the key if any of the four is missing, and checks that the keystore opens
+   with the alias and store password.
+5. **Release**: push the `v<version>` tag; the Environment's reviewers approve the signing job; once its APKs pass
+   `check-apk.sh` in release mode, the run writes the artifact `lataris-android` (`lataris-<version>-arm64.apk`,
+   `lataris-<version>-x86_64.apk`, `SHA256SUMS.android`).
    Add them to the release directory, sign `SHA256SUMS.android` with the release keys, and `scripts/publish_release.sh`
    puts them on the release (docs/RELEASE.md, "Signing"). The website's download page links to
    `releases/download/v<version>/lataris-<version>-arm64.apk`.
 
 On your own machine, `scripts/heavy.sh apps/mobile/scripts/build-apk.sh` signs with `apps/mobile/src-tauri/gen/android/keystore.properties`
-(git-ignored: `storeFile=/abs/path/lataris-release.jks`, `storePassword=…`, `keyAlias=lataris`, `keyPassword=…`; the workflow
-writes the same file at build time and deletes it afterwards). A build signed that way is for testing; the release is the
-workflow's. For Google Play, build an `.aab` (`tauri android build --aab`) and enrol in Play App Signing; Play is not used
+(git-ignored: `storeFile=/abs/path/lataris-release.jks`, `storePassword=…`, `keyAlias=lataris`, `keyPassword=…`), and
+`build-apk.sh --unsigned` leaves the APKs unsigned, as the workflow's build job does. A build signed on a machine is for
+testing; the release is the workflow's. For Google Play, build an `.aab` (`tauri android build --aab`) and enrol in Play App Signing; Play is not used
 today.
 
 Publishing the certificate's SHA-256 beside the release lets a user check an APK offline:
@@ -293,19 +324,23 @@ The app runs swaps as the desktop does ([SWAPS.md](SWAPS.md)): the wallet servic
 other call, and the Swap tab shown where `getswapinfo` says swaps are available. What is the app's own is in
 `src/swaps.rs`:
 
-- **Sources: the desktop app's.** On the testnet, Bitcoin is read from two signet Esplora servers of independent
-  operators (`https://mempool.space/signet/api`, `https://blockstream.info/signet/api`) and Ethereum, for the ETH and
-  USDC pairs, from two Sepolia JSON-RPC operators (`https://ethereum-sepolia-rpc.publicnode.com`,
-  `https://sepolia.gateway.tenderly.co`); the `SwapLock` deployment is the one the release pins (`swaplock_deployment`,
-  none yet, so the Ethereum pairs show as not open, as on the desktop). Regtest and main have none. A test checks them
-  against the desktop's `config.rs`, so the two apps cannot drift apart. The app has no Settings screen for them: a
-  change comes with a release. The user's Ethereum address is asked on the Swap screen when an Ethereum-pair swap
-  starts, as on the desktop.
+- **Sources: the desktop app's, per network.** On **main**, Bitcoin is read from two Bitcoin main-network Esplora
+  servers of independent operators (`https://mempool.space/api`, `https://blockstream.info/api`) and Ethereum, for the
+  ETH and USDC pairs, from three Ethereum main-network JSON-RPC operators (`https://ethereum-rpc.publicnode.com`,
+  `https://mainnet.gateway.tenderly.co`, `https://eth.drpc.org`). On the **testnet**, two signet Esplora servers
+  (`https://mempool.space/signet/api`, `https://blockstream.info/signet/api`) and three Sepolia operators
+  (`https://ethereum-sepolia-rpc.publicnode.com`, `https://sepolia.gateway.tenderly.co`, `https://1rpc.io/sepolia`). The
+  `SwapLock` deployment is the one the release pins on each network (`ltr_swap::eth::release`): **none is pinned on
+  main yet, so the Ethereum pairs show as not open there**, as on the desktop; Bitcoin swaps are open on main. Regtest
+  has none. A test compares each of the four lists with the desktop's `config.rs`, so the two apps cannot drift apart.
+  The app has no Settings screen for them: a change comes with a release. The user's Ethereum address is asked on the
+  Swap screen when an Ethereum-pair swap starts, as on the desktop.
 - **Fee rates** (security review C, L9). The light client sees no mempool, and at the relay floor a swap's lock, claim
   and refund could not outbid congestion before their deadlines; a refund stuck past the maker's timeout would let the
   maker take both sides. So the light client's fee rate is the wallet service's (`ltr-light`'s `fees`,
-  [LIGHT.md](LIGHT.md), "Fee rates"): `GET https://wallet.lataris.com/api/wallet/v1/fees`, the service the browser
-  wallet uses, read over HTTPS, kept for a minute, never below the relay floor and never above the wallet's own cap of
+  [LIGHT.md](LIGHT.md), "Fee rates"): `GET /fees` of the service the network's browser wallet uses, read over HTTPS: `https://wallet.lataris.com/api/wallet/v1`
+  on main and `https://testnet-wallet.lataris.com/api/wallet/v1` on the testnet (the deploy kit's `WALLET_HOST`,
+  `contrib/deploy/README.md`; a test checks both names against it). The answer is kept for a minute, never below the relay floor and never above the wallet's own cap of
   100 units/vB; while it does not answer, ten times the floor (10 units/vB) with a warning in the log. With it the
   runtime is built with `lataris_fee_estimates` on. The same rate prices the app's ordinary payments.
 - **Keys and the lock**: the wallet service's rules. While the wallet is unlocked the runtime holds every swap key;
@@ -321,8 +356,8 @@ other call, and the Swap tab shown where `getswapinfo` says swaps are available.
   as on the desktop: only for open swaps, a quote or a start, or a restore from the recovery words (SWAPS.md, "When a
   Bitcoin server is asked").
 
-**Tested on the host, not on the emulator.** The mobile crate's tests check the sources, the fee rate's source and the
-enabled runtime (`swaps::tests`, `node::tests`). A swap end to end runs the app's own `node::start_with` and `Bridge`
+**Tested on the host, not on the emulator.** The mobile crate's tests check the sources and the fee rate's source of each
+network and the enabled runtime on main and the testnet (`swaps::tests`, `node::tests`). A swap end to end runs the app's own `node::start_with` and `Bridge`
 against the swap end-to-end harness (a `bitcoind -regtest` through two Esplora shims, two regtest `latarisd` and the
 demo maker on loopback; `apps/mobile/scripts/swap-e2e.sh`, below). It is not an emulator step: a swap needs `bitcoind`, the
 shims and the maker beside the two regtest nodes and the emulator, which does not fit this machine's memory (the smoke
@@ -343,12 +378,23 @@ and keeps them, with `SHA256SUMS`, as the `android-apks` artifact (14 days). The
 To change a pinned version, change the `ANDROID_*` values at the top of `check.yml` (and, for the SDK tools, the SHA-256
 beside the build number) together with this page.
 
-**Not in CI**: the emulator smoke test. It needs the main workspace's debug binaries, a second app build and a KVM emulator
-with a 16 KB-page system image, which does not fit the job's budget; it stays a local, one-at-a-time job.
+**Not in `check.yml`, in the rehearsal**: the emulator smoke test. It needs the main workspace's debug binaries, a second app
+build and a KVM emulator with a 16 KB-page system image, which does not fit the job's budget. `rehearsal.yml`'s
+`android-smoke` job runs it (weekly, on `v*` tags, by hand; [TESTING.md](TESTING.md)): the udev rule GitHub documents
+opens `/dev/kvm`, the SDK is the `android` job's pins plus the `emulator` and `platform-tools` packages and the image
+`system-images;android-37.0;google_apis_ps16k;x86_64` (the emulator and platform-tools are the current ones, checked
+by `sdkmanager` against Google's index), the debug builds of `latarisd` and `ltr-walletd` are built, then the
+debug-signed and the smoke x86_64 APKs (`LATARIS_ONLY_X86_64=1`), `check-apk.sh` runs on both, and `smoke.mjs` runs as
+it does locally; its logs and screenshots are kept as the `android-smoke` artifact when it fails (60 minutes at most).
+The job is new: it has not run on a hosted runner yet. Locally it is still one heavy job and needs about 7 GB free (the
+memory watchdog stopped it at 1.4 GB free on a 13 GB desktop that also ran a browser).
 
-**Release builds**: `release-android.yml` signs with the release key from the `release` Environment's secrets (written to
-`gen/android/keystore.properties` for the build, then deleted) and writes `SHA256SUMS.android` for
-`lataris-<version>-arm64.apk` and `-x86_64.apk`; `publish_release.sh` attaches them (docs/RELEASE.md, "Android").
+**Release builds**: `release-android.yml` builds unsigned APKs in a job without secrets (`build-apk.sh --unsigned`), signs
+them in a job of the `release` Environment that runs only `zipalign -P 16` and `apksigner` (build-tools 36.0.0 from Google's
+archive, SHA-256 pinned) with the key from the Environment's secrets, deleted afterwards, checks each signature's
+certificate against `contrib/android-release-cert.sha256` and writes `SHA256SUMS.android` for `lataris-<version>-arm64.apk`
+and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed APKs; `publish_release.sh` attaches them
+(docs/RELEASE.md, "Android").
 
 ## Open points
 

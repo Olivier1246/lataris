@@ -79,8 +79,10 @@ fn a_swap_s_lataris_side_pays_the_wallet_service_s_rate() {
     let light = offline(&tmp.path().join("light"));
     let (_svc1, priced, funds) = swap_chain(
         &tmp.path().join("w1"),
-        LightNode::with_fees(Arc::clone(&light), fees),
+        LightNode::with_fees(Arc::clone(&light), fees.clone()),
     );
+    // The service is asked in the background from the start.
+    assert!(fees.wait_idle(Duration::from_secs(10)));
     let (_svc2, floor, floor_funds) = swap_chain(&tmp.path().join("w2"), LightNode::new(light));
 
     // The lock's funding rate: the service's rate for the wallet's default target (6 blocks).

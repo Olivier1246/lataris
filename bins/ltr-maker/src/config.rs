@@ -193,10 +193,18 @@ pub struct EvmRiskConfig {
     /// endpoints a handful of reads: review E, L4).
     #[serde(default = "default_quotes_per_min")]
     pub quotes_per_min: u32,
+    /// Ethereum-pair quotes per minute from one client (an IPv4 address or an IPv6 /64), counted
+    /// before [`Self::quotes_per_min`], so one client cannot use up everyone's (review F, L5).
+    #[serde(default = "default_quotes_per_client_per_min")]
+    pub quotes_per_client_per_min: u32,
 }
 
 const fn default_quotes_per_min() -> u32 {
     120
+}
+
+const fn default_quotes_per_client_per_min() -> u32 {
+    6
 }
 
 impl Default for EvmRiskConfig {
@@ -210,6 +218,7 @@ impl Default for EvmRiskConfig {
             daily_cap_usdt: 0,
             eth_gas_reserve: 0,
             quotes_per_min: default_quotes_per_min(),
+            quotes_per_client_per_min: default_quotes_per_client_per_min(),
         }
     }
 }

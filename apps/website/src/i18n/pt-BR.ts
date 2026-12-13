@@ -194,6 +194,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "Comece na rede principal",
   "home.join.text": "A rede principal começa em {date}, com um bloco gênese fixado no código. Baixe o aplicativo para desktop, que entra nela por padrão, ou abra sua carteira no navegador. Todas as moedas são mineradas.",
+  "home.join.provisional": "A rede principal começa em seu bloco gênese, publicado no lançamento. Baixe o aplicativo para desktop, que entra nela por padrão, ou abra sua carteira no navegador. Todas as moedas são mineradas.",
   "home.join.link": "Baixe o aplicativo",
   "home.join.testnet": "Para experimentar Lataris primeiro, use a [rede de teste](/testnet): uma rede separada cujas moedas não têm valor.",
 
@@ -417,6 +418,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "Sem recompensa para fundadores, sem venda de tokens, sem alocação de nenhum tipo. Toda moeda é minerada, e a regra da coinbase permite apenas o subsídio mais as taxas.",
   "monetary.premine.li3": "Sem chave de administrador, chave de alerta ou botão de desligamento, e sem checkpoints alteráveis remotamente.",
   "monetary.premine.p1": "O bloco gênese da rede principal está fixado no código, não é minerado e traz seu horário de início, {date}. Os nós só aceitam blocos da rede principal a partir de duas horas antes desse horário.",
+  "monetary.premine.provisional": "O bloco gênese da rede principal não é minerado e é publicado no lançamento com seu horário de início. Os nós só aceitam blocos da rede principal a partir de duas horas antes desse horário.",
   "monetary.premine.more": "Os princípios de lançamento",
 
   "monetary.other.title": "Outras redes",
@@ -996,6 +998,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "faq.ltr.a": "Minerando ou trocando por LTR. [Minere](/mining) no processador do seu computador, sozinho ou por meio de um pool. Ou troque Bitcoin, Ether ou USDC por LTR no aplicativo para desktop: veja [Swaps](/wallets#swaps). O projeto não vende LTR, e não há pré-mineração, venda de tokens nem alocação: todas as moedas são mineradas.",
   "faq.live.q": "Quando a rede principal começa?",
   "faq.live.a": "A rede principal começa em {date}. Seu bloco gênese é fixado no código e contém esse horário, e os nós aceitam blocos da rede principal apenas a partir de duas horas antes dele. Os primeiros {blocks} blocos não pagam subsídio, então não há recompensa por correr contra a dificuldade no início. Veja [Mineração](/mining#launch).",
+  "faq.live.provisional": "A rede principal começa em seu bloco gênese, publicado no lançamento, e os nós aceitam blocos da rede principal apenas a partir de duas horas antes do horário dele. Os primeiros {blocks} blocos não pagam subsídio, então não há recompensa por correr contra a dificuldade no início. Veja [Mineração](/mining#launch).",
   "faq.genesis.q": "O que é o bloco gênese da rede principal?",
   "faq.genesis.a": "É o primeiro bloco, fixado no código e na especificação. Seu horário é {date}, e ele contém a mensagem “{message}”. Sua única saída é um portador de dados que não pode ser gasto, então ninguém possui moedas que não foram mineradas. Seu hash é `{hash}`. Um nó na rede principal o exibe com `{command}`, e qualquer pessoa pode reconstruir o bloco e compará-lo.",
   "faq.networks.q": "Qual é a diferença entre a rede principal e a rede de teste?",

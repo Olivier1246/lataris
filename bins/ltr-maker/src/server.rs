@@ -30,8 +30,8 @@ use crate::config::{Config, evm_pairs};
 use crate::guard::paused;
 use crate::pricing::{EvmRate, RateSource, amount_c2, evm_amount_c2, evm_spread_bps, spread_bps};
 use crate::risk::{
-    RateLimiter, check_evm_inventory, check_new_evm_swap, check_new_swap, check_shared_with_evm,
-    evm_promised,
+    Counted, RateLimiter, check_evm_inventory, check_new_evm_swap, check_new_swap,
+    check_shared_with_evm, evm_promised,
 };
 
 /// What the handlers share.
@@ -374,21 +374,33 @@ impl App {
         Ok(c2)
     }
 
-    /// The limit on Ethereum-pair quotes from all clients together (counted under the unspecified
-    /// address, which no client has).
-    fn admit_evm_quote(&self) -> std::result::Result<(), ApiError> {
+    /// The limits on Ethereum-pair quotes: the client's own first, then all clients' together
+    /// (counted under the unspecified address, which no client has). A quote the client's own
+    /// limit refuses does not count against everyone's, so one client cannot use that up
+    /// (review F, L5).
+    fn admit_evm_quote(
+        &self,
+        peer: SocketAddr,
+        headers: &HeaderMap,
+    ) -> std::result::Result<(), ApiError> {
+        let client = self.client_ip(peer, headers);
         let all = IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
-        let ok = self
-            .limiter
-            .lock()
-            .is_ok_and(|mut l| l.allow(all, self.clock.now(), self.config.evm_risk.quotes_per_min));
-        if ok {
-            Ok(())
+        let (now, r) = (self.clock.now(), &self.config.evm_risk);
+        let (mine, everyone) = self.limiter.lock().map_or((false, false), |mut l| {
+            let mine =
+                l.allow_counted(Counted::EvmQuotes, client, now, r.quotes_per_client_per_min);
+            (
+                mine,
+                mine && l.allow_counted(Counted::EvmQuotes, all, now, r.quotes_per_min),
+            )
+        });
+        let refused = |why: &str| Err(ApiError(StatusCode::TOO_MANY_REQUESTS, why.into()));
+        if !mine {
+            refused("too many quotes from this client just now: try again in a minute")
+        } else if !everyone {
+            refused("too many quotes just now: try again in a minute")
         } else {
-            Err(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                "too many quotes just now: try again in a minute".into(),
-            ))
+            Ok(())
         }
     }
 }
@@ -461,7 +473,7 @@ async fn evm_quote(
     Json(req): Json<EvmQuoteRequest>,
 ) -> ApiResult<ltr_swap::terms::Signed> {
     app.admit(peer, &headers)?;
-    app.admit_evm_quote()?;
+    app.admit_evm_quote(peer, &headers)?;
     let a = app.clone();
     let r = blocking(move || {
         let c2 = a.evm_price(req.pair, req.amount_c1)?;

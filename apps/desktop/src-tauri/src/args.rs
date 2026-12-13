@@ -360,11 +360,15 @@ mod tests {
                 "https://blockstream.info/signet/api"
             ]
         );
-        // Regtest has none; main has the two main-network servers.
+        // Regtest has none; main has the three main-network servers.
         assert!(servers(&wallet(&s(Network::Regtest, 0))).is_empty());
         assert_eq!(
             servers(&wallet(&s(Network::Main, 0))),
-            ["https://mempool.space/api", "https://blockstream.info/api"]
+            [
+                "https://mempool.space/api",
+                "https://blockstream.info/api",
+                "https://mempool.emzy.de/api"
+            ]
         );
         // A saved choice wins: its own list, or none at all.
         let mut own = s(Network::Devnet, 0);

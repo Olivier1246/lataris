@@ -344,7 +344,7 @@ pub struct Settings {
     pub accept_incoming: bool,
     /// Swaps (docs/SWAPS.md): the Esplora servers the wallet service reads Bitcoin from
     /// (`--swap-esplora`), none or at least two of independent operators. Absent: the network's
-    /// defaults ([`default_swap_esplora`]: two main-network servers on main, two signet servers on
+    /// defaults ([`default_swap_esplora`]: three main-network servers on main, two signet servers on
     /// the testnet, none on regtest), so a later version's defaults reach whoever never chose. Present: the
     /// user's own choice, which always wins; an empty list turns swaps off. Set on the Settings
     /// screen (or by editing the file).
@@ -508,21 +508,29 @@ impl Settings {
 
 /// The Bitcoin signet servers the testnet's swaps read by default: two Esplora APIs of independent
 /// operators (mempool.space and Blockstream), which answer every endpoint `ltr-swap`'s Esplora
-/// client uses. The user can change them on the Settings screen.
+/// client uses. No third independent operator was found on 2026-12-13 (Emzy's signet API has no
+/// address index; mempool.ninja is mempool.space's), so with two a claim or refund takes the higher
+/// fee estimate (`BtcQuorum::deadline_fee_estimate`, review F, L3). The user can change them on the
+/// Settings screen.
 pub const TESTNET_SWAP_ESPLORA: [&str; 2] = [
     "https://mempool.space/signet/api",
     "https://blockstream.info/signet/api",
 ];
 
 /// The Bitcoin main-network servers main's swaps read by default: the same two operators' Esplora
-/// APIs, checked on 2026-12-12 with real read-only requests (the tip, a block, height 0's hash and
-/// header, a transaction's status, merkle proof and outspend, an address's outputs and payments, the
-/// fee estimates). The user can change them on the Settings screen.
-pub const MAIN_SWAP_ESPLORA: [&str; 2] =
-    ["https://mempool.space/api", "https://blockstream.info/api"];
+/// APIs and a third, Emzy's mempool instance, each checked with real read-only requests (on
+/// 2026-12-12, the third on 2026-12-13: the tip, a block, height 0's hash and header, a
+/// transaction's hex, status, merkle proof and outspend, an address's outputs and payments, the fee
+/// estimates). Three, so the fee median is a real middle and one operator answering low cannot set
+/// it (review F, L3). The user can change them on the Settings screen.
+pub const MAIN_SWAP_ESPLORA: [&str; 3] = [
+    "https://mempool.space/api",
+    "https://blockstream.info/api",
+    "https://mempool.emzy.de/api",
+];
 
-/// The swap Esplora servers a network starts with: the main-network pair on main, the signet pair on
-/// the testnet; none on regtest (its Bitcoin is the developer's own).
+/// The swap Esplora servers a network starts with: the three main-network servers on main, the
+/// signet pair on the testnet; none on regtest (its Bitcoin is the developer's own).
 pub fn default_swap_esplora(network: Network) -> Vec<String> {
     let list: &[&str] = match network {
         Network::Main => &MAIN_SWAP_ESPLORA,
@@ -1732,13 +1740,17 @@ mod tests {
             "https://mempool.space/signet/api",
             "https://blockstream.info/signet/api",
         ];
-        // The testnet starts with the two signet servers, main with the two main-network ones of the
-        // same operators; regtest with none.
+        // The testnet starts with the two signet servers, main with the main-network ones of the same
+        // operators and a third (review F, L3); regtest with none.
         assert_eq!(settings(Network::Devnet, 0).swap_servers(), testnet);
         assert!(settings(Network::Regtest, 0).swap_servers().is_empty());
         assert_eq!(
             settings(Network::Main, 0).swap_servers(),
-            ["https://mempool.space/api", "https://blockstream.info/api"]
+            [
+                "https://mempool.space/api",
+                "https://blockstream.info/api",
+                "https://mempool.emzy.de/api"
+            ]
         );
         check_swap_esplora(&default_swap_esplora(Network::Main)).unwrap();
         assert_eq!(

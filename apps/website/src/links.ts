@@ -32,7 +32,7 @@ export const TESTNET_SERVICES = {
   explorer: "https://testnet-explorer.lataris.com/",
   wallet: TESTNET_WALLET_URL,
   faucet: "https://faucet.lataris.com/",
-  pool: { host: "pool.lataris.com", port: 47450 },
+  pool: { host: "testnet-pool.lataris.com", port: 47450 },
   seeds: SEEDS,
 } as const;
 

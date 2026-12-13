@@ -191,35 +191,60 @@ describe("the pages say what the documents say", () => {
     expect(docWords("docs/lips/draft-rescue.md")).toContain("Nothing here is a rule of Lataris.");
   });
 
-  it("the main network: starts at its genesis time, from a block fixed in the code", () => {
+  it("the main network: starts at its genesis; the pages give its time only once the launch ceremony has set it", () => {
     expect(STATUS.mainLaunch.status).toBe("done");
-    const when = formatDate(net("main").genesisTime);
-    expect(pageText("/faq")).toContain(htmlText(`The main network starts at ${when}. Its genesis block is fixed in the code and carries that time`));
-    expect(pageText("/")).toContain(htmlText(`The main network starts at ${when}, from a genesis block fixed in the code.`));
-    expect(pageText("/monetary-policy")).toContain("The main network’s genesis block is fixed in the code, not mined");
-    // Nodes accept main blocks from two hours before the time (docs/GENESIS.md): the FAQ says as much.
-    expect(pageText("/faq")).toContain("nodes accept main blocks only from two hours before it");
     expect(STATUS.mainBlockGate.status).toBe("done");
+    expect(STATUS.genesisCeremony.status).toBe("done");
+    const when = formatDate(net("main").genesisTime);
+    if (MAIN_GENESIS.provisional) {
+      // Review F, M1: before the ceremony no page promises a start time, a message or a hash.
+      for (const page of ["/", "/faq", "/monetary-policy"]) {
+        const text = pageText(page);
+        expect(text).toContain(page === "/monetary-policy" ? "it is published at launch with its start time" : "starts at its genesis, published at launch");
+        expect(text).not.toContain(when);
+        expect(text).not.toContain(MAIN_GENESIS.hash);
+        expect(text).not.toContain(MAIN_GENESIS.message);
+      }
+      expect(pageText("/faq")).toContain("nodes accept main blocks only from two hours before its time");
+      expect(pageText("/monetary-policy")).toContain("The main network’s genesis block is not mined");
+    } else {
+      expect(pageText("/faq")).toContain(htmlText(`The main network starts at ${when}. Its genesis block is fixed in the code and carries that time`));
+      expect(pageText("/")).toContain(htmlText(`The main network starts at ${when}, from a genesis block fixed in the code.`));
+      expect(pageText("/monetary-policy")).toContain("The main network’s genesis block is fixed in the code, not mined");
+      // Nodes accept main blocks from two hours before the time (docs/GENESIS.md): the FAQ says as much.
+      expect(pageText("/faq")).toContain("nodes accept main blocks only from two hours before it");
+    }
   });
 
-  it("the main network's genesis block: the FAQ shows the hash, time and message the documents and the code pin", () => {
-    const genesis = docWords("docs/GENESIS.md");
-    expect(genesis).toContain(MAIN_GENESIS.hash);
-    expect(genesis).toContain(MAIN_GENESIS.message);
-    expect(genesis).toContain(String(MAIN_GENESIS.time));
+  it("the main network's genesis block: the code, SPEC, the ceremony's result and the FAQ agree", () => {
+    const params = repoText("crates/ltr-consensus/src/params.rs");
+    const result = JSON.parse(repoText("contrib/genesis/main-result.json"));
+    expect([result.hash, result.time, result.message]).toEqual([MAIN_GENESIS.hash, MAIN_GENESIS.time, MAIN_GENESIS.message]);
+    expect(params).toContain(MAIN_GENESIS.hash);
+    expect(params).toContain(`pub const MAIN_GENESIS_PROVISIONAL: bool = ${MAIN_GENESIS.provisional};`);
+    const spec = docWords("docs/SPEC.md");
+    expect(spec).toContain(MAIN_GENESIS.hash);
+    expect(spec).toContain(MAIN_GENESIS.message);
+    expect(spec).toContain(String(MAIN_GENESIS.time));
     expect(MAIN_GENESIS.time).toBe(net("main").genesisTime);
-    expect(new Date(MAIN_GENESIS.time * 1000).toISOString()).toBe("2026-12-15T00:00:00.000Z");
-    expect(MAIN_GENESIS.message).toContain("2026-12-15");
-    expect(new TextEncoder().encode(MAIN_GENESIS.message).length).toBe(70);
-    expect(docWords("docs/LAUNCH.md")).toContain(MAIN_GENESIS.hash);
-    expect(repoText("crates/ltr-consensus/src/params.rs")).toContain(MAIN_GENESIS.hash);
+    expect(new TextEncoder().encode(MAIN_GENESIS.message).length).toBeLessThanOrEqual(80);
     expect(docWords("docs/LAUNCH.md")).toContain(MAIN_GENESIS.command);
+    expect(STATUS.mainFairLaunch.status).toBe("done");
     const text = pageText("/faq");
+    if (MAIN_GENESIS.provisional) {
+      expect(text).not.toContain(MAIN_GENESIS.command);
+      return;
+    }
+    // The ceremony's headline: the launch's date and the Bitcoin block its result names.
+    expect(MAIN_GENESIS.message).toMatch(/^Lataris genesis \d{4}-\d\d-\d\d: Bitcoin block \d+ [0-9a-f]{24,}$/);
+    expect(MAIN_GENESIS.message).toContain(new Date(MAIN_GENESIS.time * 1000).toISOString().slice(0, 10));
+    const digits = MAIN_GENESIS.message.split(" ").pop() ?? "";
+    expect(result.bitcoin.hash.replace(/^0+/, "").startsWith(digits)).toBe(true);
+    expect(MAIN_GENESIS.message).toContain(`Bitcoin block ${result.bitcoin.height} `);
     expect(text).toContain(MAIN_GENESIS.hash);
     expect(text).toContain(`“${MAIN_GENESIS.message}”`);
     expect(text).toContain(MAIN_GENESIS.command);
     expect(text).toContain("Its one output is a data carrier that cannot be spent, so nobody holds coins that were not mined.");
-    expect(STATUS.mainFairLaunch.status).toBe("done");
   });
 
   it("the programs run main by default: the command lines of Run a node, Mining and Wallets add no network flag", () => {
@@ -232,7 +257,7 @@ describe("the pages say what the documents say", () => {
     expect(code("/wallets")).not.toMatch(/--network/);
     expect(code("/mining")).toContain("target/release/ltr-miner --address <a lt1... address> --threads 6");
     // The pool is the testnet's: its command says so.
-    expect(code("/mining")).toMatch(/--network testnet --pool pool\.lataris\.com:47450/);
+    expect(code("/mining")).toMatch(/--network testnet --pool testnet-pool\.lataris\.com:47450/);
     expect(pageText("/run-a-node")).toContain("With no --network, a node runs the main network (--network testnet runs Testnet).");
     // The networks table leads with main.
     const rows = [...pageHtml("/run-a-node").matchAll(/<th\b[^>]*scope="row"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);

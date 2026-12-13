@@ -199,6 +199,8 @@ export const en = {
   // Box 1042: the closing call to action
   "home.join.title": "Start on the main network",
   "home.join.text": "The main network starts at {date}, from a genesis block fixed in the code. Download the desktop app, which joins it by default, or open your wallet in the browser. Every coin is mined.",
+  // Before the launch ceremony, in place of home.join.text: the start time is not known yet.
+  "home.join.provisional": "The main network starts at its genesis, published at launch. Download the desktop app, which joins it by default, or open your wallet in the browser. Every coin is mined.",
   "home.join.link": "Download the app",
   // [Testnet](/testnet) is the link to the Testnet page; keep the name Testnet
   "home.join.testnet": "To try Lataris first, use [Testnet](/testnet): a separate network whose coins have no value.",
@@ -429,6 +431,8 @@ export const en = {
   "monetary.premine.li2": "No founder reward, no token sale, no allocation of any kind. Every coin is mined, and the coinbase rule allows only the subsidy plus fees.",
   "monetary.premine.li3": "No admin key, alert key or kill switch, and no remotely changeable checkpoints.",
   "monetary.premine.p1": "The main network’s genesis block is fixed in the code, not mined, and carries its start time, {date}. Nodes accept main blocks only from two hours before that time onwards.",
+  // Before the launch ceremony, in place of monetary.premine.p1: the start time is not known yet.
+  "monetary.premine.provisional": "The main network’s genesis block is not mined, and it is published at launch with its start time. Nodes accept main blocks only from two hours before that time onwards.",
   "monetary.premine.more": "The launch principles",
 
   "monetary.other.title": "Other networks",
@@ -1072,6 +1076,8 @@ export const en = {
 
   "faq.live.q": "When does the main network start?",
   "faq.live.a": "The main network starts at {date}. Its genesis block is fixed in the code and carries that time, and nodes accept main blocks only from two hours before it. The first {blocks} blocks pay no subsidy, so there is no reward for racing the difficulty at the start. See [Mining](/mining#launch).",
+  // Before the launch ceremony, in place of faq.live.a: the start time is not known yet.
+  "faq.live.provisional": "The main network starts at its genesis, published at launch, and nodes accept main blocks only from two hours before its time. The first {blocks} blocks pay no subsidy, so there is no reward for racing the difficulty at the start. See [Mining](/mining#launch).",
 
   "faq.genesis.q": "What is the main network’s genesis block?",
   // {message} is the message inside the block, quoted as it is, in English; {hash} and {command} are code

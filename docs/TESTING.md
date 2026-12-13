@@ -65,7 +65,7 @@ Other workflows:
 | Workflow | When | What |
 |---|---|---|
 | `repro.yml` | weekly, on `v*` tags, by hand | the reproducible-build checks below; reports kept as artifacts |
-| `rehearsal.yml` | weekly, on `v*` tags, by hand | three jobs, kept off every push for their length: `staging` (`contrib/deploy/staging/staging.sh up`, the smoke test `scripts/staging_smoke.sh` with every step, `down`, then `seed-memory.sh`: 200 peers and 30,000 blocks against a seed under a 4 GB limit); `devnet` (`devnet/up.sh --build`, `devnet/devnet.py check`, `devnet/down.sh`, with the miner in fast mode on four threads: the genesis difficulty expects about 2,000 hashes a second, and light mode would take most of the check's three hours to reach maturity); `browsers` (the website's and the wallet's Playwright suites on Firefox, then WebKit). The logs of a failed run are kept as artifacts (`staging-logs`, `devnet-logs`, `playwright-browsers`) |
+| `rehearsal.yml` | weekly, on `v*` tags, by hand | four jobs, kept off every push for their length: `staging` (`contrib/deploy/staging/staging.sh up`, the smoke test `scripts/staging_smoke.sh` with every step, `down`, then `seed-memory.sh`: 200 peers and 30,000 blocks against a seed under a 4 GB limit); `devnet` (`devnet/up.sh --build`, `devnet/devnet.py check`, `devnet/down.sh`, with the miner in fast mode on four threads: the genesis difficulty expects about 2,000 hashes a second, and light mode would take most of the check's three hours to reach maturity); `browsers` (the website's and the wallet's Playwright suites on Firefox, then WebKit); `android-smoke` (the Android app's emulator smoke, `apps/mobile/scripts/smoke.mjs`: KVM enabled on the runner, the pinned Android toolchain of the `android` job, debug builds of `latarisd` and `ltr-walletd`, the release code's and the smoke build's x86_64 APKs, the x86_64 emulator on the 16 KB-page Android 17 image, 60 minutes at most). The logs of a failed run are kept as artifacts (`staging-logs`, `devnet-logs`, `playwright-browsers`, `android-smoke`) |
 | `fuzz-nightly.yml` | each night, by hand | `scripts/fuzz_nightly.sh`, the corpus carried between nights in the Actions cache, crashes and logs kept as artifacts |
 | `release-desktop.yml` | on `v*` tags, by hand on a `v*` tag | the desktop app's macOS installers (`.dmg` and zipped `.app`, Apple silicon and Intel) with `SHA256SUMS.macos`, unsigned unless the Apple secrets are configured (`docs/RELEASE.md`, "macOS"); the Linux and Windows files come from `scripts/release.sh --in-image` |
 
@@ -75,11 +75,12 @@ several minutes, too slow and too timing-dependent for a shared runner) and the 
 the pinned nightly and cargo-fuzz; `fuzz-nightly.yml` fuzzes every target each night instead). Coverage,
 mutation testing and the formal checks are not part of `check.sh` and run by hand.
 
-The Android emulator smoke (`apps/mobile/scripts/smoke.mjs`, docs/ANDROID.md) is not in CI either: it needs the main
+The Android emulator smoke (`apps/mobile/scripts/smoke.mjs`, docs/ANDROID.md) is not in `check.yml`: it needs the main
 workspace's debug binaries, a second, smoke-feature build of the app and a KVM emulator on the 16 KB-page
-Android 17 image (a system-image download of about a gigabyte), which together do not fit the `android` job's
-budget and have not been shown reliable on a hosted runner. It stays a local, one-at-a-time job
-(`scripts/heavy.sh node apps/mobile/scripts/smoke.mjs`); run it before an Android release.
+Android 17 image (a system-image download of about a gigabyte), which do not fit the `android` job's budget. It runs in
+`rehearsal.yml` (the `android-smoke` job, above), weekly, on `v*` tags and by hand; that job is new and its first runs
+on a hosted runner are still to be seen. On a contributor's machine it stays a local, one-at-a-time job
+(`scripts/heavy.sh node apps/mobile/scripts/smoke.mjs`), which needs about 7 GB free.
 
 `scripts/assurance_test.py` fails when a step of `check.sh` is neither named in `check.yml` nor in the paragraph
 above, so this list cannot fall behind.

@@ -75,7 +75,7 @@ export const STATUS = {
   publicPool: {
     status: "done",
     doc: "contrib/deploy/README.md",
-    quote: "ltr-miner --network devnet --pool pool.lataris.com:47450",
+    quote: "ltr-miner --network devnet --pool testnet-pool.lataris.com:47450",
   },
   sdk: {
     // Used from the repository: no package index.
@@ -102,7 +102,7 @@ export const STATUS = {
   publicServices: {
     status: "done",
     doc: "docs/TESTNET.md",
-    quote: "runs the explorer at explorer.lataris.com, the faucet at faucet.lataris.com, the web wallet at testnet-wallet.lataris.com, a mining pool at pool.lataris.com",
+    quote: "the faucet at faucet.lataris.com (also testnet-faucet.lataris.com), the web\n  wallet at testnet-wallet.lataris.com, a mining pool at testnet-pool.lataris.com",
   },
   joinScript: {
     status: "done",
@@ -149,15 +149,15 @@ export const STATUS = {
     quote: "The first 4,320 blocks (about 3 days) pay no subsidy, and for the first 43,200 blocks (about 30 days) the difficulty half-life is one hour, not two days ([SUBSIDY-1], [DIFF-1], ADR 0013).",
   },
   mainLaunch: {
-    // The FAQ and the monetary policy page: main starts at its genesis time, from a block fixed in the code.
+    // The FAQ and the monetary policy page: main starts at its genesis time, from a block made at launch.
     status: "done",
     doc: "docs/LAUNCH.md",
-    quote: "Main's genesis block carries the launch time, 2026-12-15T00:00:00Z, and the launch message.",
+    quote: "Main's genesis block carries the launch time and a headline quoting the latest Bitcoin block when the launch ceremony ran, so nobody could know it, or mine after it, before then.",
   },
   genesisCeremony: {
     status: "done",
     doc: "docs/GENESIS.md",
-    quote: "The ceremony sets main's launch time and the exact wording of its message; they give main's genesis hash.",
+    quote: "Main's real genesis is made on launch day by the ceremony below, the first step of the launch",
   },
   programsDefaultMain: {
     // The pages say that the programs start on main: the command lines on Run a node, Mining and Wallets add no
@@ -184,7 +184,7 @@ export const STATUS = {
   desktopSwapsMain: {
     status: "done",
     doc: "docs/DESKTOP.md",
-    quote: "On main the app starts with two Bitcoin main-network servers",
+    quote: "On main the app starts with three Bitcoin main-network servers",
   },
   swapEngineNoCustody: {
     status: "done",
@@ -214,7 +214,7 @@ export const STATUS = {
   mainBlockGate: {
     status: "done",
     doc: "docs/GENESIS.md",
-    quote: "no node accepts a main block before 2026-12-14T22:00:01Z",
+    quote: "no node accepts a main block more than two hours before the genesis time",
   },
   signerChange: {
     status: "done",
@@ -370,11 +370,14 @@ export const RAW_VERIFY = {
 /** What the swaps guide states about a swap (docs/SWAPS.md, "A swap, step by step"). */
 export const SWAP = { quoteSeconds: 60 } as const;
 
-/** The main network's genesis block (docs/GENESIS.md, docs/LAUNCH.md "The launch block"; params.rs pins the hash). */
+/** The main network's genesis block (docs/GENESIS.md; params.rs and contrib/genesis/main-result.json pin it). Until
+ * the launch ceremony it is provisional (params.rs `MAIN_GENESIS_PROVISIONAL`): the pages then show no start time,
+ * message or hash, since the ceremony replaces them. The ceremony rewrites these lines. */
 export const MAIN_GENESIS = {
   hash: "83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06",
   time: 1_797_292_800,
   message: "Lataris genesis 2026-12-15: post-quantum sound money, every coin mined",
+  provisional: true,
   /** The command that prints it on a running node of main (the default network). */
   command: "lataris-cli getblockhash 0",
 } as const;

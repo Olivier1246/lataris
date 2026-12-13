@@ -1279,36 +1279,88 @@ PY
 }
 check "release-desktop.yml: v* tags on main in the release Environment, no cached target/, no secret in GITHUB_ENV, the Apple key non-extractable and locked away, actionlint" release_workflow
 
-# --- The Android release workflow: the signing key in the v*-only Environment, never printed, never kept. ----------------
+# --- The Android release workflow (review F, M2): built in a job without secrets; the key only in a job that runs ------
+# --- nothing of the build (zipalign and apksigner from a checksummed archive), never printed, never kept. --------------
 release_android_workflow() {
   local wf="$repo/.github/workflows/release-android.yml"
-  python3 -I - "$wf" "$repo/.github/workflows/check.yml" <<'PY' || return 1
+  python3 -I - "$wf" "$repo/.github/workflows/check.yml" "$repo/contrib/android-release-cert.sha256" \
+    "$repo/apps/mobile/scripts/build-apk.sh" <<'PY' || return 1
 import re, sys
 text, checks = open(sys.argv[1]).read(), open(sys.argv[2]).read()
+cert, build_apk = open(sys.argv[3]).read(), open(sys.argv[4]).read()
 problems = []
 on = re.search(r"^on:\n((?:  .*\n|\n)*)", text, re.M).group(1)
 if "pull_request" in on or "schedule" in on or not re.search(r'tags: \["v\*"\]', on):
     problems.append("it runs for something other than a v* tag: %r" % on)
 if not re.search(r"^permissions:\n  contents: read\n", text, re.M):
     problems.append("the workflow's permissions are not contents: read alone")
-jobs = re.split(r"^  (?=[a-z][a-z0-9_-]*:\n)", text.split("\njobs:\n", 1)[1], flags=re.M)[1:]
-if not jobs:
-    problems.append("no job")
-for job in jobs:
-    name = job.split(":", 1)[0]
-    if not re.search(r"^    environment: release$", job, re.M):
-        problems.append("job %s is not in the release Environment" % name)
+jobs = dict((j.split(":", 1)[0], j) for j in re.split(r"^  (?=[a-z][a-z0-9_-]*:\n)", text.split("\njobs:\n", 1)[1], flags=re.M)[1:])
+if sorted(jobs) != ["build", "check", "sign"]:
+    problems.append("the jobs are not build, sign and check: %s" % sorted(jobs))
+    sys.exit("\n".join(problems))
+build, sign, check = jobs["build"], jobs["sign"], jobs["check"]
+def steps_of(job):
+    return re.split(r"\n      - ", job)
+def first(job, pattern):
+    return next((i for i, st in enumerate(steps_of(job)) if re.search(pattern, st, re.M)), None)
+for name, job in jobs.items():
     if "refs/tags/v*) ;;" not in job:
         problems.append("job %s does not stop on anything but a v* tag" % name)
-    if "merge-base --is-ancestor" not in job or "fetch-depth: 0" not in job:
-        problems.append("job %s does not check the tagged commit is on main" % name)
     for cache in re.findall(r"actions/cache@.*?\n((?:        .*\n)+)", job):
         if re.search(r"^\s+(apps/mobile/src-tauri/target|target|~/android-sdk|~/.gradle/\S*)\s*$", cache, re.M):
-            problems.append("job %s restores a cached build output, SDK or Gradle cache before signing" % name)
-for use in re.findall(r"uses: (\S+)", text):
-    if not re.search(r"@[0-9a-f]{40}$", use):
-        problems.append("an action is not pinned by commit: " + use)
-# The key: only through the step that writes it, never $GITHUB_ENV, never echoed, deleted whatever happened.
+            problems.append("job %s restores a cached build output, SDK or Gradle cache" % name)
+# The build: every third-party piece runs here, so no secret and no Environment.
+for name, job in (("build", build), ("check", check)):
+    if re.search(r"^    environment:", job, re.M) or "secrets." in job:
+        problems.append("job %s, which runs build or check code, is in an Environment or reads a secret" % name)
+if "merge-base --is-ancestor" not in build or "fetch-depth: 0" not in build:
+    problems.append("the build does not check the tagged commit is on main")
+if not re.search(r"scripts/heavy.sh apps/mobile/scripts/build-apk.sh --unsigned$", build, re.M):
+    problems.append("the build does not make the release APKs unsigned (build-apk.sh --unsigned)")
+if "build-apk.sh --debug-sign" in text or "build-apk.sh --smoke" in text:
+    problems.append("a release APK is built as a test build")
+if not re.search(r"^  --unsigned\)", build_apk, re.M):
+    problems.append("apps/mobile/scripts/build-apk.sh has no --unsigned")
+if "name: lataris-android-unsigned" not in build:
+    problems.append("the build does not upload the unsigned APKs")
+# The signing: the release Environment, after the build, and nothing of the build.
+if not re.search(r"^    environment: release$", sign, re.M) or not re.search(r"^    needs: build$", sign, re.M):
+    problems.append("the sign job is not in the release Environment, after the build")
+for use in re.findall(r"uses: (actions/[a-z-]+)@", sign):
+    if use not in ("actions/checkout", "actions/setup-java", "actions/download-artifact", "actions/upload-artifact"):
+        problems.append("the sign job uses %s: it downloads and signs, nothing else" % use)
+if re.search(r"actions/checkout@", sign) and not re.search(
+        r"sparse-checkout: contrib/android-release-cert.sha256\n\s+sparse-checkout-cone-mode: false", sign):
+    problems.append("the sign job checks out more than contrib/android-release-cert.sha256")
+for tool in ("pnpm", "npm ", "cargo", "rustup", "gradlew", "sdkmanager", "build-apk.sh", "apt-get", "pip ", "heavy.sh"):
+    if tool in sign:
+        problems.append("the sign job runs %s: the build's tools stay in the build job" % tool.strip())
+if not re.search(r'echo "\$ANDROID_BUILD_TOOLS_ZIP_SHA256  \$RUNNER_TEMP/build-tools.zip" \| sha256sum -c -', sign):
+    problems.append("the sign job's build-tools archive is not checked against its SHA-256")
+if re.search(r"--(ks|key)-pass pass:", sign) or not ("--ks-pass env:ANDROID_KEYSTORE_PASSWORD" in sign and "--key-pass env:ANDROID_KEY_PASSWORD" in sign):
+    problems.append("apksigner does not read the passwords from the environment")
+order = [first(sign, p) for p in (r"missing\+=", r"android-release-cert.sha256 holds no certificate", r"sha256sum -c -",
+                                  r"actions/download-artifact@", r"base64 --decode", r"rm -f .*lataris-release.jks",
+                                  r"EXPECTED_CERT_SHA256\" \]", r"> SHA256SUMS.android")]
+if None in order:
+    problems.append("a sign step is missing: the secrets, the expected certificate, the tools, the APKs, the keystore, its deletion, the certificate check or the sums")
+elif order != sorted(order) or len(set(order[3:6])) != 3:
+    problems.append("not: secrets, expected certificate, tools, APKs, keystore and signing, keystore deleted, certificates checked, sums")
+else:
+    if not re.search(r"^        if: always\(\)", steps_of(sign)[order[5]], re.M):
+        problems.append("the keystore is not deleted when signing fails")
+    if not re.search(r"zipalign -P 16 -f 4 .*\n\s+apksigner sign ", steps_of(sign)[order[4]]):
+        problems.append("the APKs are not zipaligned (16 KB) before apksigner signs them")
+# The checks: check-apk.sh in release mode on the signed APKs, then the artifact.
+if not re.search(r"^    needs: \[build, sign\]$", check, re.M):
+    problems.append("the check job does not follow the signing")
+c = first(check, r"^\s+apps/mobile/scripts/check-apk.sh ")
+u = first(check, r"name: lataris-android$")
+if c is None or u is None or not c < u:
+    problems.append("lataris-android is not uploaded after check-apk.sh")
+elif re.search(r"check-apk.sh[^\n]*--(debug-signed|smoke)", steps_of(check)[c]) or "sha256sum -c SHA256SUMS.android" not in steps_of(check)[c]:
+    problems.append("the signed APKs are not checked in release mode against SHA256SUMS.android")
+# The key: only through the step that writes it, never $GITHUB_ENV, never echoed.
 for step in re.split(r"\n      - ", text):
     run = step.split("run: |", 1)[1] if "run: |" in step else ""
     for line in run.splitlines():
@@ -1320,45 +1372,37 @@ for step in re.split(r"\n      - ", text):
         problems.append("a step traces its commands (set -x) and could print a secret")
     if re.search(r"secrets\.ANDROID_", step) and "env:" not in step:
         problems.append("a signing secret is used outside a step's own env")
+for use in re.findall(r"uses: (\S+)", text):
+    if not re.search(r"@[0-9a-f]{40}$", use):
+        problems.append("an action is not pinned by commit: " + use)
 for secret in ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"):
-    if "secrets.%s" % secret not in text:
-        problems.append("%s is not read from the Environment's secrets" % secret)
-    if not re.search(r"HAS_\w+: \$\{\{ secrets\.%s != '' \}\}" % secret, text):
-        problems.append("%s is not required before the build" % secret)
-steps = re.split(r"\n      - ", text)
-def first(pattern):
-    return next((i for i, s in enumerate(steps) if re.search(pattern, s, re.M)), None)
-need, write, build, delete, check = (first(r"missing\+="), first(r"> \"\$GRADLE_ANDROID/keystore.properties\""),
-    first(r"scripts/heavy.sh apps/mobile/scripts/build-apk.sh"), first(r"rm -f .*keystore"), first(r"^\s+apps/mobile/scripts/check-apk.sh "))
-third = [first(p) for p in (r"actions/setup-node@", r"pnpm install", r"rustup toolchain install", r"sdkmanager")]
-if None in (need, write, build, delete, check) or None in third:
-    problems.append("a step is missing: the secrets check, the keystore, the build, its deletion or the APK check")
-else:
-    if not need < write < build < delete < check:
-        problems.append("not: secrets checked, keystore written, build, keystore deleted, APKs checked")
-    if any(t > write for t in third):
-        problems.append("third-party code is installed after the keystore is written")
-    if not re.search(r"^        if: always\(\)", steps[delete], re.M):
-        problems.append("the keystore is not deleted when the build fails")
-    if re.search(r"check-apk.sh[^\n]*--(debug-signed|smoke)", steps[check]):
-        problems.append("the release APKs are checked as test builds")
-    if "build-apk.sh --debug-sign" in text or "build-apk.sh --smoke" in text:
-        problems.append("a release APK is built as a test build")
-if "SHA256SUMS.android" not in text or not re.search(r'lataris-\$VERSION-\$abi\.apk', text):
+    if "secrets.%s" % secret not in sign:
+        problems.append("%s is not read from the Environment's secrets in the sign job" % secret)
+    if not re.search(r"HAS_\w+: \$\{\{ secrets\.%s != '' \}\}" % secret, sign):
+        problems.append("%s is not required before signing" % secret)
+if not re.search(r'lataris-\$VERSION-\$abi\.apk', sign):
     problems.append("no SHA256SUMS.android over lataris-<version>-<abi>.apk")
-# The toolchain is check.yml's.
+# The expected certificate: empty until the owner fills it, then one SHA-256.
+digest = [l.strip() for l in cert.splitlines() if l.strip() and not l.startswith("#")]
+if len(digest) > 1 or (digest and not re.fullmatch(r"[0-9a-f]{64}", digest[0])):
+    problems.append("contrib/android-release-cert.sha256 holds something other than one lowercase SHA-256")
+# The toolchain is check.yml's; the sign job's archive is that build-tools version's.
 for var in ("NODE_VERSION", "PNPM_VERSION", "ANDROID_JAVA_VERSION", "ANDROID_CMDLINE_TOOLS_BUILD", "ANDROID_CMDLINE_TOOLS_SHA256",
             "ANDROID_PLATFORM", "ANDROID_BUILD_TOOLS", "ANDROID_NDK_VERSION"):
     a, b = re.search(r"^  %s: (.*)$" % var, text, re.M), re.search(r"^  %s: (.*)$" % var, checks, re.M)
     if not a or not b or a.group(1) != b.group(1):
         problems.append("%s differs from check.yml's" % var)
+bt = re.search(r"^  ANDROID_BUILD_TOOLS: (\d+)\.0\.0$", text, re.M)
+zipname = re.search(r"^  ANDROID_BUILD_TOOLS_ZIP: build-tools_r(\d+)_linux\.zip$", text, re.M)
+if not bt or not zipname or bt.group(1) != zipname.group(1) or not re.search(r"^  ANDROID_BUILD_TOOLS_ZIP_SHA256: [0-9a-f]{64}$", text, re.M):
+    problems.append("the sign job's build-tools archive is not ANDROID_BUILD_TOOLS's, with a SHA-256")
 if problems:
     sys.exit("\n".join(problems))
-print("v* tags on main only, the release Environment, the key written once and deleted, the toolchain as check.yml's")
+print("v* tags on main only; built without secrets; signed in the release Environment by zipalign and apksigner alone, the key deleted, the certificate checked; checked in release mode; the toolchain as check.yml's")
 PY
   docker run --rm -v "$repo:/repo:ro" -w /repo "$actionlint_img" -no-color .github/workflows/release-android.yml
 }
-check "release-android.yml: v* tags on main in the release Environment, the four secrets required, the keystore written late and deleted, release-mode checks, actionlint" release_android_workflow
+check "release-android.yml: built without secrets, signed in the release Environment by zipalign and apksigner alone (key deleted, certificate checked), release-mode checks, actionlint" release_android_workflow
 
 # --- The wallet service, the web wallet's site and the network settings. ------------------------------------------
 # wallet.caddy: the wallet's own policy (design: page security), the camera for its origin only, no log.
@@ -1776,10 +1820,14 @@ check "staging: the regtest rehearsal runs the demo maker (profile maker), main'
   grep -q 'maker.lataris.test {' '$work/staging/website/etc/caddy/Caddyfile' && ! grep -q 'maker' '$work/staging-main/website/etc/caddy/Caddyfile'"
 check "staging_smoke.sh: both networks (--network main) and the maker's quote" bash -c "
   grep -q -- '--network' '$repo/scripts/staging_smoke.sh' && grep -q 'main-sites' '$repo/scripts/staging_smoke.sh' && grep -q 'step=maker' '$repo/scripts/staging_smoke.sh' &&
-  grep -q '/v1/quote' '$repo/scripts/staging_smoke.sh' && grep -q '83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06' '$repo/scripts/staging_smoke.sh'"
-check "main's genesis hash in the smoke test is the one the node pins (crates/ltr-consensus/src/params.rs)" bash -c "
-  grep -q '83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06' '$repo/docs/LAUNCH.md' &&
-  grep -rq '83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06\\|83826e4b' '$repo/crates/ltr-consensus/src/params.rs'"
+  grep -q '/v1/quote' '$repo/scripts/staging_smoke.sh' && grep -q 'contrib/genesis/main-result.json' '$repo/scripts/staging_smoke.sh'"
+check "main's genesis hash in the smoke test (the ceremony's result file) is the one the node pins (crates/ltr-consensus/src/params.rs)" \
+  python3 -I -c '
+import json, re, sys
+h = json.load(open(sys.argv[1]))["hash"]
+m = re.search(r"Network::Main,\s*\"([0-9a-f]{64})\"", open(sys.argv[2]).read())
+sys.exit(0 if m and m.group(1) == h else "main-result.json and params.rs pin different hashes")' \
+  "$repo/contrib/genesis/main-result.json" "$repo/crates/ltr-consensus/src/params.rs"
 check "the Dockerfile builds main's wallet core by WALLET_NETWORK and carries ltr-maker; no staging-only override exists in a release" bash -c "
   grep -q 'ARG WALLET_NETWORK' '$kit/Dockerfile' && grep -q -- '-p ltr-maker' '$kit/Dockerfile' &&
   ! grep -rqE 'staging|rehears' '$repo/crates/ltr-consensus/src' '$repo/crates/ltr-primitives/src' '$repo/bins/latarisd/src'"

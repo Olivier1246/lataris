@@ -418,7 +418,7 @@ impl Engine {
         let x = self.keys.preimage(rec.n)?;
         let raw = match lock {
             LockOutPoint::Bitcoin { outpoint } => {
-                let rate = self.btc.fee_estimate(CLAIM_TARGET);
+                let rate = self.btc.deadline_fee_estimate(CLAIM_TARGET);
                 self.btc_claim(rec, terms, outpoint, terms.amount_c2, &x, rate)?
             }
             LockOutPoint::Lataris { outpoint } => {

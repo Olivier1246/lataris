@@ -186,17 +186,22 @@ Privacy & Security, "Open Anyway"). Put the artifact's files into the release di
 
 ## Android
 `.github/workflows/release-android.yml` builds the Android app for a pushed `v*` tag (or by hand on one) in
-the GitHub Environment `release`: `apps/mobile/scripts/build-apk.sh` makes the arm64 and x86_64 APKs signed
-with the release key, `check-apk.sh` checks both in release mode (signature not the Android debug key, 16 KB
-alignment, permissions, no backup, not debuggable, no smoke override), and the job uploads
-`lataris-VERSION-arm64.apk`, `lataris-VERSION-x86_64.apk` and `SHA256SUMS.android` as the artifact
-`lataris-android`. The job stops before it builds anything unless the Environment holds all four Android
-secrets (below, "The Android signing secrets"), and unless the tag names the version `Cargo.toml` and
-`apps/mobile/src-tauri/tauri.conf.json` declare. The APKs are not reproducible from the pinned image: the
+three jobs. **build**, with no secret and no Environment, runs `apps/mobile/scripts/build-apk.sh --unsigned`
+(every build dependency runs here) and uploads the unsigned arm64 and x86_64 APKs. **sign**, in the GitHub
+Environment `release`, checks out only `contrib/android-release-cert.sha256`, downloads the APKs, the JDK and
+Google's build-tools 36.0.0 archive (its SHA-256 pinned in the workflow), and only then writes the keystore,
+runs `zipalign -P 16` and `apksigner`, deletes the keystore (also when a step fails), checks that each APK is
+signed by one certificate, the one `contrib/android-release-cert.sha256` names, and writes `SHA256SUMS.android`
+(review F, M2). **check**, with no secret, runs `check-apk.sh` in release mode on the signed APKs (signature not
+the Android debug key, 16 KB alignment, permissions, no backup, not debuggable, no smoke override) and only then
+uploads `lataris-VERSION-arm64.apk`, `lataris-VERSION-x86_64.apk` and `SHA256SUMS.android` as the artifact
+`lataris-android`. The sign job stops before it writes the key unless the Environment holds all four Android
+secrets (below, "The Android signing secrets") and the certificate file is filled; the build stops unless the
+tag names the version `Cargo.toml` and `apps/mobile/src-tauri/tauri.conf.json` declare. The APKs are not reproducible from the pinned image: the
 signature carries the key, and Gradle's output is not byte for byte stable. What the signatures cover are the
 bytes the workflow built. Put the artifact's files into the release directory beside what `release.sh` wrote,
 before signing. The release key's certificate SHA-256 (`apksigner verify --print-certs`) is in the run's
-summary and in docs/ANDROID.md: an APK from another key cannot update this one.
+summary and in `contrib/android-release-cert.sha256`: an APK from another key cannot update this one.
 
 ## The update notice: latest.json
 The desktop app checks once a day whether a newer release exists: it reads `latest.json` from the website
@@ -439,10 +444,11 @@ protections (required reviewers, no administrator bypass, deployment tags `v*`; 
 into that Environment too, never into the repository's own secrets: `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. How the owner makes the keystore
 and adds them: docs/ANDROID.md, "Release signing". Unlike the Apple secrets they are not optional: the
-workflow refuses to build without them. The keystore is written to the runner's temporary directory after
-every tool and package is installed, right before the build, and deleted after it, also when a step fails.
-Gradle (third-party code) reads it during the build, so the Environment's reviewers and the `v*` rule are
-the protection that matters: nobody but a maintainer can start a run that sees the key.
+workflow refuses to sign without them. The keystore is written to the sign job's temporary directory after
+its few tools and the unsigned APKs are in place, and deleted after signing, also when a step fails. No build
+dependency runs in that job (the build job, which runs pnpm's packages, the crates' build scripts and the
+Gradle plugins, has no secret), so a compromised dependency cannot read the key; the Environment's reviewers
+and the `v*` rule decide who can start a run that signs.
 
 ## Not yet
 - **Release keys.** `contrib/release-signers` is empty; the first two maintainers' keys are added before

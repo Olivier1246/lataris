@@ -44,7 +44,7 @@ backups, upgrades, incidents).
 - **Two release keys** in `contrib/release-signers` (docs/RELEASE.md, "Keys") on two maintainers' machines, and a
   release signed by both.
 - **Values for the settings** (step 3), and the secrets you keep offline: the age key for backups, the metrics
-  password, the faucet's and the maker's recovery words (shown once, step 8).
+  password, the faucet's and the maker's recovery words (shown once, step 9).
 - **No paid service is needed.** Certificates are Let's Encrypt's; the maker's Bitcoin side is a signet node you run;
   its Ethereum side uses public Sepolia operators.
 
@@ -102,7 +102,7 @@ Two files, one per network (`contrib/deploy/site.env` is main's, `contrib/deploy
 | `TESTNET_ALONGSIDE` | main | `yes`: main's firewall opens the testnet's P2P and pool ports, its Caddy imports the testnet's sites and its Prometheus scrapes its nodes |
 | `INSTANCE` | testnet | `testnet` (the default): it runs on main's servers beside main. Empty: servers of its own |
 | `MAKER_BITCOIND_URL`, `MAKER_BITCOIND_SHA256` | testnet, **required** for the maker | the Bitcoin Core release the signet node is installed from and its SHA-256, read from that release's `SHA256SUMS` after you checked it against Bitcoin Core's builder signatures (bitcoincore.org/en/download). `provision.sh` refuses a download that does not match |
-| `MAKER_ETH_RPC`, `MAKER_SWAPLOCK_ADDRESS`, `MAKER_SWAPLOCK_FROM_BLOCK`, `MAKER_SWAPLOCK_CODE_HASH` | testnet | Sepolia operators (three public ones by default, at least two that must agree), and, once SwapLock is deployed (step 9), its address, block and code hash. Empty address: the Ethereum pairs stay closed |
+| `MAKER_ETH_RPC`, `MAKER_SWAPLOCK_ADDRESS`, `MAKER_SWAPLOCK_FROM_BLOCK`, `MAKER_SWAPLOCK_CODE_HASH` | testnet | Sepolia operators (three public ones by default, at least two that must agree), and, once SwapLock is deployed (step 10), its address, block and code hash. Empty address: the Ethereum pairs stay closed |
 | `MAKER_RATE_SATS_PER_LTR` | testnet | the demo's fixed rate |
 | `OPERATOR_CONTACT`, `ADMIN_SOURCES`, `ALERT_EMAIL_*` | both, optional | a contact shown on the services; SSH only from these addresses; alert mail |
 | `DOMAIN`, `*_HOST`, `WALLET_HOST`, `FAUCET_ALIAS_HOST` | both | every host name; the defaults are the DNS table above |
@@ -110,7 +110,37 @@ Two files, one per network (`contrib/deploy/site.env` is main's, `contrib/deploy
 Main's file has `NETWORK=main`, no `FAUCET_HOST` and no maker settings; the testnet's has `NETWORK=devnet`. Edit both;
 `contrib/deploy/check.sh` renders the shipped files with stand-ins for the required values.
 
-### 4. The release: build, sign, publish
+### 4. Fixed seeds, before the release
+The release carries each network's fixed seeds: the seed servers' own addresses, compiled into latarisd, which a
+fresh node dials when a minute passes without an outbound connection (its DNS lookups failed, were blocked or gave
+nothing that answers; `crates/ltr-p2p/src/seeds.rs`). With them, finding the network does not depend on DNS alone.
+Fill them **before the release is built**: the servers exist (step 1) and the DNS names point at them (step 2).
+```sh
+contrib/deploy/fixed-seeds.sh --network main --env contrib/deploy/site.env       # the match arm for Network::Main
+contrib/deploy/fixed-seeds.sh --network testnet --env contrib/deploy/site.testnet.env
+```
+Paste both arms into `fixed_seeds` in `crates/ltr-p2p/src/seeds.rs` and commit; the release (step 6) ships them.
+Compiled-in addresses cannot move without a release, so give the seeds addresses they keep (a reserved IP), and run
+this again, with a new release, if a seed moves. DNSSEC on the domain ("Accounts and DNS") protects the names.
+Check: `cargo test -p ltr-p2p seeds` passes (each entry is a public address on the network's P2P port); after step 7, a
+fresh node with its DNS seed lookups failing still connects (`lataris-cli --network main getpeerinfo`).
+
+### 5. The launch block: the genesis ceremony (the first step of main's launch)
+Steps 0 to 4 are preparation and may take days; from here on, go without pausing. Main's genesis is made now, with a
+headline quoting the latest Bitcoin block, so nobody could have mined after it in advance (docs/GENESIS.md):
+```sh
+scripts/genesis_ceremony.sh --launch now --dry-run    # the headline it would use; changes nothing
+scripts/genesis_ceremony.sh --launch now              # reads the latest Bitcoin block from two independent sources,
+                                                      # then builds main's genesis and writes it
+```
+It writes main's genesis into the code (`MAIN_GENESIS_PROVISIONAL` becomes false), SPEC §6.1, the vectors, the
+website's facts and `contrib/genesis/main-result.json`, then prints the new hash and the checklist: check, commit,
+release build, sign, deploy. Run the checks it names, commit, and push the commit with the release's `v<version>` tag
+at once: step 6 builds from that tag. If a source cannot be read, name another with `--btc-source` (docs/GENESIS.md).
+Check: `scripts/genesis_ceremony.sh --verify contrib/genesis/main-result.json` passes on a second machine;
+`scripts/heavy.sh cargo test -p ltr-consensus genesis` passes.
+
+### 6. The release: build, sign, publish
 Docs/RELEASE.md has the details; the order is:
 ```sh
 scripts/release.sh --in-image                  # the server tarball, the web builds (web/wallet is main's browser wallet,
@@ -123,10 +153,11 @@ scripts/release.sh --verify dist               # two distinct signatures require
 scripts/publish_release.sh --create            # a draft on GitHub; read it, then publish it
 ```
 Check: `scripts/release.sh --verify dist` passes; the draft release on GitHub lists the files. Two things go into
-**a later release** and so want this step again: the fixed seeds (step 7) and SwapLock's address (step 9); run steps
-5–6 with the first release, then upgrade with the next (`provision.sh --release` again; "Upgrades").
+**a later release** and so want this step again: SwapLock's address (step 10), and main's minimum chain work (step 8,
+"The first release after launch"); run steps 7–8 with the first release, then upgrade with the next
+(`provision.sh --release` again; "Upgrades").
 
-### 5. Render, then provision, in this order
+### 7. Render, then provision, in this order
 On your machine, in a checkout of the commit being released:
 ```sh
 contrib/deploy/render.sh --env contrib/deploy/site.env --out contrib/deploy/out-main
@@ -142,7 +173,7 @@ closes). Order matters: **main on every server first** (it sets the server up: p
 | Order | Server | Main | Then the testnet |
 |---|---|---|---|
 | 1 | seed1, seed2, seed3 | `provision.sh --rendered out-main/seedN --release R --metrics-password-file PW` | `provision.sh --rendered out-testnet/seedN --release R` |
-| 2 | explorer | `… out-main/explorer …` | `… out-testnet/explorer …` (its faucet words and the maker's: step 8) |
+| 2 | explorer | `… out-main/explorer …` | `… out-testnet/explorer …` (its faucet words and the maker's: step 9) |
 | 3 | pool | `… out-main/pool …` | `… out-testnet/pool …` |
 | 4 | website | `… out-main/website …` (status last: it scrapes the others) | nothing |
 
@@ -150,16 +181,16 @@ closes). Order matters: **main on every server first** (it sets the server up: p
 again after the fix: `provision.sh` brings a server to the rendered state, and never overwrites words not yet taken
 offline. What `provision.sh` does, in order, is under "Deploying, in order".
 Check, per server: `systemctl status lataris-node caddy sshguard` (`lataris-testnet-node` beside it for the
-testnet); `lataris-cli --network main getblockcount` answers `0` and `getblockhash 0` is
-`83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06` (`--network devnet` for the testnet, its own genesis);
+testnet); `lataris-cli --network main getblockcount` answers `0` and `getblockhash 0` is the hash in
+`contrib/genesis/main-result.json`, the ceremony's (`--network devnet` for the testnet, its own genesis);
 `nc -vz seed1.lataris.com 47333` and `47433` connect; `curl -sI https://explorer.lataris.com` and
 `https://testnet-explorer.lataris.com` answer with HSTS; `https://wallet.lataris.com/` and
 `https://testnet-wallet.lataris.com/` load. With `contrib/deploy/check.sh` passing before you started (static
 checks of everything rendered), and the staging rehearsals below passing, a failure here is the servers' or the DNS's.
 
-### 6. First blocks on main (mining from genesis)
-Main's genesis is fixed in code (docs/LAUNCH.md); no node accepts a main block before 2026-12-14T22:00:01Z (block 1
-must come after the genesis time, 2026-12-15T00:00:00Z, and at most two hours ahead of a node's clock), and the first
+### 8. First blocks on main (mining from genesis)
+Main's genesis is the ceremony's (step 5); no node accepts a main block more than two hours before its time (block 1
+must come after the genesis time and at most two hours ahead of a node's clock), and the first
 4,320 blocks pay no subsidy, so the first hours are for the stale-rate and the network, not for coins. Mine from a
 machine that holds main's wallet address (create it with the desktop app or `ltr-wallet-cli`), against a main node
 (a seed's own is fine, over SSH, or any synced main node):
@@ -173,20 +204,13 @@ correct. Check: `lataris-cli --network main getblockcount` rises on every seed a
 `https://explorer.lataris.com/api/health` says `"ok": true` with the same height; the pool's `https://pool.lataris.com/stats`
 counts shares; the status page lists every service up.
 
-### 7. Fixed seeds from the servers' addresses
-Once the seed servers' addresses are stable and the DNS names point at them, print the fixed seeds for the release:
-```sh
-contrib/deploy/fixed-seeds.sh --network main --env contrib/deploy/site.env       # the match arm for Network::Main
-contrib/deploy/fixed-seeds.sh --network testnet --env contrib/deploy/site.testnet.env
-```
-Paste both arms into `fixed_seeds` in `crates/ltr-p2p/src/seeds.rs` (its test holds each entry to a public address on
-the network's P2P port), commit, build, sign and publish a new release (step 4), then upgrade every server
-(`provision.sh --release R2`, same order as step 5). Compiled-in addresses cannot move without a release, so do this
-only when the servers will keep their addresses; run it again if a seed moves.
-Check: `cargo test -p ltr-p2p seeds` passes (each entry is a public address on the network's P2P port); a fresh node of
-the new release, with its DNS seed lookups failing, still connects (`lataris-cli --network main getpeerinfo`).
+**The first release after launch** raises main's `minimum_chain_work` (`crates/ltr-consensus/src/params.rs`,
+[P2P-19]; 0 at launch, when the chain has no work) to the `chainwork` of a block a day or more below the tip
+(`lataris-cli --network main getblockheader <hash>`, the same on two nodes you run), and its test with it. Until then
+a fresh node can be fed a low-work chain above its own tip (docs/KNOWN_ISSUES.md). docs/LAUNCH.md lists it in the
+launch checklist.
 
-### 8. The testnet's faucet and the demo swap maker
+### 9. The testnet's faucet and the demo swap maker
 `provision.sh` on the explorer server created two wallets and left two files only root can read: the faucet's 24 words
 (`/root/lataris-testnet-faucet-recovery.json`) and the demo maker's inventory words
 (`/root/lataris-testnet-maker-recovery.json`; they derive its Bitcoin and its Ethereum keys). Take each **offline**
@@ -198,16 +222,16 @@ lataris-testnet-take-faucet-words /root/lataris-testnet-maker-recovery.json  # t
 (On servers of their own, without `-testnet`.) The demo maker also needs coins: Bitcoin signet coins at the maker's
 signet wallet (`bitcoin-cli -conf=/etc/lataris-testnet/bitcoin.conf -datadir=/var/lib/lataris-testnet-bitcoind getnewaddress`,
 from a signet faucet) and testnet LTR at its first receive address (the faucet, or mining to it); for the Ethereum pairs
-(after step 9) Sepolia ETH and Circle's Sepolia USDC at the address `ltr-maker eth-address` printed during provisioning.
+(after step 10) Sepolia ETH and Circle's Sepolia USDC at the address `ltr-maker eth-address` printed during provisioning.
 It quotes only once both its nodes are synced (the signet node needs hours the first time).
 **The maker list.** Provisioning also wrote `/root/lataris-testnet-maker-entry.json`: the maker's entry
 (name, URL, identity key hash, pairs). Copy it into `contrib/makers/devnet.json` (`"makers": [ … ]`), commit, and
-release again (step 4): the wallets read the list built into the release. docs/MAKER.md, "The maker list", has the
+release again (step 6): the wallets read the list built into the release. docs/MAKER.md, "The maker list", has the
 signing step for the signed copy.
 Check: `curl -s https://testnet-maker.lataris.com/v1/info` names the maker and its pairs; `curl -s -H 'Content-Type: application/json' --data '{"direction":"sell_ltr_for_btc","amount_c1":100000000}' https://testnet-maker.lataris.com/v1/quote` returns signed terms;
 `https://faucet.lataris.com/` pays a claim.
 
-### 9. SwapLock (the Ethereum side of the swaps)
+### 10. SwapLock (the Ethereum side of the swaps)
 Deploying costs a little Sepolia ETH for gas and needs Foundry; the key is given to `forge`, never written anywhere
 (`contracts/evm/README.md`, "Deploying"):
 ```sh
@@ -221,13 +245,13 @@ It prints `chain_id`, `contract`, `code_hash` and `from_block`. Check the code o
    hash, which `contracts/evm/test/DeploySwapLock.t.sol` checks: other caps need that changed too).
 2. `contrib/deploy/site.testnet.env`: `MAKER_SWAPLOCK_ADDRESS`, `MAKER_SWAPLOCK_FROM_BLOCK` (and `MAKER_SWAPLOCK_CODE_HASH`,
    which `check.sh` holds equal to `release.rs`'s).
-3. Build, sign and publish the release (step 4), render the testnet again and provision the explorer server again
+3. Build, sign and publish the release (step 6), render the testnet again and provision the explorer server again
    (`out-testnet/explorer`, the new release): the maker now trades ETH and USDC.
 Check: `curl -s https://testnet-maker.lataris.com/v1/evm/info` lists the Ethereum pairs; the desktop wallet shows them.
 Main's SwapLock is a separate deployment with caps you choose (no defaults); it has no pin yet, and no kit setting
 (there is no demo maker on main).
 
-### 10. After every change
+### 11. After every change
 `contrib/deploy/check.sh` (static checks of everything the kit renders, with Docker), then the rehearsals ("Staging"):
 `contrib/deploy/staging/staging.sh up` and `scripts/staging_smoke.sh` for the testnet's code paths on regtest, and
 `staging.sh --main up` and `scripts/staging_smoke.sh --network main` for main's real parameters. The lists of "Checks
@@ -306,8 +330,8 @@ at start when such a name does not resolve; systemd then restarts it every 5 sec
 (300 s) helps while deploying. The three seed names are the DNS seeds compiled into latarisd for main and the
 testnet (`crates/ltr-p2p/src/seeds.rs`): every node of either network looks them up when it knows few peers and
 dials its own network's port (main 47333, testnet 47433), so each must point at a seed that is up, or at
-nothing. `contrib/deploy/fixed-seeds.sh --network main` (or `testnet`) prints the fixed seeds for a release from
-them. The web wallet's name is `WALLET_HOST` (left out: `wallet.<DOMAIN>` on main, `testnet-wallet.<DOMAIN>` on the
+nothing. `contrib/deploy/fixed-seeds.sh --network main` (or `testnet`) prints the fixed seeds from them, which go
+into the release before it is built (the runbook, step 4), so a fresh node does not depend on DNS alone. The web wallet's name is `WALLET_HOST` (left out: `wallet.<DOMAIN>` on main, `testnet-wallet.<DOMAIN>` on the
 testnet): Caddy serves the wallet's page and, on the same origin, the wallet service (`/api/wallet/v1/…`) and the
 region hint (`/api/region`) from the explorer machine.
 
@@ -497,7 +521,7 @@ http://127.0.0.1:9090/targets (every target up) and http://127.0.0.1:9090/alerts
 ### 6. The pool
 ```sh
 curl -s https://pool.lataris.com/stats                   # "job" set once the node gave a template
-ltr-miner --network devnet --pool pool.lataris.com:47450 --user <your tlt1 address> --shares 3   # from anywhere
+ltr-miner --network devnet --pool testnet-pool.lataris.com:47450 --user <your tlt1 address> --shares 3   # from anywhere
 ```
 **The pool protocol has no TLS and no passwords (docs/POOL.md §10).** Anyone can submit shares for any
 address (they still do the work), and someone on the path can read or change jobs; a changed job shows as

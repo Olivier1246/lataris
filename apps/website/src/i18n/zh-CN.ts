@@ -194,6 +194,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "开始使用主网",
   "home.join.text": "主网于 {date} 启动，创世区块已固定在代码中。下载默认加入主网的桌面应用，或在浏览器中打开你的钱包。每个币都通过挖矿产生。",
+  "home.join.provisional": "主网从其创世区块开始，该区块在启动时发布。下载默认加入主网的桌面应用，或在浏览器中打开你的钱包。每个币都通过挖矿产生。",
   "home.join.link": "下载应用",
   "home.join.testnet": "若要先试用 Lataris，请使用[测试网](/testnet)：这是一个币没有价值的独立网络。",
 
@@ -417,6 +418,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "没有创始人奖励，没有代币出售，没有任何形式的分配。每一枚币都是挖出来的，coinbase 规则只允许补贴加手续费。",
   "monetary.premine.li3": "没有管理员密钥、警报密钥或终止开关，也没有可远程更改的检查点。",
   "monetary.premine.p1": "主网的创世区块已固定在代码中，不会被挖出，并载有其启动时间 {date}。节点仅从该时间前两小时起接受主网区块。",
+  "monetary.premine.provisional": "主网的创世区块不会被挖出，并在启动时连同其启动时间一并发布。节点仅从该时间前两小时起接受主网区块。",
   "monetary.premine.more": "启动原则",
 
   "monetary.other.title": "其他网络",
@@ -986,6 +988,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "faq.ltr.a": "通过挖矿或兑换获取。你可以在自己的电脑处理器上[挖矿](/mining)，单独挖矿或通过矿池挖矿。也可以在桌面应用中将 Bitcoin、Ether 或 USDC 兑换为 LTR：见[兑换](/wallets#swaps)。该项目不出售 LTR，也没有预挖、代币销售或分配：每个币都通过挖矿产生。",
   "faq.live.q": "主网何时启动？",
   "faq.live.a": "主网于 {date} 启动。其创世区块已固定在代码中并包含该时间，节点只接受启动时间前两小时起的主网区块。最初的 {blocks} 个区块不支付补贴，因此启动时无需争抢难度奖励。见[挖矿](/mining#launch)。",
+  "faq.live.provisional": "主网从其创世区块开始，该区块在启动时发布，节点只接受其时间前两小时起的主网区块。最初的 {blocks} 个区块不支付补贴，因此启动时无需争抢难度奖励。见[挖矿](/mining#launch)。",
   "faq.genesis.q": "什么是主网的创世区块？",
   "faq.genesis.a": "它是第一个区块，已固定在代码和规范中。其时间为 {date}，并包含消息“{message}”。它唯一的输出是一个无法花费的数据载体，因此没有人持有未经挖矿产生的币。其哈希为 `{hash}`。主网上的节点会用 `{command}` 打印该区块，任何人都可以重建该区块并进行比较。",
   "faq.networks.q": "主网和测试网有什么区别？",

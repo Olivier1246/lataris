@@ -55,7 +55,8 @@ RPC_PORT=47532
 POOL_PORT=47550
 outdir=out
 main_flag=()
-GENESIS_MAIN=83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06
+# Main's genesis hash as the node pins it: the genesis ceremony's result (docs/GENESIS.md).
+GENESIS_MAIN="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["hash"])' "$repo/contrib/genesis/main-result.json")"
 BURN=rlt1p35whm2hymh3z099rjy864adhrz3hafujtzydnucednl9p4pnalds4lkcst
 only=""
 while [ $# -gt 0 ]; do

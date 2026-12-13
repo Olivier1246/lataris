@@ -17,21 +17,37 @@ const qas = (x: I18n): Qa[] => [
   { id: "what", q: x.t("faq.what.q"), a: <p>{x.rich("faq.what.a")}</p> },
   { id: "get", q: x.t("faq.get.q"), a: <p>{x.rich("faq.get.a")}</p> },
   { id: "ltr", q: x.t("faq.ltr.q"), a: <p>{x.rich("faq.ltr.a")}</p> },
-  { id: "live", q: x.t("faq.live.q"), a: <p>{x.rich("faq.live.a", { date: x.date(net("main").genesisTime), blocks: x.n(MAIN.launchFreeBlocks) })}</p> },
   {
-    id: "genesis",
-    q: x.t("faq.genesis.q"),
+    id: "live",
+    q: x.t("faq.live.q"),
     a: (
       <p>
-        {x.rich("faq.genesis.a", {
-          date: x.date(MAIN_GENESIS.time),
-          message: MAIN_GENESIS.message,
-          hash: MAIN_GENESIS.hash,
-          command: MAIN_GENESIS.command,
-        })}
+        {/* Until the launch ceremony the start time is not known (params.rs MAIN_GENESIS_PROVISIONAL). */}
+        {MAIN_GENESIS.provisional
+          ? x.rich("faq.live.provisional", { blocks: x.n(MAIN.launchFreeBlocks) })
+          : x.rich("faq.live.a", { date: x.date(net("main").genesisTime), blocks: x.n(MAIN.launchFreeBlocks) })}
       </p>
     ),
   },
+  // The genesis block's time, message and hash are the ceremony's: no answer shows them before it.
+  ...(MAIN_GENESIS.provisional
+    ? []
+    : [
+        {
+          id: "genesis",
+          q: x.t("faq.genesis.q"),
+          a: (
+            <p>
+              {x.rich("faq.genesis.a", {
+                date: x.date(MAIN_GENESIS.time),
+                message: MAIN_GENESIS.message,
+                hash: MAIN_GENESIS.hash,
+                command: MAIN_GENESIS.command,
+              })}
+            </p>
+          ),
+        },
+      ]),
   { id: "networks", q: x.t("faq.networks.q"), a: <p>{x.rich("faq.networks.a", { main: net("main").hrp, testnet: net("devnet").hrp })}</p> },
   { id: "quantum", q: x.t("faq.quantum.q"), a: <p>{x.rich("faq.quantum.a")}</p> },
   { id: "mine", q: x.t("faq.mine.q"), a: <p>{x.rich("faq.mine.a")}</p> },

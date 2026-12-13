@@ -132,7 +132,7 @@ fn send_refund(
             } else {
                 let rate = engine
                     .btc
-                    .fee_estimate(REFUND_TARGET)
+                    .deadline_fee_estimate(REFUND_TARGET)
                     .max(FeeRate::MIN_RELAY);
                 btc_refund_at(engine, rec, terms, outpoint, value, rate)?
             }
@@ -181,7 +181,7 @@ fn bump(
         }
         let rate = engine
             .btc
-            .fee_estimate(1)
+            .deadline_fee_estimate(1)
             .max(FeeRate::MIN_RELAY)
             .scaled(2, 1)
             .unwrap_or(FeeRate::MIN_RELAY);

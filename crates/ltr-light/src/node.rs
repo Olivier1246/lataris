@@ -68,7 +68,9 @@ impl LightNode {
     }
 
     /// A node over `light` whose fee rate is `fees`'s (the wallet service's), not the relay floor.
+    /// The services are asked at once, in the background, so the first payment finds an answer.
     pub fn with_fees(light: Arc<Light>, fees: FeeOracle) -> Self {
+        fees.refresh();
         Self::make(light, Some(fees))
     }
 
@@ -307,7 +309,8 @@ mod tests {
             fetch,
             FeePolicy::default(),
         );
-        let node = LightNode::with_fees(Arc::clone(&light), fees);
+        let node = LightNode::with_fees(Arc::clone(&light), fees.clone());
+        assert!(fees.wait_idle(Duration::from_secs(10)));
         assert_eq!(node.fee_rate(1), Some(40));
         assert_eq!(node.fee_rate(6), Some(25));
         assert_eq!(node.fee_rate(144), Some(3));
@@ -324,7 +327,8 @@ mod tests {
             fetch,
             FeePolicy::default(),
         );
-        let node = LightNode::with_fees(offline(dir.path()), fees);
+        let node = LightNode::with_fees(offline(dir.path()), fees.clone());
+        assert!(fees.wait_idle(Duration::from_secs(10)));
         assert_eq!(
             node.fee_rate(6),
             Some(POLICY_MIN_FEE_RATE * crate::fees::DEFAULT_MULTIPLIER)

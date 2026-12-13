@@ -151,7 +151,10 @@ fn init(c: &Config, words_file: Option<&Path>) -> Result<()> {
     std::fs::write(&c.seed_file, sealed).map_err(|e| SwapError::Config(e.to_string()))?;
     if let Some(w) = words_file {
         ltr_wallet::perms::create_private_file(w).map_err(|e| SwapError::Config(e.to_string()))?;
-        let body = format!("{{\"mnemonic\": \"{}\", \"passphrase\": \"\"}}\n", m.phrase());
+        let body = format!(
+            "{{\"mnemonic\": \"{}\", \"passphrase\": \"\"}}\n",
+            m.phrase()
+        );
         std::fs::write(w, body).map_err(|e| SwapError::Config(e.to_string()))?;
     }
     println!(

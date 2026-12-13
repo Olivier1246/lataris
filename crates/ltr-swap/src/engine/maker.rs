@@ -414,7 +414,7 @@ impl Engine {
             LockOutPoint::Bitcoin { outpoint } => {
                 let rate = self
                     .btc
-                    .fee_estimate(1)
+                    .deadline_fee_estimate(1)
                     .max(FeeRate::MIN_RELAY)
                     .scaled(3, 2)
                     .unwrap_or(FeeRate::MIN_RELAY);

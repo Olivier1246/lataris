@@ -194,6 +194,7 @@ export const tr: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "Ana ağa başlayın",
   "home.join.text": "Ana ağ {date} tarihinde, kodda sabitlenmiş bir genesis bloğuyla başlar. Varsayılan olarak ağa katılan masaüstü uygulamasını indirin ya da cüzdanınızı tarayıcıda açın. Her coin madencilikle üretilir.",
+  "home.join.provisional": "Ana ağ, lansmanda yayımlanan genesis bloğuyla başlar. Varsayılan olarak ağa katılan masaüstü uygulamasını indirin ya da cüzdanınızı tarayıcıda açın. Her coin madencilikle üretilir.",
   "home.join.link": "Uygulamayı indirin",
   "home.join.testnet": "Önce Lataris ile deneme yapmak için, coinlerinin hiçbir değeri olmayan ayrı bir ağ olan [Test ağına](/testnet) katılın.",
 
@@ -417,6 +418,7 @@ export const tr: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "Kurucu ödülü yok, token satışı yok, hiçbir türde tahsis yok. Her coin madencilikle üretilir ve coinbase kuralı yalnızca blok sübvansiyonuna ve ücretlere izin verir.",
   "monetary.premine.li3": "Yönetici anahtarı, uyarı anahtarı veya acil durdurma anahtarı yok; uzaktan değiştirilebilen kontrol noktaları da yok.",
   "monetary.premine.p1": "Ana ağın genesis bloğu kodda sabitlenmiştir, kazılmaz ve başlangıç zamanı olan {date} bilgisini taşır. Düğümler ana ağ bloklarını yalnızca bu zamandan iki saat öncesinden itibaren kabul eder.",
+  "monetary.premine.provisional": "Ana ağın genesis bloğu kazılmaz ve başlangıç zamanı ile birlikte lansmanda yayımlanır. Düğümler ana ağ bloklarını yalnızca bu zamandan iki saat öncesinden itibaren kabul eder.",
   "monetary.premine.more": "Başlangıç ilkeleri",
 
   "monetary.other.title": "Diğer ağlar",
@@ -996,6 +998,7 @@ export const tr: Readonly<Record<string, string>> = {
   "faq.ltr.a": "Madencilik yaparak ya da takas ederek. Bilgisayarınızın işlemcisinde tek başınıza veya bir havuz aracılığıyla [madencilik yapın](/mining). Ya da masaüstü uygulamasında Bitcoin, Ether veya USDC ile LTR takas edin: bkz. [Takaslar](/wallets#swaps). Proje LTR satmaz; ön madencilik, token satışı veya tahsis yoktur: her coin madencilikle üretilir.",
   "faq.live.q": "Ana ağ ne zaman başlar?",
   "faq.live.a": "Ana ağ {date} tarihinde başlar. Genesis bloğu kodda sabitlenmiştir ve bu zamanı taşır; düğümler ana blokları bu zamandan iki saat öncesinden itibaren kabul eder. İlk {blocks} blok ödül sübvansiyonu ödemez, bu yüzden başlangıçta zorluk yarışının ödülü yoktur. Bkz. [Madencilik](/mining#launch).",
+  "faq.live.provisional": "Ana ağ, lansmanda yayımlanan genesis bloğuyla başlar ve düğümler ana blokları bu bloğun zamanından iki saat öncesinden itibaren kabul eder. İlk {blocks} blok ödül sübvansiyonu ödemez, bu yüzden başlangıçta zorluk yarışının ödülü yoktur. Bkz. [Madencilik](/mining#launch).",
   "faq.genesis.q": "Ana ağın genesis bloğu nedir?",
   "faq.genesis.a": "İlk bloktur; kodda ve teknik özelliklerde sabitlenmiştir. Zamanı {date} ve “{message}” iletisini taşır. Tek çıktısı harcanamayan bir veri taşıyıcısıdır; dolayısıyla hiç kimse madencilikle üretilmemiş coinleri elinde tutmaz. Hash’i `{hash}` şeklindedir. Ana ağdaki bir düğüm bunu `{command}` ile yazdırır; herkes bloğu yeniden oluşturup karşılaştırabilir.",
   "faq.networks.q": "Ana ağ ile Test ağı arasındaki fark nedir?",

@@ -194,6 +194,7 @@ export const sq: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "Fillo në rrjetin kryesor",
   "home.join.text": "Rrjeti kryesor nis në {date}, nga një bllok gjeneze i fiksuar në kod. Shkarko aplikacionin për kompjuter, i cili i bashkohet atij si parazgjedhje, ose hape portofolin në shfletues. Çdo monedhë minohet.",
+  "home.join.provisional": "Rrjeti kryesor nis nga blloku i tij i gjenezës, i publikuar në nisje. Shkarko aplikacionin për kompjuter, i cili i bashkohet atij si parazgjedhje, ose hape portofolin në shfletues. Çdo monedhë minohet.",
   "home.join.link": "Shkarko aplikacionin",
   "home.join.testnet": "Për ta provuar fillimisht Lataris, përdor [rrjetin provë](/testnet): një rrjet më vete, monedhat e të cilit nuk kanë vlerë.",
 
@@ -417,6 +418,7 @@ export const sq: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "Pa shpërblim themeluesish, pa shitje tokenësh, pa asnjë ndarje të asnjë lloji. Çdo monedhë minohet, dhe rregulli i coinbase lejon vetëm shpërblimin plus tarifat.",
   "monetary.premine.li3": "Pa çelës administratori, pa çelës alarmi ose çelës fikjeje, dhe pa pika kontrolli që ndryshohen nga larg.",
   "monetary.premine.p1": "Blloku i gjenezës i rrjetit kryesor është fiksuar në kod, nuk minohet dhe përmban kohën e nisjes së tij, {date}. Nyjet pranojnë blloqe të rrjetit kryesor vetëm duke filluar dy orë para asaj kohe.",
+  "monetary.premine.provisional": "Blloku i gjenezës i rrjetit kryesor nuk minohet dhe publikohet në lançim me kohën e nisjes së tij. Nyjet pranojnë blloqe të rrjetit kryesor vetëm duke filluar dy orë para asaj kohe.",
   "monetary.premine.more": "Parimet e nisjes",
 
   "monetary.other.title": "Rrjete të tjera",
@@ -996,6 +998,7 @@ export const sq: Readonly<Record<string, string>> = {
   "faq.ltr.a": "Duke e minuar ose duke e marrë përmes shkëmbimit. [Mino](/mining) me procesorin e kompjuterit tënd, vetëm ose përmes një pool-i. Ose shkëmbe Bitcoin, Ether ose USDC me LTR në aplikacionin për kompjuter: shih [Shkëmbimet](/wallets#swaps). Projekti nuk shet LTR dhe nuk ka paraminim, shitje token-ash ose alokim: çdo monedhë minohet.",
   "faq.live.q": "Kur nis rrjeti kryesor?",
   "faq.live.a": "Rrjeti kryesor nis në {date}. Blloku i tij i gjenezës është i fiksuar në kod dhe përmban atë kohë, dhe nyjet pranojnë blloqe të rrjetit kryesor vetëm duke filluar dy orë para saj. Për {blocks} blloqet e para nuk paguhet subvencion, ndaj nuk ka shpërblim për garimin me vështirësinë në fillim. Shih [Minimi](/mining#launch).",
+  "faq.live.provisional": "Rrjeti kryesor nis nga blloku i tij i gjenezës, i publikuar në nisje, dhe nyjet pranojnë blloqe të rrjetit kryesor vetëm duke filluar dy orë para kohës së tij. Për {blocks} blloqet e para nuk paguhet subvencion, ndaj nuk ka shpërblim për garimin me vështirësinë në fillim. Shih [Minimi](/mining#launch).",
   "faq.genesis.q": "Cili është blloku i gjenezës së rrjetit kryesor?",
   "faq.genesis.a": "Është blloku i tij i parë, i fiksuar në kod dhe në specifikim. Koha e tij është {date} dhe përmban mesazhin “{message}”. Dalja e tij e vetme është një bartës të dhënash që nuk mund të shpenzohet, ndaj askush nuk mban monedha që nuk janë minuar. Hash-i i tij është `{hash}`. Një nyje në rrjetin kryesor e shfaq me `{command}`, dhe kushdo mund ta rindërtojë bllokun e ta krahasojë.",
   "faq.networks.q": "Cili është ndryshimi mes rrjetit kryesor dhe rrjetit provë?",

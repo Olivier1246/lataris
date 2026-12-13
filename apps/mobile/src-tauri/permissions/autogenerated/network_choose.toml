@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-network-choose"
+description = "Enables the network_choose command without any pre-configured scope."
+commands.allow = ["network_choose"]
+
+[[permission]]
+identifier = "deny-network-choose"
+description = "Denies the network_choose command without any pre-configured scope."
+commands.deny = ["network_choose"]

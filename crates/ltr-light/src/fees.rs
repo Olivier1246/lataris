@@ -15,8 +15,12 @@
 //! - **No answer** (none reachable, a garbled answer, or none named): `floor × multiplier`
 //!   (10 units/vB by default), with a warning; the services are asked again after
 //!   [`FeePolicy::retry_after`], not on every call.
+//! - **Never waited for** (review F, L2): the services are asked in the background, one refresh
+//!   at a time, each given at most [`FeePolicy::timeout`] (5 s); a caller gets the answer held, or
+//!   the fallback, at once.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -32,6 +36,8 @@ pub const DEFAULT_MULTIPLIER: u64 = 10;
 pub const DEFAULT_FRESH_FOR: Duration = Duration::from_secs(60);
 /// The default [`FeePolicy::retry_after`].
 pub const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(20);
+/// The default [`FeePolicy::timeout`].
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The bounds and timings of a [`FeeOracle`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +52,8 @@ pub struct FeePolicy {
     pub fresh_for: Duration,
     /// How long the fallback is used before the services are asked again.
     pub retry_after: Duration,
+    /// How long the services are given to answer, together; a later answer is not used.
+    pub timeout: Duration,
 }
 
 impl Default for FeePolicy {
@@ -56,6 +64,7 @@ impl Default for FeePolicy {
             multiplier: DEFAULT_MULTIPLIER,
             fresh_for: DEFAULT_FRESH_FOR,
             retry_after: DEFAULT_RETRY_AFTER,
+            timeout: DEFAULT_TIMEOUT,
         }
     }
 }
@@ -145,13 +154,31 @@ impl ServiceFees {
 }
 
 /// The light client's fee rate: the wallet services' answer, within the policy's bounds, kept
-/// for [`FeePolicy::fresh_for`]; `floor × multiplier` while none answers.
+/// for [`FeePolicy::fresh_for`]; `floor × multiplier` while none answers. The services are asked
+/// in the background, never under the lock callers take (review F, L2): one refresh at a time,
+/// each service in parallel, for at most [`FeePolicy::timeout`]. A caller never waits for a
+/// service: it gets the answer held, even one just expired, or the fallback. A clone shares the
+/// answer.
+#[derive(Clone)]
 pub struct FeeOracle {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
     urls: Vec<String>,
     fetch: Fetch,
     policy: FeePolicy,
+    state: Mutex<State>,
+    /// Signalled when a refresh ends.
+    idle: Condvar,
+}
+
+#[derive(Default)]
+struct State {
     /// When the services were last asked, and their bounded answer (none: the fallback).
-    held: Mutex<Option<(Instant, Option<ServiceFees>)>>,
+    held: Option<(Instant, Option<ServiceFees>)>,
+    /// A refresh is in flight.
+    asking: bool,
 }
 
 impl FeeOracle {
@@ -159,16 +186,19 @@ impl FeeOracle {
     /// through `fetch`.
     pub fn new(urls: Vec<String>, fetch: Fetch, policy: FeePolicy) -> Self {
         Self {
-            urls,
-            fetch,
-            policy,
-            held: Mutex::new(None),
+            inner: Arc::new(Inner {
+                urls,
+                fetch,
+                policy,
+                state: Mutex::new(State::default()),
+                idle: Condvar::new(),
+            }),
         }
     }
 
     /// The policy.
-    pub const fn policy(&self) -> &FeePolicy {
-        &self.policy
+    pub fn policy(&self) -> &FeePolicy {
+        &self.inner.policy
     }
 
     /// The rate for confirmation within `target` blocks.
@@ -176,50 +206,136 @@ impl FeeOracle {
         self.rate_at(target, Instant::now())
     }
 
-    /// [`FeeOracle::rate`] at `now`. Held while the services are asked, so callers at the same
-    /// time wait for the one answer rather than ask again.
+    /// [`FeeOracle::rate`] at `now`. When the answer held has expired, a refresh starts in the
+    /// background (unless one is in flight) and the answer held, or the fallback, is used
+    /// meanwhile.
     pub fn rate_at(&self, target: u32, now: Instant) -> u64 {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let fresh = held.as_ref().is_some_and(|(at, fees)| {
-            let keep = if fees.is_some() {
-                self.policy.fresh_for
-            } else {
-                self.policy.retry_after
-            };
-            now.saturating_duration_since(*at) < keep
-        });
-        if !fresh {
-            let fees = self.ask();
-            if fees.is_none() {
-                tracing::warn!(
-                    services = self.urls.len(),
-                    rate = self.policy.fallback(),
-                    "no wallet service gave a fee rate: using the fallback rate"
-                );
+        let fees = {
+            let mut state = self.inner.lock();
+            let fresh = state.held.as_ref().is_some_and(|(at, fees)| {
+                let keep = if fees.is_some() {
+                    self.inner.policy.fresh_for
+                } else {
+                    self.inner.policy.retry_after
+                };
+                now.saturating_duration_since(*at) < keep
+            });
+            if !fresh {
+                self.start(&mut state, now);
             }
-            *held = Some((now, fees));
-        }
-        match held.as_ref().and_then(|(_, f)| *f) {
-            Some(f) => f.for_target(target),
-            None => self.policy.fallback(),
-        }
+            state.held.as_ref().and_then(|(_, f)| *f)
+        };
+        fees.map_or_else(|| self.inner.policy.fallback(), |f| f.for_target(target))
     }
 
-    /// Every service's bounded answer, combined; none if none answered.
+    /// Ask the services now, in the background, unless a refresh is in flight: a host calls it
+    /// at start, so the first payment finds an answer.
+    pub fn refresh(&self) {
+        let mut state = self.inner.lock();
+        self.start(&mut state, Instant::now());
+    }
+
+    /// Wait at most `max` for a refresh in flight to end: whether none is.
+    pub fn wait_idle(&self, max: Duration) -> bool {
+        let state = self.inner.lock();
+        let (state, _) = self
+            .inner
+            .idle
+            .wait_timeout_while(state, max, |s| s.asking)
+            .unwrap_or_else(PoisonError::into_inner);
+        !state.asking
+    }
+
+    /// Start a refresh asked at `now`, under the lock, unless one is in flight.
+    fn start(&self, state: &mut State, now: Instant) {
+        if state.asking {
+            return;
+        }
+        if self.inner.urls.is_empty() {
+            no_answer(0, &self.inner.policy);
+            state.held = Some((now, None));
+            return;
+        }
+        state.asking = true;
+        let inner = Arc::clone(&self.inner);
+        let spawned = std::thread::Builder::new()
+            .name("ltr-fee-rate".into())
+            .spawn(move || inner.refresh(now));
+        if let Err(e) = spawned {
+            tracing::warn!(error = %e, "cannot ask the wallet services for a fee rate");
+            state.asking = false;
+            state.held = Some((now, None));
+        }
+    }
+}
+
+fn no_answer(services: usize, policy: &FeePolicy) {
+    tracing::warn!(
+        services,
+        rate = policy.fallback(),
+        "no wallet service gave a fee rate: using the fallback rate"
+    );
+}
+
+impl Inner {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ask the services and keep their answer as asked at `asked`.
+    fn refresh(&self, asked: Instant) {
+        let fees = self.ask();
+        if fees.is_none() {
+            no_answer(self.urls.len(), &self.policy);
+        }
+        let mut state = self.lock();
+        state.held = Some((asked, fees));
+        state.asking = false;
+        self.idle.notify_all();
+    }
+
+    /// Every service's bounded answer within the timeout, combined; none if none answered. Each
+    /// service is asked on a thread of its own; one answering late finishes alone (within its
+    /// fetch's own timeout), and its answer is dropped.
     fn ask(&self) -> Option<ServiceFees> {
-        self.urls
-            .iter()
-            .filter_map(|base| {
-                let url = format!("{}/fees", base.trim_end_matches('/'));
-                match (self.fetch)(&url).and_then(|b| ServiceFees::parse(&b)) {
-                    Ok(f) => Some(f.bounded(&self.policy)),
-                    Err(e) => {
-                        tracing::debug!(%url, error = %e, "a wallet service gave no fee rate");
-                        None
+        let (tx, rx) = mpsc::channel();
+        for base in &self.urls {
+            let url = format!("{}/fees", base.trim_end_matches('/'));
+            let (fetch, tx, policy) = (Arc::clone(&self.fetch), tx.clone(), self.policy);
+            let asked = std::thread::Builder::new()
+                .name("ltr-fee-rate".into())
+                .spawn(move || {
+                    let answer = match fetch(&url).and_then(|b| ServiceFees::parse(&b)) {
+                        Ok(f) => Some(f.bounded(&policy)),
+                        Err(e) => {
+                            tracing::debug!(%url, error = %e, "a wallet service gave no fee rate");
+                            None
+                        }
+                    };
+                    let _ = tx.send(answer);
+                });
+            if let Err(e) = asked {
+                tracing::debug!(error = %e, "cannot ask a wallet service for a fee rate");
+            }
+        }
+        drop(tx);
+        let deadline = Instant::now() + self.policy.timeout;
+        let mut best: Option<ServiceFees> = None;
+        loop {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(answer) => {
+                    if let Some(f) = answer {
+                        best = Some(best.map_or(f, |b| b.max(f)));
                     }
                 }
-            })
-            .reduce(ServiceFees::max)
+                Err(RecvTimeoutError::Timeout) => {
+                    tracing::debug!("not every wallet service gave a fee rate in time");
+                    break;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        best
     }
 }
 
@@ -239,6 +355,7 @@ mod tests {
             multiplier: 10,
             fresh_for: Duration::from_secs(60),
             retry_after: Duration::from_secs(20),
+            timeout: Duration::from_secs(5),
         }
     }
 
@@ -272,6 +389,16 @@ mod tests {
             fetch,
             policy(),
         )
+    }
+
+    /// The rate for `target` at `now` once the services asked then have answered.
+    fn settled(o: &FeeOracle, target: u32, now: Instant) -> u64 {
+        o.rate_at(target, now);
+        assert!(
+            o.wait_idle(Duration::from_secs(10)),
+            "the services' answers"
+        );
+        o.rate_at(target, now)
     }
 
     #[test]
@@ -308,7 +435,7 @@ mod tests {
         let (fetch, _, asked) = served(|_| Some(answer(1, 9, 5, 3)));
         let o = oracle(&[BASE], fetch);
         let now = Instant::now();
-        assert_eq!(o.rate_at(2, now), 9);
+        assert_eq!(settled(&o, 2, now), 9);
         assert_eq!(o.rate_at(6, now), 5);
         assert_eq!(o.rate_at(144, now), 3);
         assert_eq!(asked.lock().unwrap()[0], format!("{BASE}/fees"));
@@ -318,7 +445,7 @@ mod tests {
     fn a_trailing_slash_of_the_base_is_not_doubled() {
         let (fetch, _, asked) = served(|_| Some(answer(1, 9, 5, 3)));
         let o = oracle(&["https://wallet.example/api/wallet/v1/"], fetch);
-        o.rate(6);
+        settled(&o, 6, Instant::now());
         assert_eq!(asked.lock().unwrap()[0], format!("{BASE}/fees"));
     }
 
@@ -327,6 +454,7 @@ mod tests {
         let (fetch, _, _) = served(|_| Some(answer(500, 100_000, 7_000, 101)));
         let o = oracle(&[BASE], fetch);
         let now = Instant::now();
+        settled(&o, 6, now);
         for target in [1, 6, 144] {
             assert_eq!(o.rate_at(target, now), 100, "target {target}");
         }
@@ -336,12 +464,12 @@ mod tests {
     fn no_rate_goes_below_the_relay_floor() {
         let (fetch, _, _) = served(|_| Some(answer(0, 0, 0, 0)));
         let o = oracle(&[BASE], fetch);
-        assert_eq!(o.rate(6), 1);
+        assert_eq!(settled(&o, 6, Instant::now()), 1);
         // The service's own floor, when higher, is kept to as well.
         let (fetch, _, _) = served(|_| Some(answer(4, 9, 2, 1)));
         let o = oracle(&[BASE], fetch);
         let now = Instant::now();
-        assert_eq!(o.rate_at(6, now), 4);
+        assert_eq!(settled(&o, 6, now), 4);
         assert_eq!(o.rate_at(144, now), 4);
         assert_eq!(o.rate_at(1, now), 9);
     }
@@ -351,10 +479,10 @@ mod tests {
         let (fetch, calls, _) = served(|_| Some(answer(1, 9, 5, 3)));
         let o = oracle(&[BASE], fetch);
         let t0 = Instant::now();
-        assert_eq!(o.rate_at(6, t0), 5);
+        assert_eq!(settled(&o, 6, t0), 5);
         assert_eq!(o.rate_at(2, t0 + Duration::from_secs(59)), 9);
         assert_eq!(calls.load(Ordering::SeqCst), 1, "kept for a minute");
-        o.rate_at(6, t0 + Duration::from_secs(60));
+        settled(&o, 6, t0 + Duration::from_secs(60));
         assert_eq!(calls.load(Ordering::SeqCst), 2, "asked again once expired");
     }
 
@@ -363,10 +491,10 @@ mod tests {
         let (fetch, calls, _) = served(|_| None);
         let o = oracle(&[BASE], fetch);
         let t0 = Instant::now();
-        assert_eq!(o.rate_at(6, t0), 10);
+        assert_eq!(settled(&o, 6, t0), 10);
         assert_eq!(o.rate_at(1, t0 + Duration::from_secs(19)), 10);
         assert_eq!(calls.load(Ordering::SeqCst), 1, "not asked on every call");
-        assert_eq!(o.rate_at(6, t0 + Duration::from_secs(20)), 10);
+        assert_eq!(settled(&o, 6, t0 + Duration::from_secs(20)), 10);
         assert_eq!(
             calls.load(Ordering::SeqCst),
             2,
@@ -382,17 +510,17 @@ mod tests {
             served(move |_| u.load(Ordering::SeqCst).then(|| answer(1, 9, 5, 3)));
         let o = oracle(&[BASE], fetch);
         let t0 = Instant::now();
-        assert_eq!(o.rate_at(6, t0), 10);
+        assert_eq!(settled(&o, 6, t0), 10);
         up.store(true, Ordering::SeqCst);
         assert_eq!(o.rate_at(6, t0 + Duration::from_secs(19)), 10);
-        assert_eq!(o.rate_at(6, t0 + Duration::from_secs(20)), 5);
+        assert_eq!(settled(&o, 6, t0 + Duration::from_secs(20)), 5);
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
     fn a_garbled_answer_counts_as_no_answer() {
         let (fetch, _, _) = served(|_| Some("<html>maintenance</html>".into()));
-        assert_eq!(oracle(&[BASE], fetch).rate(6), 10);
+        assert_eq!(settled(&oracle(&[BASE], fetch), 6, Instant::now()), 10);
     }
 
     #[test]
@@ -424,7 +552,7 @@ mod tests {
         let now = Instant::now();
         // b cannot push the fast rate above the ceiling; c's silence is no fallback while others
         // answer.
-        assert_eq!(o.rate_at(1, now), 100);
+        assert_eq!(settled(&o, 1, now), 100);
         assert_eq!(o.rate_at(6, now), 7);
         assert_eq!(o.rate_at(144, now), 3);
     }
@@ -440,7 +568,7 @@ mod tests {
                 ..policy()
             },
         );
-        assert_eq!(o.rate(6), 100);
+        assert_eq!(settled(&o, 6, Instant::now()), 100);
     }
 
     #[test]
@@ -451,5 +579,95 @@ mod tests {
         assert_eq!(p.multiplier, 10);
         assert_eq!(p.fresh_for, Duration::from_secs(60));
         assert_eq!(p.retry_after, Duration::from_secs(20));
+        assert_eq!(p.timeout, Duration::from_secs(5));
+    }
+
+    /// A fetch that answers `answer(1, 9, 5, 3)` once `release` lets it (at once when `release`
+    /// is dropped), counting its calls.
+    fn held_back() -> (Fetch, Arc<AtomicUsize>, mpsc::Sender<()>) {
+        let (release, wait) = mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let (fetch, calls, _) = served(move |_| {
+            let _ = wait.lock().unwrap().recv_timeout(Duration::from_secs(60));
+            Some(answer(1, 9, 5, 3))
+        });
+        (fetch, calls, release)
+    }
+
+    /// Wait at most 10 s for `calls` to reach `n` (a request is counted on its own thread).
+    fn until_asked(calls: &AtomicUsize, n: usize) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while calls.load(Ordering::SeqCst) < n && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Review F, L2: the services are asked outside the lock, one refresh at a time, and given at
+    /// most the policy's timeout. A slow service holds up no caller: each gets the rate held, or
+    /// the fallback, at once.
+    #[test]
+    fn a_slow_service_holds_up_no_caller() {
+        let (fetch, calls, release) = held_back();
+        let o = Arc::new(FeeOracle::new(
+            vec![BASE.into()],
+            fetch,
+            FeePolicy {
+                timeout: Duration::from_millis(300),
+                ..policy()
+            },
+        ));
+        let t0 = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..4 {
+            let (o, tx) = (Arc::clone(&o), tx.clone());
+            std::thread::spawn(move || tx.send(o.rate_at(6, t0)).unwrap());
+        }
+        for _ in 0..4 {
+            let rate = rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("a caller waited for the service");
+            assert_eq!(rate, 10, "the fallback while nothing is held");
+        }
+        // The timeout ends the refresh: no answer, so the fallback until the retry interval. The
+        // late answer is not used.
+        assert!(o.wait_idle(Duration::from_secs(10)));
+        until_asked(&calls, 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "one request in flight");
+        release.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(o.rate_at(6, t0 + Duration::from_secs(19)), 10);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        // The service quick again: asked after the retry interval, its answer used once in.
+        drop(release);
+        assert_eq!(o.rate_at(6, t0 + Duration::from_secs(20)), 10);
+        assert!(o.wait_idle(Duration::from_secs(10)));
+        assert_eq!(o.rate_at(6, t0 + Duration::from_secs(20)), 5);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// While the services are asked again, the answer held is used, though it has expired.
+    #[test]
+    fn the_answer_held_is_used_while_the_services_are_asked_again() {
+        let (fetch, calls, release) = held_back();
+        let o = oracle(&[BASE], fetch);
+        let t0 = Instant::now();
+        release.send(()).unwrap();
+        assert_eq!(settled(&o, 6, t0), 5);
+        let (tx, rx) = mpsc::channel();
+        let o = Arc::new(o);
+        let o2 = Arc::clone(&o);
+        std::thread::spawn(move || {
+            tx.send(o2.rate_at(1, t0 + Duration::from_secs(61)))
+                .unwrap();
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), 9);
+        until_asked(&calls, 2);
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "asked again, in the background"
+        );
+        drop(release);
+        assert!(o.wait_idle(Duration::from_secs(10)));
     }
 }

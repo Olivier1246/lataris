@@ -235,3 +235,62 @@ fn ethereum_quotes_have_a_limit_across_clients() {
     let e = evm.quote(&req).unwrap_err().to_string();
     assert!(e.contains("too many"), "{e}");
 }
+
+/// An Ethereum-pair quote request through the proxy as `client` (the address Caddy appends to
+/// `X-Forwarded-For`): the HTTP status and body.
+fn evm_quote_as(url: &str, client: &str) -> (u16, String) {
+    use std::io::{Read, Write};
+    let body = r#"{"pair":{"asset":"eth","direction":"sell_ltr"},"amount_c1":"100000000"}"#;
+    let mut s = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap();
+    write!(
+        s,
+        "POST /v1/evm/quote HTTP/1.1\r\nHost: maker\r\nContent-Type: application/json\r\n\
+         X-Forwarded-For: {client}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status = out[9..12].parse().unwrap();
+    (status, out)
+}
+
+/// Review F, L5: one client cannot use up the limit of Ethereum-pair quotes across clients. Each
+/// client (an IPv4 address, or an IPv6 /64) has a limit of its own, counted first: a quote it is
+/// refused does not count against everyone's.
+#[test]
+fn one_client_cannot_use_up_the_ethereum_quotes_of_all() {
+    let k = kit_with(1_000, |c| {
+        c.behind_proxy = true;
+        c.evm_risk.quotes_per_min = 4;
+        c.evm_risk.quotes_per_client_per_min = 2;
+    });
+    // The maker trades no Ethereum pair here, so an admitted quote is refused for that (409),
+    // not as one too many (429).
+    let admitted = |who: &str| {
+        let (status, body) = evm_quote_as(&k.url, who);
+        assert_eq!(status, 409, "{who}: {body}");
+        assert!(body.contains("no Ethereum pairs"), "{body}");
+    };
+    let (a, a2, b, c) = (
+        "2001:db8:1:2::5",
+        "2001:db8:1:2::6",
+        "2001:db8:1:3::5",
+        "192.0.2.7",
+    );
+    admitted(a);
+    admitted(a);
+    for who in [a, a, a, a2] {
+        let (status, body) = evm_quote_as(&k.url, who);
+        assert_eq!(status, 429, "{who}: {body}");
+        assert!(body.contains("too many"), "{body}");
+    }
+    // a's refusals took nothing from the others: two quotes are left across all clients.
+    admitted(b);
+    admitted(c);
+    let (status, body) = evm_quote_as(&k.url, c);
+    assert_eq!(status, 429, "{body}");
+    // The next minute, each client starts again.
+    k.clock.advance(60);
+    admitted(a);
+}

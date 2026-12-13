@@ -670,11 +670,13 @@ wallet>`, and the payments list and the address link open `https://explorer.lata
 
 ### Swaps
 The wallet window's Swap tab (docs/SWAPS.md) needs a way to read Bitcoin: two to eight Esplora servers of
-independent operators. On main the app starts with two Bitcoin main-network servers, `https://mempool.space/api`
-and `https://blockstream.info/api`; on Testnet with two signet servers of the same companies,
-`https://mempool.space/signet/api` and `https://blockstream.info/signet/api`. All four were checked with real
-read-only requests for every kind of request the swap client makes. Regtest starts with none, so a regtest swap
-needs servers of the developer's own.
+independent operators. On main the app starts with three Bitcoin main-network servers, `https://mempool.space/api`,
+`https://blockstream.info/api` and Emzy's `https://mempool.emzy.de/api`; on Testnet with two signet servers of the
+first two companies, `https://mempool.space/signet/api` and `https://blockstream.info/signet/api` (no third
+independent signet server answers every request: Emzy's has no address index). All five were checked with real
+read-only requests for every kind of request the swap client reads. With three the fee median is a real middle;
+with two, a claim or a refund takes the higher estimate, so one operator answering low cannot set its rate (review
+F, L3). Regtest starts with none, so a regtest swap needs servers of the developer's own.
 
 The user can change them: Settings has a "Bitcoin servers for swaps" field (addresses separated by spaces; two to
 eight distinct `https://` addresses, plain `http://` only on this computer; empty turns swaps off) and a "Restore
@@ -692,8 +694,8 @@ Circle's USDC contract, logs over a range, fee history): with three, fees and ga
 operator failing leaves two (review E, M1); regtest starts with none. The pairs also need the pinned `SwapLock`
 deployment: the release's own for the network (`crates/ltr-swap/src/eth/release.rs`; none deployed yet on Sepolia,
 and main has no pin until the owner deploys there), or `"swap_eth_deployment"`, a JSON file of the values
-`contracts/evm/script/DeploySwapLock.s.sol` prints, which must run the code the release pins where there is a pin
-(review E, L5). Until there is one the Swap tab shows ETH and USDC as not open on this network.
+`contracts/evm/script/DeploySwapLock.s.sol` prints, which must run the code the release pins (review E, L5); on a
+public network with no pin (main today) no file is taken (review F, M3). Until there is one the Swap tab shows ETH and USDC as not open on this network.
 
 In `settings.json`, `"swap_esplora"` is the user's own list and always wins: `["https://…", "https://…"]`, or `[]`
 for none. When the key is absent the network's defaults apply (and follow a later version's defaults); "Restore

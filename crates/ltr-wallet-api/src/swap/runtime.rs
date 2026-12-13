@@ -1230,7 +1230,8 @@ impl SwapRuntime {
         Ok(match direction {
             Direction::SellLtrForBtc => Fees {
                 pay: quotes::ltr_funding_vsize().saturating_mul(self.ltr_fee_rate()),
-                get: quotes::btc_claim_fee(live.parts.btc.fee_estimate(CLAIM_TARGET)),
+                // The rate the engine's claim pays (`deadline_fee_estimate`).
+                get: quotes::btc_claim_fee(live.parts.btc.deadline_fee_estimate(CLAIM_TARGET)),
             },
             Direction::SellBtcForLtr => Fees {
                 pay: live

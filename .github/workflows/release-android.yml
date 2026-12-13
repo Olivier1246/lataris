@@ -3,29 +3,40 @@
 # Actions are pinned by commit SHA, the same ones (and the same Node, pnpm, JDK and Android toolchain) as
 # check.yml, which builds the same APKs debug-signed on every push.
 #
-# It runs for a pushed v* tag, or by hand (workflow_dispatch) on a v* tag ("Use workflow from" the tag): the
-# job runs in the GitHub Environment "release", which holds the signing secrets below and admits v* tags
-# only (the same Environment as release-desktop.yml; docs/RELEASE.md, "The desktop installers' signing
-# secrets" lists how it is set up). The secrets are the Environment's, never the repository's, so no other
-# workflow or branch can read them. No cache of target/, of Gradle or of the SDK is restored here: what gets
-# signed is built from scratch, from the tag's own files. The tag must point at a commit on main, and name
-# the version the workspace and the app declare. The tag's own copy of this file runs: the release
-# Environment's reviewers remain the gate for a tag pushed with a changed workflow.
+# It runs for a pushed v* tag, or by hand (workflow_dispatch) on a v* tag ("Use workflow from" the tag), in three
+# jobs, so that no build dependency ever runs where the signing key is (review F, M2):
+#   build  no secrets, no Environment: every third-party piece (pnpm and the web wallet's packages, each crate's
+#          build.rs, the Gradle plugins) runs here. It builds the release APKs unsigned
+#          (build-apk.sh --unsigned) and uploads them as the artifact lataris-android-unsigned.
+#   sign   the GitHub Environment "release", which holds the signing secrets below and admits v* tags only (the
+#          same Environment as release-desktop.yml; docs/RELEASE.md, "The desktop installers' signing secrets"
+#          lists how it is set up). It checks out nothing to build and runs nothing of the build: it downloads
+#          the unsigned APKs, the JDK (setup-java) and Google's build-tools archive (its SHA-256 pinned below),
+#          and only then writes the keystore, runs zipalign and apksigner, deletes the keystore (also when a
+#          step fails), checks each signature's certificate against contrib/android-release-cert.sha256 (the
+#          tag's own copy, which the owner fills) and writes SHA256SUMS.android.
+#   check  no secrets: check-apk.sh in release mode on the signed APKs (not the Android debug key, 16 KB
+#          alignment, permissions, no backup, not debuggable, no smoke override), then the artifact
+#          lataris-android, which exists only when every job passed.
+# The secrets are the Environment's, never the repository's, so no other workflow or branch can read them. No
+# cache of target/, of Gradle or of the SDK is restored: what gets signed is built from scratch, from the tag's
+# own files. The tag must point at a commit on main, and name the version the workspace and the app declare. The
+# tag's own copy of this file runs: the release Environment's reviewers remain the gate for a tag pushed with a
+# changed workflow.
 #
-# Secrets (all four are required: without them the job stops before it builds anything, because a release
+# Secrets (all four are required: without them the sign job stops before it writes anything, because a release
 # APK is never signed with the Android debug key):
 #   ANDROID_KEYSTORE_BASE64    the release keystore (lataris-release.jks), base64 on one line
 #   ANDROID_KEYSTORE_PASSWORD  its store password
 #   ANDROID_KEY_ALIAS          the key's alias (lataris)
 #   ANDROID_KEY_PASSWORD       the key's password
-# GitHub does not allow `secrets` in a step's `if:`, so the job turns "is it set" into environment
-# variables (HAS_*) that the first step tests. The secrets reach only the steps that use them, in their own
-# environment: never $GITHUB_ENV, which every later step would read. The keystore and keystore.properties are
-# written after the tools and packages are installed, right before the build, and deleted after it, also
-# when a step fails; nothing prints them.
+# GitHub does not allow `secrets` in a step's `if:`, so the sign job turns "is it set" into environment
+# variables (HAS_*) that its first steps test. The secrets reach only the steps that use them, in their own
+# environment: never $GITHUB_ENV, which every later step would read; apksigner reads the passwords from the
+# environment (env:), never from its command line. Nothing prints them.
 #
-# The job writes lataris-<version>-arm64.apk and lataris-<version>-x86_64.apk with SHA256SUMS.android over
-# them, in one artifact, lataris-android. A maintainer downloads it into the release directory beside what
+# The artifact lataris-android holds lataris-<version>-arm64.apk and lataris-<version>-x86_64.apk with
+# SHA256SUMS.android over them. A maintainer downloads it into the release directory beside what
 # scripts/release.sh wrote, signs SHA256SUMS.android offline (docs/RELEASE.md, "Signing"), and
 # scripts/publish_release.sh uploads it with the rest; release.sh --verify checks it.
 name: release-android
@@ -55,34 +66,22 @@ env:
   ANDROID_PLATFORM: android-37.0
   ANDROID_BUILD_TOOLS: 36.0.0
   ANDROID_NDK_VERSION: 27.1.12297006
+  # The sign job's zipalign and apksigner: build-tools 36.0.0 for Linux as Google's SDK index lists it
+  # (repository2-3.xml, SHA-1 b0b6376977657e8ad9b969bacf4093601da2c6fb), unpacked to android-16/.
+  ANDROID_BUILD_TOOLS_ZIP: build-tools_r36_linux.zip
+  ANDROID_BUILD_TOOLS_ZIP_SHA256: 5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b
 
 jobs:
-  apks:
-    name: signed release APKs (arm64, x86_64) and SHA256SUMS.android
+  build:
+    name: unsigned release APKs (arm64, x86_64), built without any secret
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    environment: release
-    env:
-      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-      HAS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-      HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
-      HAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
-      GRADLE_ANDROID: apps/mobile/src-tauri/gen/android
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: a v* tag only (the signing key is for releases)
+      - name: a v* tag only
         run: |
           case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "not a v* tag: $GITHUB_REF" >&2; exit 1 ;; esac
-      - name: the signing secrets are set (a release APK is never signed with the debug key)
-        run: |
-          missing=""
-          [ "$HAS_KEYSTORE" = true ] || missing+=" ANDROID_KEYSTORE_BASE64"
-          [ "$HAS_KEYSTORE_PASSWORD" = true ] || missing+=" ANDROID_KEYSTORE_PASSWORD"
-          [ "$HAS_KEY_ALIAS" = true ] || missing+=" ANDROID_KEY_ALIAS"
-          [ "$HAS_KEY_PASSWORD" = true ] || missing+=" ANDROID_KEY_PASSWORD"
-          if [ -n "$missing" ]; then
-            echo "the release Environment lacks:$missing (docs/ANDROID.md, \"Release signing\"); nothing was built" >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -91,6 +90,7 @@ jobs:
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF ($GITHUB_SHA) is not on main" >&2; exit 1; }
       - name: the tag names the version the workspace and the app declare
+        id: version
         run: |
           set -eu
           version="${GITHUB_REF_NAME#v}"
@@ -98,7 +98,7 @@ jobs:
           app="$(sed -n 's/^  "version": "\(.*\)",/\1/p' apps/mobile/src-tauri/tauri.conf.json | head -1)"
           [ "$version" = "$workspace" ] && [ "$version" = "$app" ] ||
             { echo "tag $GITHUB_REF_NAME, Cargo.toml $workspace, apps/mobile tauri.conf.json $app: they must agree" >&2; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Tauri's Linux build dependencies (the app's host build)
         run: |
           sudo apt-get update
@@ -147,8 +147,87 @@ jobs:
           pnpm --version
           pnpm install --frozen-lockfile
           pnpm -r --filter "./packages/*" --if-present run build
-      # The keystore is written here, after every tool and package is installed, and only for the build.
-      - name: the release keystore (ANDROID_KEYSTORE_BASE64) and keystore.properties
+      - name: APKs - arm64 and x86_64, unsigned (apps/mobile/scripts/build-apk.sh --unsigned)
+        run: scripts/heavy.sh apps/mobile/scripts/build-apk.sh --unsigned
+      - name: lataris-<version>-<abi>-unsigned.apk
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          out="$RUNNER_TEMP/unsigned"
+          mkdir -p "$out"
+          for abi in arm64 x86_64; do
+            cp "apps/mobile/out/lataris-$abi-unsigned.apk" "$out/lataris-$VERSION-$abi-unsigned.apk"
+          done
+          ls -l "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lataris-android-unsigned
+          path: ${{ runner.temp }}/unsigned/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: zipalign and apksigner with the release key, nothing else
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    env:
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      HAS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+      HAS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+      HAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: a v* tag only (the signing key is for releases)
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "not a v* tag: $GITHUB_REF" >&2; exit 1 ;; esac
+      - name: the signing secrets are set (a release APK is never signed with the debug key)
+        run: |
+          missing=""
+          [ "$HAS_KEYSTORE" = true ] || missing+=" ANDROID_KEYSTORE_BASE64"
+          [ "$HAS_KEYSTORE_PASSWORD" = true ] || missing+=" ANDROID_KEYSTORE_PASSWORD"
+          [ "$HAS_KEY_ALIAS" = true ] || missing+=" ANDROID_KEY_ALIAS"
+          [ "$HAS_KEY_PASSWORD" = true ] || missing+=" ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "the release Environment lacks:$missing (docs/ANDROID.md, \"Release signing\"); nothing was signed" >&2
+            exit 1
+          fi
+      # The one file of the tag this job reads: the certificate the signatures must carry. No code is checked out.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: contrib/android-release-cert.sha256
+          sparse-checkout-cone-mode: false
+      - name: the expected certificate SHA-256 (contrib/android-release-cert.sha256)
+        run: |
+          set -eu
+          expected="$(grep -v '^#' contrib/android-release-cert.sha256 | tr -d ' \t\r' | grep . || true)"
+          case "$expected" in
+            *[!0-9a-f]* | "") echo "contrib/android-release-cert.sha256 holds no certificate digest yet (docs/ANDROID.md, \"Release signing\", step 2): nothing was signed" >&2; exit 1 ;;
+          esac
+          [ "${#expected}" = 64 ] || { echo "contrib/android-release-cert.sha256: one SHA-256, 64 lowercase hex digits" >&2; exit 1; }
+          echo "EXPECTED_CERT_SHA256=$expected" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.ANDROID_JAVA_VERSION }}
+      - name: zipalign and apksigner - Google's build-tools archive, SHA-256 checked
+        run: |
+          set -eu
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/build-tools.zip" "https://dl.google.com/android/repository/$ANDROID_BUILD_TOOLS_ZIP"
+          echo "$ANDROID_BUILD_TOOLS_ZIP_SHA256  $RUNNER_TEMP/build-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/build-tools.zip" -d "$RUNNER_TEMP/build-tools"
+          bt="$RUNNER_TEMP/build-tools/android-16"
+          "$bt/apksigner" --version
+          echo "$bt" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lataris-android-unsigned
+          path: ${{ runner.temp }}/unsigned
+      # The keystore is written here, after every tool and the APKs are in place, and only for signing.
+      - name: zipalign, then apksigner with the release keystore (ANDROID_KEYSTORE_BASE64)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -162,55 +241,99 @@ jobs:
           # The store opens with that password and holds that alias (keytool reads the password from the environment).
           keytool -list -keystore "$ks" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD > /dev/null ||
             { echo "keytool cannot open the keystore with that alias and store password" >&2; exit 1; }
-          # A Java properties file: a backslash is an escape, so it is doubled; a newline cannot be written.
-          prop() {
-            case "$2" in *$'\n'*) echo "$1 holds a newline" >&2; exit 1 ;; esac
-            printf '%s=%s\n' "$1" "$(printf '%s' "$2" | sed 's/\\/\\\\/g')"
-          }
-          (
-            umask 077
-            {
-              prop storeFile "$ks"
-              prop storePassword "$ANDROID_KEYSTORE_PASSWORD"
-              prop keyAlias "$ANDROID_KEY_ALIAS"
-              prop keyPassword "$ANDROID_KEY_PASSWORD"
-            } > "$GRADLE_ANDROID/keystore.properties"
-          )
-      - name: APKs - arm64 and x86_64, signed with the release key (apps/mobile/scripts/build-apk.sh)
-        run: scripts/heavy.sh apps/mobile/scripts/build-apk.sh
-      - name: delete the keystore and keystore.properties
-        if: always()
-        run: rm -f "$RUNNER_TEMP/lataris-release.jks" "$GRADLE_ANDROID/keystore.properties"
-      # Release mode: no --debug-signed, so check-apk.sh fails an APK signed with the Android debug key, a smoke
-      # override, a debuggable build, a permission beyond the app's own, or a library that is not 16 KB aligned.
-      - name: APK checks (apps/mobile/scripts/check-apk.sh, release mode)
-        run: |
-          set -eu
-          . apps/mobile/scripts/env.sh
-          for abi in arm64 x86_64; do
-            echo "::group::lataris-$abi.apk"
-            apps/mobile/scripts/check-apk.sh "apps/mobile/out/lataris-$abi.apk"
-            echo "::endgroup::"
-          done
-      - name: lataris-<version>-<abi>.apk and SHA256SUMS.android
-        run: |
-          set -eu
-          . apps/mobile/scripts/env.sh
           out="$RUNNER_TEMP/android"
           mkdir -p "$out"
           for abi in arm64 x86_64; do
-            cp "apps/mobile/out/lataris-$abi.apk" "$out/lataris-$VERSION-$abi.apk"
+            # 4-byte zip alignment, uncompressed native libraries on 16 KB pages; signing comes after, never before.
+            zipalign -P 16 -f 4 "$RUNNER_TEMP/unsigned/lataris-$VERSION-$abi-unsigned.apk" "$RUNNER_TEMP/aligned-$abi.apk"
+            apksigner sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$out/lataris-$VERSION-$abi.apk" "$RUNNER_TEMP/aligned-$abi.apk"
           done
-          cd "$out"
+      - name: delete the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/lataris-release.jks"
+      - name: each APK is signed by the release key alone, the certificate contrib/android-release-cert.sha256 names
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/android"
+          for abi in arm64 x86_64; do
+            f="lataris-$VERSION-$abi.apk"
+            certs="$(apksigner verify --print-certs "$f")"
+            digests="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$certs")"
+            [ "$digests" = "$EXPECTED_CERT_SHA256" ] ||
+              { echo "$f: signer certificates $(tr '\n' ' ' <<<"$digests")are not the one contrib/android-release-cert.sha256 names" >&2; exit 1; }
+            zipalign -c -P 16 4 "$f"
+          done
+      - name: SHA256SUMS.android
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/android"
           sha256sum "lataris-$VERSION-arm64.apk" "lataris-$VERSION-x86_64.apk" > SHA256SUMS.android
           [ "$(wc -l < SHA256SUMS.android)" = 2 ] || { echo "expected 2 files (arm64 and x86_64)" >&2; exit 1; }
           {
             echo '```'
             cat SHA256SUMS.android
             echo
-            for f in lataris-*.apk; do echo "$f"; apksigner verify --print-certs "$f" | grep -E 'certificate SHA-256 digest'; done
+            echo "certificate SHA-256 digest: $EXPECTED_CERT_SHA256"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lataris-android-signed
+          path: ${{ runner.temp }}/android/
+          if-no-files-found: error
+          retention-days: 1
+
+  check:
+    name: APK checks on the signed APKs (check-apk.sh, release mode), then the artifact lataris-android
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: a v* tag only
+        run: |
+          case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "not a v* tag: $GITHUB_REF" >&2; exit 1 ;; esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.ANDROID_JAVA_VERSION }}
+      - name: Android SDK - command-line tools (SHA-256 checked), build-tools, NDK (check-apk.sh's aapt2 and llvm-readelf)
+        run: |
+          set -eu
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$HOME/android-sdk/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          ANDROID_HOME="$HOME/android-sdk"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip"
+          echo "$ANDROID_CMDLINE_TOOLS_SHA256  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$RUNNER_TEMP/cmdline-tools"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          mv "$RUNNER_TEMP/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
+          "$sdkmanager" --install "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lataris-android-signed
+          path: ${{ runner.temp }}/android
+      # Release mode: no --debug-signed, so check-apk.sh fails an APK signed with the Android debug key, a smoke
+      # override, a debuggable build, a permission beyond the app's own, or a library that is not 16 KB aligned.
+      - name: APK checks (apps/mobile/scripts/check-apk.sh, release mode)
+        run: |
+          set -eu
+          . apps/mobile/scripts/env.sh
+          (cd "$RUNNER_TEMP/android" && sha256sum -c SHA256SUMS.android)
+          for abi in arm64 x86_64; do
+            echo "::group::lataris-$VERSION-$abi.apk"
+            apps/mobile/scripts/check-apk.sh "$RUNNER_TEMP/android/lataris-$VERSION-$abi.apk"
+            echo "::endgroup::"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lataris-android

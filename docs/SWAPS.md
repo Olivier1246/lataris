@@ -9,7 +9,7 @@ how the code is laid out, how to run it, and what is tested.
 Swaps run in the desktop and Android apps (the browser wallet only links to them), on main as on the testnet.
 The build-time gate that refused main until a legal opinion was recorded (`LTR_SWAP_LEGAL_OPINION_REF`) is
 removed: the owner decided on 2026-12-12 that everything goes live. Main pairs with Bitcoin's and Ethereum's main
-networks; the desktop app starts there with two Bitcoin Esplora APIs (mempool.space and Blockstream) and three
+networks; the desktop app starts there with three Bitcoin Esplora APIs (mempool.space, Blockstream and Emzy's) and three
 Ethereum JSON-RPC operators (Allnodes' PublicNode, Tenderly and dRPC), and the Ethereum pairs stay closed until a
 `SwapLock` deployment exists for main (`crates/ltr-swap/src/eth/release.rs` has no main pin yet), exactly as on the
 testnet (docs/DESKTOP.md, "Swaps").
@@ -97,7 +97,8 @@ bounded by the relay floor and the wallet's cap (docs/LIGHT.md, "Fee rates"; doc
   the engine sends what that address holds (the coins, a refund, unused gas) to the address the user gave at the
   start (`eth_address`). The desktop and Android apps share their testnet defaults, public Sepolia endpoints (a test
   keeps the two lists the same). The release pins each network's `SwapLock` (`ltr_swap::eth::release`: the runtime
-  code hash, and the address once deployed); a `--swap-eth-deployment` file must run the pinned code. No address is
+  code hash, and the address once deployed); a `--swap-eth-deployment` file must run the pinned code, and on a public
+  network with no pin (main, until a release pins its code) every file is refused. No address is
   pinned yet, so the pairs show as not open until the owner deploys `SwapLock` (`contracts/evm/README.md`, "Deploying").
 
 ## Fees of the Lataris side
@@ -172,7 +173,9 @@ credited and withdrawn later, so a revealed `x` never strands a claim.
 ## Chain access
 Bitcoin: the user's own `bitcoind` (`txindex=1`, `blockfilterindex=1`) alone, or at least two independent
 Esplora servers checked against each other (tips within 2 blocks and 30 minutes; locks by Merkle proof and
-header proof of work). Lataris: the local node.
+header proof of work). Fee rates are the median of the servers' estimates: for funding the lower middle one of an
+even count, for a claim, a refund and their bumps the higher (`BtcQuorum::deadline_fee_estimate`), so with two
+servers one answering low cannot price a transaction with a deadline (review F, L3). Lataris: the local node.
 
 Ethereum: at least two independent JSON-RPC operators. Every operator must be on the deployment's chain and
 serve exactly the pinned runtime code. A lock counts when two operators show the identical `Locked` event,

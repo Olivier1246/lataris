@@ -12,6 +12,8 @@ fn main() {
             "biometric_enable",
             "biometric_disable",
             "biometric_unlock",
+            "network_status",
+            "network_choose",
         ]));
     if let Err(e) = tauri_build::try_build(attrs) {
         eprintln!("tauri-build failed: {e:#}");

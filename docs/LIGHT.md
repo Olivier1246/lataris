@@ -131,6 +131,22 @@ after three missed answers it is disconnected. Nothing is decided for the wallet
 chain has at least the network's `minimum_chain_work` (`LightConfig::min_chain_work`), so a client
 cut off from honest peers from the start is not shown a cheap chain.
 
+## The main network
+
+The client runs on main as on the testnet; only the network's parameters differ (`LightConfig::new(Network::Main, dir)`):
+the DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com`, dialled on main's own P2P port (47333)
+with main's magic, so a node of another network is never a peer; no fixed seeds; the launch block as the first header
+(hash `83826e4b…de06`, [GENESIS.md](GENESIS.md)); and main's RandomX key schedule ([POW-2]: a key every 4,096 blocks,
+announced 128 ahead, against the testnet's 2,048 and 64), which the header walk (`SeedTracker`) and the proof-of-work
+check follow. **At launch main has no light checkpoint** (`Params::light_checkpoint` is `None`) **and a minimum chain
+work of 0**: only genesis is trusted, every header above it is checked as above (the window, the last day, samples), a
+chain needs no checkpoint to pass through, `Status::verification` is `Verified` (a release with no checkpoint is never
+stale), and the wallet is shown the chain as soon as it has headers. A release after launch adds a checkpoint from
+main's own chain and raises `minimum_chain_work` to a recent block's work; both are per release, so an old app is
+told to update by `NotVerifiedEnough`, never by a different chain. A header file or filter-header file of one network is
+never opened as another's (its file header carries the network's magic), so the app keeps one folder per network
+(`light/main/`, `light/devnet/`). `crates/ltr-light/tests/main_network.rs` holds these facts as tests.
+
 ## Files
 
 In `LightConfig::dir` (on Android, the app's files directory):
@@ -150,7 +166,7 @@ The Android app runs the wallet service itself (`ltr-walletd`'s `Service`, every
 `ltr-wallet-api`) in-process, with `LightNode` as its node:
 
 ```rust
-let mut cfg = LightConfig::new(Network::Devnet, files_dir.join("light"));
+let mut cfg = LightConfig::new(Network::Main, files_dir.join("light").join("main")); // or Devnet, the testnet
 cfg.scan_start = 0; // or the wallet's birth height
 let light = Arc::new(Light::start(cfg)?);
 let node = LightNode::new(Arc::clone(&light));
@@ -181,7 +197,7 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   header chain (the last 50,000 blocks by hash); `follow_events` sends `block` whenever the tip or
   the scanned height moves.
 - **Confirmations:** `LightNode::payment_state(height)` (`PaymentState::of`) counts a payment from
-  1 confirmation (about a minute on the testnet's 30 s blocks) and calls it confirmed from
+  1 confirmation (about a minute on main, half that on the testnet's 30 s blocks) and calls it confirmed from
   `LightConfig::confirmed_at` (3) on.
 
 **Fee rates** (`src/fees.rs`, `LightNode::with_fees`). The light client sees no mempool, so it asks the wallet
@@ -195,8 +211,11 @@ up to 6: `normal`; beyond: `slow`) and bounded: never below the relay floor (1 u
 used: a rate too low is what endangers a swap's deadlines, and a rate too high is held to the ceiling, so no
 one service can raise fees above it. An answer is kept for 60 s (the service keeps its own for 30 s). When no
 service answers (unreachable, a garbled answer, or none named, as on regtest), the rate is ten times the floor,
-10 units/vB, with a warning in the log, and the services are asked again after 20 s, not on every call. A swap's
-Lataris side takes this rate: the lock's funding and the claim and refund leaf spends
+10 units/vB, with a warning in the log, and the services are asked again after 20 s, not on every call. No caller
+waits for a service: the services are asked in the background (at once from `LightNode::with_fees`, then whenever
+the answer has expired), one refresh at a time, each service in parallel, given 5 s together; meanwhile a caller
+gets the answer held, even one just expired, or the fallback, and an answer later than 5 s is dropped (review F,
+L2). A swap's Lataris side takes this rate: the lock's funding and the claim and refund leaf spends
 (`tests/swap_fees.rs`).
 
 `ltr-light` depends on `ltr-p2p` without its `node` feature: `cargo tree -p ltr-light -e normal`

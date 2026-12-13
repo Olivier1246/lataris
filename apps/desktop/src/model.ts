@@ -86,7 +86,7 @@ export function parseSwapServers(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
 }
 
-/** The servers a network starts with: two main-network servers on main, the signet pair on the testnet, none
+/** The servers a network starts with: three main-network servers on main, the signet pair on the testnet, none
  * on regtest. */
 export function defaultSwapServers(network: Network, d: Defaults): string[] {
   if (network === "main") return d.swap_esplora_main;

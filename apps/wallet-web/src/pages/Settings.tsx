@@ -10,6 +10,7 @@ import { useSession } from "../session";
 import { displayLabel } from "../text";
 import { useWalletInfo } from "../wallet";
 import { BIOMETRIC_QUERY, BiometricSettings } from "./Biometric";
+import { NetworkSettings } from "./NetworkSettings";
 import { checkNewPassword, errorText, NewPassword, Section } from "./common";
 import { WalletLanguageMenu } from "../i18n/language";
 import { t } from "../i18n/t";
@@ -435,6 +436,7 @@ export function SettingsPage() {
             <ChangePassword />
           </Section>
           <BiometricSettings />
+          <NetworkSettings />
           <Section title={t("settings.appearance")}>
             <ThemeSwitch
               legend={t("settings.colour_scheme")}

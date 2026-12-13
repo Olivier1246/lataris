@@ -17,11 +17,20 @@ use crate::config::{EvmRiskConfig, RiskConfig};
 /// Seconds in the daily window.
 const DAY: u64 = 86_400;
 
+/// What a [`RateLimiter`] window counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Counted {
+    /// Every request of the API.
+    Requests,
+    /// Ethereum-pair quotes, each client's and all together (review E, L4; review F, L5).
+    EvmQuotes,
+}
+
 /// Per-client request counts, one-minute windows. A client is an IPv4 address or an IPv6 /64
 /// (one subscriber's network: its addresses are free to the attacker).
 #[derive(Debug, Default)]
 pub struct RateLimiter {
-    windows: HashMap<IpAddr, (u64, u32)>,
+    windows: HashMap<(Counted, IpAddr), (u64, u32)>,
 }
 
 /// The client `ip` counts as: the address itself (IPv4, also when IPv4-mapped), else its /64.
@@ -38,13 +47,18 @@ pub fn client_key(ip: IpAddr) -> IpAddr {
 impl RateLimiter {
     /// Count a request from `ip` at `now`; refused beyond `per_min` in the current minute.
     pub fn allow(&mut self, ip: IpAddr, now: u64, per_min: u32) -> bool {
+        self.allow_counted(Counted::Requests, ip, now, per_min)
+    }
+
+    /// Count one of `what` from `ip` at `now`; refused beyond `per_min` in the current minute.
+    pub fn allow_counted(&mut self, what: Counted, ip: IpAddr, now: u64, per_min: u32) -> bool {
         let ip = client_key(ip);
         let minute = now / 60;
         // Forget old windows so the map stays small.
         if self.windows.len() > 10_000 {
             self.windows.retain(|_, (m, _)| *m == minute);
         }
-        let entry = self.windows.entry(ip).or_insert((minute, 0));
+        let entry = self.windows.entry((what, ip)).or_insert((minute, 0));
         if entry.0 != minute {
             *entry = (minute, 0);
         }
@@ -400,6 +414,7 @@ mod tests {
             daily_cap_usdt: 0,
             eth_gas_reserve: 0,
             quotes_per_min: 120,
+            quotes_per_client_per_min: 6,
         }
     }
 

@@ -311,8 +311,23 @@ impl BtcQuorum {
 
     /// The median of the sources' estimates (the lower middle one of an even count), once at
     /// least `min_sources` give one, else the fallback; never above [`MAX_FEE_RATE`]. A lying
-    /// source moves it no further than an honest source's estimate.
+    /// source moves it no further than an honest source's estimate. For funding: a transaction
+    /// with a deadline takes [`Self::deadline_fee_estimate`].
     pub fn fee_estimate(&self, target_blocks: u16) -> FeeRate {
+        self.estimate_at(target_blocks, |n| n.saturating_sub(1) / 2)
+    }
+
+    /// The rate of a transaction with a deadline (a claim, a refund, and their bumps): the upper
+    /// median of the sources' estimates (the higher middle one of an even count; of two, the
+    /// higher), so one of two sources answering low cannot price it below what it needs (review
+    /// F, L3, as review E, M1 for Ethereum). Of three or more it is a real middle, as
+    /// [`Self::fee_estimate`]'s; the same fallback and ceiling.
+    pub fn deadline_fee_estimate(&self, target_blocks: u16) -> FeeRate {
+        self.estimate_at(target_blocks, |n| n / 2)
+    }
+
+    /// The estimate at index `pick(count)` of the sorted answers.
+    fn estimate_at(&self, target_blocks: u16, pick: fn(usize) -> usize) -> FeeRate {
         let mut rates: Vec<FeeRate> = self
             .sources
             .iter()
@@ -322,7 +337,7 @@ impl BtcQuorum {
         let median = if rates.len() < self.min_sources {
             None
         } else {
-            rates.get(rates.len().saturating_sub(1) / 2).copied()
+            rates.get(pick(rates.len())).copied()
         };
         median.unwrap_or(self.fallback_fee).min(MAX_FEE_RATE)
     }
@@ -502,6 +517,35 @@ mod tests {
         c.set_fee_rate(FeeRate(50_000_000)).unwrap();
         let r = quorum(&c, Lie::None).fee_estimate(2);
         assert!(r <= FeeRate(500_000), "{r:?}");
+    }
+
+    /// Review F, L3: with two sources, a claim's or a refund's rate is the higher estimate, so
+    /// one source answering low cannot price a transaction with a deadline below what it needs
+    /// (as review E, M1 for Ethereum). Funding keeps the lower; of three, both are the median.
+    #[test]
+    fn a_deadline_s_rate_is_the_higher_of_two_sources() {
+        let c = chain();
+        c.set_fee_rate(FeeRate(5_000)).unwrap();
+        let q = quorum(&c, Lie::Fee(FeeRate(1_000)));
+        assert_eq!(q.fee_estimate(2), FeeRate(1_000));
+        assert_eq!(q.deadline_fee_estimate(2), FeeRate(5_000));
+        // One of two answering high moves a deadline's rate no further than the ceiling.
+        let q = quorum(&c, Lie::Fee(FeeRate(10_000_000)));
+        assert_eq!(q.deadline_fee_estimate(2), MAX_FEE_RATE);
+        let q = BtcQuorum::new(
+            vec![
+                Arc::new(c.source("a")),
+                Arc::new(c.lying_source("b", Lie::Fee(FeeRate(1_000)))),
+                Arc::new(c.lying_source("c", Lie::Fee(FeeRate(10_000_000)))),
+            ],
+            BtcNetwork::Regtest,
+        )
+        .unwrap();
+        assert_eq!(q.fee_estimate(2), FeeRate(5_000));
+        assert_eq!(q.deadline_fee_estimate(2), FeeRate(5_000));
+        // Too few answering: the fallback, as for funding.
+        let q = quorum(&c, Lie::None);
+        assert_eq!(q.deadline_fee_estimate(2), q.fee_estimate(2));
     }
 
     #[test]

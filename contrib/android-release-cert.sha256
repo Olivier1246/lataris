@@ -1,0 +1,6 @@
+# The SHA-256 digest of the Android release key's certificate: the one every release APK must carry.
+# .github/workflows/release-android.yml signs nothing until it is filled, and fails a signature whose
+# certificate is another (docs/ANDROID.md, "Release signing", step 2). The owner writes it on the line below
+# this comment, 64 lowercase hex digits without colons, as
+#   keytool -list -v -keystore lataris-release.jks -alias lataris | sed -n 's/.*SHA256: //p' | tr -d : | tr A-F a-f
+# prints it, and commits it before the release's tag.

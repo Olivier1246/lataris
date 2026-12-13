@@ -91,10 +91,13 @@ scripts/fuzz_test.sh
 scripts/release_test.sh
 python3 -I scripts/assurance_test.py
 
-step "site data and addresses: the LIP index is current; LIP index and status probe tests; address vectors against the bech32m reference"
+step "site data and addresses: the LIP index is current; LIP index and status probe tests; the genesis ceremony's checks; address vectors against the bech32m reference"
 python3 -I scripts/lips_index.py --check
 python3 -I scripts/lips_index_test.py
 python3 -I scripts/status_probe_test.py
+scripts/genesis_ceremony.sh --self-test
+scripts/genesis_ceremony.sh --verify-current
+python3 -I scripts/genesis_ceremony_test.py
 python3 -I scripts/vectors/bech32m_ref.py --check
 
 step "cargo-deny (advisories, licenses, bans, sources): the workspace and the desktop app's own Cargo.lock"

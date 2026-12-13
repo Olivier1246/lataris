@@ -194,6 +194,7 @@ export const fr: Readonly<Record<string, string>> = {
   // Box 1042: the closing call to action
   "home.join.title": "Démarrer sur le réseau principal",
   "home.join.text": "Le réseau principal démarre à {date}, avec un bloc de genèse fixé dans le code. Téléchargez l’application de bureau, qui le rejoint par défaut, ou ouvrez votre portefeuille dans le navigateur. Chaque pièce est minée.",
+  "home.join.provisional": "Le réseau principal démarre à son bloc de genèse, publié au lancement. Téléchargez l’application de bureau, qui le rejoint par défaut, ou ouvrez votre portefeuille dans le navigateur. Chaque pièce est minée.",
   "home.join.link": "Télécharger l’application",
   "home.join.testnet": "Pour essayer Lataris d’abord, utilisez le [réseau de test](/testnet) : un réseau distinct dont les pièces n’ont aucune valeur.",
 
@@ -417,6 +418,7 @@ export const fr: Readonly<Record<string, string>> = {
   "monetary.premine.li2": "Aucune récompense de fondateur, aucune vente de jetons, aucune allocation d’aucune sorte. Chaque pièce est minée, et la règle de la coinbase n’autorise que la subvention plus les frais.",
   "monetary.premine.li3": "Aucune clé d’administration, clé d’alerte ou interrupteur d’arrêt, et aucun point de contrôle modifiable à distance.",
   "monetary.premine.p1": "Le bloc de genèse du réseau principal est fixé dans le code, n’est pas miné et porte son heure de début, {date}. Les nœuds n’acceptent les blocs du réseau principal qu’à partir de deux heures avant cette heure.",
+  "monetary.premine.provisional": "Le bloc de genèse du réseau principal n’est pas miné et est publié au lancement avec son heure de début. Les nœuds n’acceptent les blocs du réseau principal qu’à partir de deux heures avant cette heure.",
   "monetary.premine.more": "Les principes de lancement",
 
   "monetary.other.title": "Les autres réseaux",
@@ -996,6 +998,7 @@ export const fr: Readonly<Record<string, string>> = {
   "faq.ltr.a": "En les minant ou en les obtenant par swap. [Minez](/mining) sur le processeur de votre ordinateur, en solo ou par l’intermédiaire d’un pool. Vous pouvez aussi échanger Bitcoin, Ether ou USDC contre des LTR dans l’application de bureau : voir [Swaps](/wallets#swaps). Le projet ne vend aucun LTR, et il n’y a ni préminage, ni vente de jetons, ni allocation : chaque pièce est minée.",
   "faq.live.q": "Quand le réseau principal démarre-t-il ?",
   "faq.live.a": "Le réseau principal démarre à {date}. Son bloc de genèse est fixé dans le code et porte cette heure, et les nœuds n’acceptent les blocs principaux qu’à partir de deux heures avant celle-ci. Les {blocks} premiers blocs ne versent aucune subvention, il n’y a donc aucune récompense à devancer la difficulté au démarrage. Voir [Minage](/mining#launch).",
+  "faq.live.provisional": "Le réseau principal démarre à son bloc de genèse, publié au lancement, et les nœuds n’acceptent les blocs principaux qu’à partir de deux heures avant son heure. Les {blocks} premiers blocs ne versent aucune subvention, il n’y a donc aucune récompense à devancer la difficulté au démarrage. Voir [Minage](/mining#launch).",
   "faq.genesis.q": "Qu’est-ce que le bloc de genèse du réseau principal ?",
   "faq.genesis.a": "Son premier bloc, fixé dans le code et dans la spécification. Son heure est {date}, et il porte le message « {message} ». Sa sortie unique est un support de données qui ne peut pas être dépensé ; personne ne détient donc de pièces qui n’ont pas été minées. Son hash est `{hash}`. Un nœud sur le réseau principal l’affiche avec `{command}`, et chacun peut reconstruire le bloc et le comparer.",
   "faq.networks.q": "Quelle est la différence entre le réseau principal et le réseau de test ?",

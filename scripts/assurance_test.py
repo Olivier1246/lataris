@@ -553,6 +553,41 @@ class GateConfiguration(unittest.TestCase):
         missing = [k for k in keys if k not in in_ci and k not in not_in_ci]
         self.assertEqual(missing, [], "check.sh steps neither in check.yml nor in TESTING.md's 'Not in CI'")
 
+    def test_a_job_split_by_package_tests_every_workspace_member_once(self):
+        # A job of check.yml that runs the workspace's tests in several jobs side by side names its packages
+        # in a matrix of `packages: -p … -p …` lists. A new crate is in none of them: this fails until one
+        # names it, so it cannot go untested on that platform.
+        import re
+        cargo_bin = pathlib.Path.home() / ".cargo" / "bin"   # the rustup toolchain, as scripts/env.sh
+        env = dict(os.environ, PATH=f"{cargo_bin}{os.pathsep}{os.environ['PATH']}")
+        meta = subprocess.run(["cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"], cwd=ROOT,
+                              env=env, check=True, capture_output=True, text=True).stdout
+        members = sorted(p["name"] for p in json.loads(meta)["packages"])
+        self.assertGreater(len(members), 20)
+        workflow = (ROOT / ".github" / "workflows" / "check.yml").read_text()
+        jobs = re.split(r"^  ([A-Za-z0-9_-]+):\n", workflow[workflow.index("\njobs:\n"):], flags=re.M)
+        split = {}
+        for name, body in zip(jobs[1::2], jobs[2::2]):
+            lists = [l.split() for l in re.findall(r"^ +packages: (.+)$", body, re.M)]
+            if lists:
+                split[name] = (lists, body)
+        self.assertIn("windows", split)
+        for job, (lists, body) in split.items():
+            self.assertGreater(len(lists), 1, job)
+            for l in lists:
+                self.assertEqual(l[0::2], ["-p"] * (len(l) // 2), f"{job}: a list is `-p name` pairs")
+                self.assertEqual(len(l) % 2, 0, f"{job}: a list is `-p name` pairs")
+            named = sorted(n for l in lists for n in l[1::2])
+            self.assertEqual(named, members, f"{job}: every workspace member in exactly one `packages` list")
+            for command in ("cargo build --locked --all-targets", "cargo test --locked --no-fail-fast"):
+                self.assertIn(f"run: {command} ${{{{ matrix.packages }}}}\n", body, job)
+            code = "".join(l for l in body.splitlines(True) if not l.lstrip().startswith("#"))
+            self.assertNotIn("--workspace", code, job)
+            # ltr-light's tests run the latarisd program Cargo built beside them (tests/support/mod.rs):
+            # only a job that builds both has it.
+            light = next(l for l in lists if "ltr-light" in l)
+            self.assertIn("latarisd", light, f"{job}: ltr-light's tests need latarisd built in the same job")
+
 
 class Propagation(unittest.TestCase):
     def test_six_nodes_keep_the_earlier_layout(self):

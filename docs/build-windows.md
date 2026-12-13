@@ -7,8 +7,10 @@ Linux, and the quality gate (`scripts/check.sh`) and the test suites are maintai
 
 What runs on Windows in CI (`check.yml`, every push and pull request):
 
-- **`windows`** (a Windows Server 2025 runner, MSVC): `cargo build --workspace --all-targets --locked` and
-  `cargo test --workspace --locked`, then the desktop app's clippy (`-D warnings`) and tests.
+- **`windows`** (Windows Server 2025 runners, MSVC): `cargo build --locked --all-targets` and
+  `cargo test --locked` of every workspace member, in three jobs side by side, each with its own packages
+  (`-p`); every member is in exactly one of them.
+- **`windows-desktop`** (a Windows Server 2025 runner): the desktop app's clippy (`-D warnings`) and tests.
 - **`windows-package`** (Linux): the Windows program zip and the desktop app's installer, cross-built with
   MinGW-w64 and NSIS by the release's own scripts (section 5), with the DLL gate and the installer's
   contents check.

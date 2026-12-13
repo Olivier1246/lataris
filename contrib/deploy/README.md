@@ -677,7 +677,9 @@ node depends on the seed). `down` also removes whatever still carries the projec
 stopped smoke test left, a rehearsal whose output is gone), checks that nothing is left, and can run again.
 The regtest rehearsal also runs the demo swap maker (profile `maker`: `ltr-maker` and a regtest Bitcoin Core, built
 from the release the Dockerfile pins by SHA-256): the smoke test's `maker` step fetches `/v1/info` and a signed quote over
-HTTPS, and sees a quote below the maker's minimum refused. A whole swap needs a taker's wallet and mined chains on both
+HTTPS, and sees a quote below the maker's minimum refused. `ltr-maker` speaks plain HTTP to its own nodes on loopback
+only, as on the real machine; in the rehearsal they are other containers, so a relay (`maker-loopback`) holds the
+maker's network namespace and forwards the two RPC ports from `127.0.0.1`. A whole swap needs a taker's wallet and mined chains on both
 sides; `scripts/swap-e2e.sh` runs one. The smoke test's steps, each PASS or FAIL with the reason: the chain set up (110 blocks to the faucet);
 the website over HTTPS (HSTS with preload, its CSP naming the status host, `/status`, `www` redirecting,
 `security.txt` as plain text); the explorer synced, a block arriving as a server-sent event, its rate limit

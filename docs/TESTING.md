@@ -56,7 +56,8 @@ pinned by commit SHA, and the workflows read the repository only (`permissions: 
 | `supply-chain` | ubuntu-24.04 | cargo-deny for the workspace and the desktop app, cargo-audit for every `Cargo.lock`, `pnpm audit --prod --audit-level high` |
 | `macos` | macos-15 | build of every target of the workspace and its tests; the desktop app's build and clippy `-D warnings` |
 | `macos-smoke` | macos-15 | the desktop app built as an `.app` (its `Info.plist` declaring `lataris:` links, the CPU miner in it), opened on regtest; its node and wallet service checked, one payment with the bundled `ltr-wallet-cli`, then quit (`apps/desktop/scripts/smoke.mjs`) |
-| `windows` | windows-2025 | build of every target of the workspace and its tests (MSVC); the desktop app's clippy `-D warnings` and tests |
+| `windows` | windows-2025 | the workspace with MSVC, in three jobs side by side, each the build of every target of its packages and their tests: consensus, chain, node and mining (it also times RandomX, JIT in light mode); P2P, RPC, the light client and `latarisd`; the wallet, swaps and services. Every workspace member is in exactly one of the three lists (`scripts/assurance_test.py` fails otherwise) |
+| `windows-desktop` | windows-2025 | the desktop app (`apps/desktop/src-tauri`): its screen built, clippy `-D warnings`, tests |
 | `windows-package` | ubuntu-24.04 | the Windows program zip and the desktop app's installer, cross-built with MinGW-w64 and NSIS by the release's own scripts (`release_build_windows`, `release_windows_zip`, `bundle-windows.sh`), with the DLL gate and the installed-files check; Ubuntu's tools, not the pinned image's, so a test of the packaging, not a release |
 | `windows-smoke` | windows-2025 | that installer installed silently (`/S`) per user, `lataris:` links registered under HKCU and no miner; the app started on regtest, one payment with the installed `ltr-wallet-cli`, the wallet window driven by Playwright over WebView2's debugging port (`connectOverCDP`); then closed and uninstalled (`apps/desktop/scripts/smoke.mjs`) |
 
@@ -84,6 +85,8 @@ on a hosted runner are still to be seen. On a contributor's machine it stays a l
 
 `scripts/assurance_test.py` fails when a step of `check.sh` is neither named in `check.yml` nor in the paragraph
 above, so this list cannot fall behind.
+It also fails when a workspace member is in none, or in two, of the `windows` job's package
+lists, so a new crate cannot go untested on Windows.
 
 ### Other browsers
 `check.yml` runs the Playwright suites on Chromium. `rehearsal.yml`'s `browsers` job runs the website's and the

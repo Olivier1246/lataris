@@ -565,8 +565,10 @@ render_maker() {
       for u in MAKER_DATA MAKER_PASSPHRASE_FILE MAKER_BITCOIND_CRED MAKER_NODE_CRED; do export "$u=$(xf <<< "${!u}")"; done
     fi
   else
-    export MAKER_LISTEN="0.0.0.0:$MAKER_PORT" MAKER_DATA=/data MAKER_NODE=node
-    export MAKER_PASSPHRASE_FILE=/run/secrets/maker-passphrase MAKER_BITCOIND_RPC=http://bitcoind:18443
+    # ltr-maker takes plain HTTP on loopback only: the rehearsal's relay (staging/compose.yml, maker-loopback)
+    # forwards both nodes' RPC ports there.
+    export MAKER_LISTEN="0.0.0.0:$MAKER_PORT" MAKER_DATA=/data MAKER_NODE=127.0.0.1
+    export MAKER_PASSPHRASE_FILE=/run/secrets/maker-passphrase MAKER_BITCOIND_RPC=http://127.0.0.1:18443
     export MAKER_BITCOIND_CRED=/btc/regtest/.cookie MAKER_NODE_CRED=/run/secrets/node-rpc
   fi
   if [ -n "$(get MAKER_SWAPLOCK_ADDRESS)" ]; then

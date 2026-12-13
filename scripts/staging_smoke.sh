@@ -27,8 +27,9 @@
 #             region hint, no other /api path, and no request logged by Caddy or the explorer
 #   pwa       each installable app's web manifest is reachable over HTTPS (website, explorer, faucet,
 #             point of sale, the web wallet, the desktop wallet's page) with a name, a start URL, a display mode and icons
-#   maker     the demo swap maker (testnet only): its public /v1/info over HTTPS names it and its pairs, and a quote
-#             for 1 LTR comes back signed; a quote outside its limits is refused. A whole swap is not run here: it
+#   maker     the demo swap maker (testnet only): its public /v1/info over HTTPS names it and its pairs, and, with
+#             a block just mined on each chain (it quotes on fresh tips only), a quote for 1 LTR comes back
+#             signed; a quote outside its limits is refused. A whole swap is not run here: it
 #             needs a taker's wallet and mined chains on both sides, which scripts/swap-e2e.sh runs
 #   rpcauth   the explorer's own RPC user (role read), from the explorer's container: a read call works,
 #             the admin method `stop` is refused, and the node runs on, not restarted (last: a node that
@@ -108,6 +109,10 @@ explorer_synced() {
   local want; want="$(height)"
   c https://explorer.lataris.test/api/health | py "sys.exit(0 if d.get('ok') and d.get('height') == $want else 1)"
 }
+# Main's status page: every service up, and no faucet or maker among them.
+main_status_up() {
+  c https://status.lataris.test/status.json | py 'sys.exit(0 if all(x["status"] == "up" for x in d["services"]) and not any("aucet" in x["name"] or "maker" in x["name"].lower() for x in d["services"]) else 1)'
+}
 want() { [ -z "$only" ] || [[ "$only" == *",$1,"* ]]; }
 
 [ -f "$staging/$outdir/secrets/pos.token" ] || { echo "staging_smoke.sh: no rehearsal (run contrib/deploy/staging/staging.sh ${main_flag[*]:-} up)" >&2; exit 2; }
@@ -150,9 +155,10 @@ if [ "$NET" = main ]; then
     [ "$(printf '%s' "$tip" | py 'print(d["network"] == "main" and d["genesis"] == "'"$GENESIS_MAIN"'" and d["height"] == 0)' 2>/dev/null)" = True ] \
       || bad "the wallet service's tip: ${tip:0:200}"
     [ "$(c -o /dev/null -w '%{http_code}' https://pool.lataris.test/stats)" = 200 ] || bad "the pool's /stats"
-    st="$(c https://status.lataris.test/status.json)"
-    [ "$(printf '%s' "$st" | py 'print(all(x["status"] == "up" for x in d["services"]) and not any("aucet" in x["name"] or "maker" in x["name"].lower() for x in d["services"]))' 2>/dev/null)" = True ] \
-      || bad "status: $(printf '%s' "$st" | py 'print("; ".join(x["name"] + " " + x["status"] for x in d["services"]))' 2>&1 | head -c 300)"
+    # The probe looks once a minute, and its first round can be older than the explorer and the pool, which
+    # start once the node is healthy: wait for a round that saw them, as the regtest status step does.
+    until_true 120 main_status_up \
+      || bad "status: $(c https://status.lataris.test/status.json | py 'print("; ".join(x["name"] + " " + x["status"] for x in d["services"]))' 2>&1 | head -c 300)"
     if [ "$ok" = 1 ]; then pass "website, explorer at height 0, web wallet and its tip (main, the published genesis), pool stats, status all up (no faucet)"
     else fail "${why#; }"; fi
   fi
@@ -438,6 +444,14 @@ fi
 # --- maker ------------------------------------------------------------------------------------------------
 step=maker
 if want maker; then
+  # The maker quotes only while both chains' tips are fresh (Lataris: 20 blocks' time; Bitcoin: 2 hours), and
+  # the rehearsal's chains are mined on demand: a block on each now. Bitcoin's regtest chain starts at a
+  # genesis of 2011, so without one no quote would ever be given.
+  mine 1
+  S exec -T bitcoind sh -c 'bitcoin-cli -regtest -datadir=/data generatetoaddress 1 "$(bitcoin-cli -regtest -datadir=/data -rpcwallet=maker getnewaddress)"' >/dev/null
+  # The maker reads Lataris from the services' node, which has the seed's new block a moment later.
+  node_has_tip() { [ "$(S exec -T node lataris-cli --network "$NET" --datadir /data getblockcount | tr -d '[:space:]')" = "$(height)" ]; }
+  until_true 60 node_has_tip || note "the services' node is still behind the seed"
   info="$(c https://maker.lataris.test/v1/info)"
   info_ok="$(printf '%s' "$info" | py 'print(d["name"] == "Lataris demo maker" and d["paused"] is False and {p["direction"] for p in d["pairs"]} == {"sell_ltr_for_btc", "sell_btc_for_ltr"})' 2>/dev/null)"
   q="$(c -w '\n%{http_code}' -H 'Content-Type: application/json' --data '{"direction":"sell_ltr_for_btc","amount_c1":100000000}' https://maker.lataris.test/v1/quote)"

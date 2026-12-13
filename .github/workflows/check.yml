@@ -504,10 +504,30 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # The workspace on Windows (MSVC), its tests in three jobs side by side: one job ran them for over an hour, the
+  # P2P suite alone for a quarter of it. Every workspace member is in exactly one `packages` list below
+  # (scripts/assurance_test.py fails otherwise, so a new crate cannot go untested here). ltr-light's tests
+  # run the latarisd program Cargo built beside them, so the two share a list.
   windows:
-    name: Windows - build, tests, desktop app
+    name: Windows - build and tests (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: chain
+            shard: consensus, chain, node, mining
+            packages: -p ltr-primitives -p ltr-crypto -p ltr-consensus -p ltr-randomx -p ltr-json -p ltr-storage -p ltr-chain -p ltr-mempool -p ltr-node -p ltr-windows -p ltr-miner -p ltr-pool
+            randomx_timings: true
+          - id: network
+            shard: P2P, RPC, light client, latarisd
+            packages: -p ltr-p2p -p ltr-rpc -p ltr-light -p latarisd
+            randomx_timings: false
+          - id: wallet
+            shard: wallet, swaps, services
+            packages: -p ltr-wallet -p ltr-wallet-api -p ltr-walletd -p ltr-wallet-web -p ltr-swap -p ltr-maker -p ltr-explorer -p ltr-faucet -p lataris-sdk -p ltr-benches -p ltr-functional-tests -p ltr-wasm-check
+            randomx_timings: false
     runs-on: windows-2025
-    timeout-minutes: 150
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -517,45 +537,66 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install && rustc -vV
+      # The downloaded crates only. target/ is not kept: a build from nothing takes about five minutes here,
+      # and a copy of it for each job would push the other jobs' caches out of the repository's 10 GB.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-            apps/desktop/src-tauri/target
-          key: windows-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock') }}
-          restore-keys: windows-cargo-
+          key: windows-${{ matrix.id }}-crates-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: windows-${{ matrix.id }}-crates-
       # Cargo directly: a runner runs one job at a time. Windows answers for all of 127.0.0.0/8, which the
       # P2P tests bind.
-      - name: build (the whole workspace, every target)
-        run: cargo build --workspace --all-targets --locked
+      - name: build (every target of these packages)
+        run: cargo build --locked --all-targets ${{ matrix.packages }}
       # --no-fail-fast: every failing test shows in one run, not one per round (the step still fails).
       - name: tests
-        run: cargo test --workspace --locked --no-fail-fast
-      # The steps below do not depend on the tests passing: they run, and report, even when the tests failed.
+        run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
+      # It does not depend on the tests passing: it runs, and reports, even when they failed.
       # RandomX on Windows (ADR 0022): the JIT's speed on this runner, in light mode (no 2 GiB dataset here).
       - name: RandomX timings on Windows (JIT, light mode)
-        if: success() || failure()
+        if: (success() || failure()) && matrix.randomx_timings
         run: cargo run --locked --release -p ltr-randomx --example rx_bench -- --no-dataset
+
+  # The desktop app on Windows (apps/desktop/src-tauri, its own Cargo workspace), beside the jobs above.
+  windows-desktop:
+    name: Windows - desktop app (web build, clippy -D warnings, tests)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install && rustc -vV
+      # The downloaded crates only, as in the jobs above.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: windows-desktop-crates-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: windows-desktop-crates-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: success() || failure()
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: pnpm, the version package.json names
-        if: success() || failure()
         run: npm install -g "pnpm@$PNPM_VERSION" && pnpm --version
       - name: desktop app (apps/desktop/src-tauri, its own Cargo workspace) - web build
-        if: success() || failure()
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @ltr/desktop run build
       - name: desktop app - clippy -D warnings
-        if: success() || failure()
         working-directory: apps/desktop/src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
-      # The tests need the web build (the frontend dist) but not clippy.
+      # The tests need the web build (the frontend dist) but not clippy: they run, and report, even when
+      # clippy failed.
       - name: desktop app - tests
         if: success() || failure()
         working-directory: apps/desktop/src-tauri

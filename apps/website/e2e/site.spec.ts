@@ -3,8 +3,8 @@ import { expect, type Page, test } from "@playwright/test";
 import { expectGuarded, guardContext } from "./aria-guard";
 import { documentTitle, NOT_FOUND, ROUTES } from "../src/routes";
 import { capacity, eraRows, p2pqhPayment } from "../src/economics";
-import { DESKTOP_REQUIREMENTS, HASH_RATES, TESTNET, WORST_CASE } from "../src/facts";
-import { formatCoins, formatNumber } from "@ltr/ui-kit";
+import { DESKTOP_REQUIREMENTS, HASH_RATES, MAIN_GENESIS, TESTNET, WORST_CASE } from "../src/facts";
+import { formatCoins, formatDate, formatNumber } from "@ltr/ui-kit";
 import { MAIN, totalSupply } from "../src/monetary";
 import { net } from "../src/networks";
 import { COMMUNITY_URL, WEB_WALLET_URL } from "../src/links";
@@ -388,7 +388,15 @@ test("the home page leads with the main network: its wallet, its explorer, the a
   await expect(page.getByRole("link", { name: "Download it" })).toHaveAttribute("href", "/download");
   await expect(page.getByRole("link", { name: "Open the explorer" })).toHaveAttribute("href", /^https:\/\/explorer\.lataris\.com\/$/);
   const close = page.locator("#join");
-  await expect(close).toContainText("The main network starts at 15 Dec 2026, 00:00 UTC");
+  // Until the launch ceremony the start time is not known (facts.ts MAIN_GENESIS.provisional): the page then
+  // promises none, and gives the genesis block's time once the ceremony has set it.
+  const starts = formatDate(net("main").genesisTime);
+  if (MAIN_GENESIS.provisional) {
+    await expect(close).toContainText("The main network starts at its genesis, published at launch.");
+    await expect(close).not.toContainText(starts);
+  } else {
+    await expect(close).toContainText(`The main network starts at ${starts}, from a genesis block fixed in the code.`);
+  }
   await expect(close.getByRole("link", { name: "Download the app" })).toHaveAttribute("href", "/download");
   await expect(close.getByRole("link", { name: "Testnet", exact: true })).toHaveAttribute("href", "/testnet");
   await expect(page.getByRole("heading", { name: "Join the testnet" })).toHaveCount(0);
@@ -398,10 +406,15 @@ test("the home page leads with the main network: its wallet, its explorer, the a
 test("the FAQ answers the troubleshooting questions, what the services keep, and the daily update check", async ({ page }) => {
   await page.goto("/faq");
   const main = page.getByRole("main");
+  // The genesis block's time, message and hash are the launch ceremony's: the FAQ has that answer only once it
+  // has run (facts.ts MAIN_GENESIS.provisional).
+  const genesis = "What is the main network’s genesis block?";
+  await expect(main.locator(".faq-q").getByText("When does the main network start?", { exact: true })).toBeVisible();
+  await expect(main.locator(".faq-q").getByText(genesis, { exact: true })).toHaveCount(MAIN_GENESIS.provisional ? 0 : 1);
   for (const q of [
     "Where do I get LTR?",
     "When does the main network start?",
-    "What is the main network’s genesis block?",
+    ...(MAIN_GENESIS.provisional ? [] : [genesis]),
     "What is the difference between the main network and Testnet?",
     "The app shows no peers. What now?",
     "Why is syncing slow?",

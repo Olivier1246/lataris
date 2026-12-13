@@ -177,7 +177,7 @@ services:
     command: [bitcoind, -regtest, -datadir=/data, -server=1, -txindex=1, -blockfilterindex=1, -listen=0,
               -fallbackfee=0.0001, -rpcbind=0.0.0.0, -rpcallowip=0.0.0.0/0]
     volumes: [bitcoind:/data]
-    # Its own network, shared with the maker alone: the node's RPC network (back) is not its.
+    # Its own network, shared with the maker (its relay) alone: the node's RPC network (back) is not its.
     networks: [btc]
     # Healthy once it answers and the maker's wallet "maker" exists (made here on the first check).
     healthcheck:
@@ -185,6 +185,27 @@ services:
       interval: 5s
       timeout: 5s
       retries: 60
+
+  # ltr-maker speaks plain HTTP to its own nodes on loopback only (crates/ltr-swap/src/http.rs), as on the real
+  # machine, where latarisd and Bitcoin Core run beside it. Here they are other containers, so this relay holds
+  # the maker's network namespace and forwards two loopback ports: the node's RPC (on back) and Bitcoin Core's
+  # (on btc). The relay holds the namespace, not the maker: a container that restarts gets a new one, and what
+  # had joined the old one would be left in it. Caddy reaches the maker by its name here, on front.
+  maker-loopback:
+    image: ${PYTHON_IMAGE:-python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7}
+    profiles: [maker]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "65534:65534"
+    command: [python3, -I, /relay/tcp-relay.py, --bind, 127.0.0.1,
+              "${RPC_PORT:?}", node, "${RPC_PORT:?}", "18443", bitcoind, "18443"]
+    volumes: ["./staging/tcp-relay.py:/relay/tcp-relay.py:ro"]
+    networks:
+      front: { aliases: [maker] }
+      back: {}
+      btc: {}
 
   maker:
     <<: *runtime
@@ -206,8 +227,9 @@ services:
         target: /run/secrets/node-rpc
         read_only: true
         bind: { create_host_path: false }
-    networks: [front, back, btc]
+    network_mode: "service:maker-loopback"
     depends_on:
+      maker-loopback: { condition: service_started }
       node: { condition: service_healthy }
       bitcoind: { condition: service_healthy }
 

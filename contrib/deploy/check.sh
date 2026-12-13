@@ -569,8 +569,10 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 services, networks = d["services"], d.get("networks", {})
 own = {"explorer": "explorer", "walletd": "walletd", "pool": "pool", "miner": "miner", "shop-walletd": "shop", "maker": "maker"}
-# The node's clients, the metrics relays, the rehearsal's P2P relay, and its user (its own node) and shop.
-allowed = set(own) | {"node", "seed", "node-metrics", "seed-metrics", "seed-p2p", "user-node", "user-walletd"}
+# The node's clients, the metrics relays, the rehearsal's P2P relay, its user (its own node) and shop, and the
+# relay that holds the rehearsal's maker's network namespace (the maker's loopback: it is the maker, as far as
+# the network goes).
+allowed = set(own) | {"node", "seed", "node-metrics", "seed-metrics", "seed-p2p", "user-node", "user-walletd", "maker-loopback"}
 nets = {}
 for name, s in services.items():
     mode = s.get("network_mode", "")
@@ -623,6 +625,41 @@ for m in "$work"/docker/*/compose.env; do
 done
 check "caddy upstreams resolve (staging)" upstreams_resolve "$work/staging/website/etc/caddy/Caddyfile" "${staging_compose[@]}"
 check "networks: only the node's clients reach it (staging)" networks_split "${staging_compose[@]}"
+# ltr-maker refuses plain HTTP to anything but loopback (crates/ltr-swap/src/http.rs, check_url). The rehearsal's
+# settings name both of its nodes there, and the relay that forwards those two ports holds the network
+# namespace the maker runs in.
+maker_loopback() {  # maker_loopback MAKER.TOML COMPOSE.ENV COMPOSE-COMMAND…
+  local toml="$1" env="$2"; shift 2
+  "$@" config --format json > "$work/compose.json" || return 1
+  python3 -I - "$toml" "$env" "$work/compose.json" <<'PY'
+import json, re, sys
+rpc = re.search(r"^RPC_PORT=(\d+)$", open(sys.argv[2]).read(), re.M).group(1)
+urls = re.findall(r'^url = "(.*)"$', open(sys.argv[1]).read(), re.M)
+want = ["http://127.0.0.1:18443/wallet/maker", "http://127.0.0.1:" + rpc]
+if urls != want:
+    sys.exit("maker.toml's urls are %s, not %s" % (urls, want))
+services = json.load(open(sys.argv[3]))["services"]
+relay, maker = services["maker-loopback"], services["maker"]
+problems = []
+if maker.get("network_mode") != "service:maker-loopback" or maker.get("networks"):
+    problems.append("the maker is not in the relay's network namespace")
+cmd = relay["command"]
+bind = cmd.index("--bind")
+if cmd[bind + 1] != "127.0.0.1":
+    problems.append("the relay listens on %s, not loopback" % cmd[bind + 1])
+forwards = sorted(tuple(cmd[i:i + 3]) for i in range(bind + 2, len(cmd), 3))
+if forwards != sorted([(rpc, "node", rpc), ("18443", "bitcoind", "18443")]):
+    problems.append("the relay forwards %s" % forwards)
+nets = relay.get("networks") or {}
+if set(nets) != {"front", "back", "btc"} or (nets["front"] or {}).get("aliases") != ["maker"]:
+    problems.append("the relay is on %s, without the maker's name on front" % sorted(nets))
+if problems:
+    sys.exit("\n".join(problems))
+print("maker.toml:", ", ".join(urls), "| relay:", forwards)
+PY
+}
+check "staging: the maker's nodes are loopback addresses, forwarded by the relay whose network namespace it runs in" \
+  maker_loopback "$work/staging/website/etc/lataris/maker.toml" "$work/staging/website/compose.env" "${staging_compose[@]}"
 check "networks: the faucet machine runs the miner (its profile is checked above)" \
   grep -qx 'COMPOSE_PROFILES=faucet,miner' "$work/docker/faucet/compose.env"
 

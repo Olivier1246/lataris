@@ -4,3 +4,9 @@ packages:
 minimumReleaseAgeExclude:
   - "@tanstack/query-core@5.108.5"
   - "@tanstack/react-query@5.108.5"
+# Dependabot alerts #1-#4 (GHSA-c6wh-w8c3-cv3g, GHSA-3g3m-2fjr-6pw4, GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249):
+# workbox-build 7.4.1, the latest, through vite-plugin-pwa, still asks for glob ^11 (and with it minimatch 10).
+# Its one use, globSync(pattern, { cwd, follow, ignore }), is unchanged in glob 14. Drop these when it moves on.
+overrides:
+  "glob@>=9.0.0 <14.0.6": "^14.0.6"
+  "minimatch@>=7.0.0 <11.0.8": "^11.0.8"

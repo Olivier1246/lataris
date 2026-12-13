@@ -91,7 +91,9 @@ lists, so a new crate cannot go untested on Windows.
 ### Other browsers
 `check.yml` runs the Playwright suites on Chromium. `rehearsal.yml`'s `browsers` job runs the website's and the
 desktop-mode wallet's on Firefox and on WebKit, one engine per run (each starts a chain of its own), by setting
-`LTR_E2E_ENGINE=firefox` or `webkit` for `playwright.config.ts`; unset, nothing changes. What does not run on
+`LTR_E2E_ENGINE=firefox` or `webkit` for `playwright.config.ts`; unset, nothing changes. On those two engines a
+failed test is tried again, twice at most (`retries: 2`; Playwright reports one that then passes as flaky), and the
+first retry is traced; on Chromium nothing is retried. What does not run on
 an engine is left out in the configs, with its reason: the PWA install checks (`pwa.spec.ts` in both apps) run
 on Chromium only, as they test Chromium's installability through its own profile and DevTools protocol, and
 Playwright's Firefox has no mobile emulation (`isMobile`), so the phone projects run on Chromium and WebKit

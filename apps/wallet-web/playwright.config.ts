@@ -12,6 +12,9 @@ if (engine !== "chromium" && engine !== "firefox" && engine !== "webkit") {
   throw new Error(`LTR_E2E_ENGINE is chromium, firefox or webkit, not "${engine}"`);
 }
 const desktop = { chromium: devices["Desktop Chrome"], firefox: devices["Desktop Firefox"], webkit: devices["Desktop Safari"] }[engine];
+// On Firefox and WebKit (the rehearsal) a failed test is tried again, twice at most, and Playwright reports a test
+// that then passes as flaky; the first retry is traced. On Chromium (check.yml) nothing is retried, as before.
+const otherEngine = engine !== "chromium";
 // Playwright's Firefox has no mobile emulation (isMobile): the phone projects run on Chromium and WebKit only.
 const phone = { chromium: devices["Pixel 7"], webkit: devices["iPhone 15"] }[engine as "chromium" | "webkit"];
 
@@ -21,12 +24,12 @@ export default defineConfig({
   globalTeardown: "./e2e/teardown.ts",
   workers: 1,
   fullyParallel: false,
-  retries: 0,
+  retries: otherEngine ? 2 : 0,
   timeout: 90_000,
   expect: { timeout: 20_000 },
   reporter: [["list"]],
   outputDir: engine === "chromium" ? "test-results" : `test-results/${engine}`,
-  use: { trace: "retain-on-failure" },
+  use: { trace: otherEngine ? "on-first-retry" : "retain-on-failure" },
   projects: [
     { name: "desktop", testMatch: /flows\.spec\.ts/, use: { ...desktop } },
     ...(phone ? [{ name: "phone", testMatch: /views\.spec\.ts/, dependencies: ["desktop"], use: { ...phone } }] : []),

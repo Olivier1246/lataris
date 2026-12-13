@@ -280,7 +280,9 @@ node binaries in `target/debug`, and an AVD it creates itself):
 
 1. two regtest `latarisd` (`--blockfilterindex`, loopback P2P ports 38601 and 38602) and a regtest `ltr-walletd` (the
    "other side": a full-node wallet);
-2. a headless x86_64 emulator on the android-37.0 16 KB-page image (2.25 GB RAM), run by PID and stopped by PID;
+2. a headless x86_64 emulator on the android-37.0 16 KB-page image (2.25 GB RAM, what the 13 GB build machine can give
+   beside the nodes; `LATARIS_EMU_MEMORY=<MB>` gives it more, and the rehearsal on GitHub gives it 4 GB), run by PID and
+   stopped by PID;
 3. the **smoke build** of the app: Cargo feature `smoke` and `LATARIS_SMOKE=1`, built with
    `LATARIS_SMOKE_PEER=10.0.2.2:38601,10.0.2.2:38602` (10.0.2.2 is the emulator's name for the host's loopback). The
    light client cross-checks filter headers across at least two peers ([LIGHT.md](LIGHT.md)), so "one peer" is two
@@ -297,9 +299,20 @@ node binaries in `target/debug`, and an AVD it creates itself):
    app (the wallet is still there) -> the release build's window carries `FLAG_SECURE` -> uninstall.
 
 Screenshots come from the emulator console (`adb emu screenrecord screenshot`), not `adb screencap`: on the android-37.0
-image (r7) the guest's buffer mapper aborts on a CPU read of the screen (`hasReadColorBufferDma`), which also takes
-surfaceflinger down every few seconds while the gesture navigation bar samples the screen; the test switches to the
-three-button bar, which does not. The emulator package was updated to 37.3.10 for this (36.5.10 crashed the same way).
+image (r7) the guest's buffer mapper aborts on a CPU read of the screen (`hasReadColorBufferDma`). The same abort takes
+surfaceflinger down, and the framework with it, whenever the gesture navigation bar samples the screen: once as the
+screen comes on during the boot, and again a few seconds after the boot completes. The three-button bar does not
+sample, so the test chooses it as soon as the overlay service takes the command, before the screen comes on: the
+framework that boots is then the one the test runs on (and the boot is about 10 s shorter). It reads its setup back
+(the bar, no animations, the unused apps off) and goes on only when the framework has finished booting and has kept
+its processes for 25 s; `sys.boot_completed` does not say that, since it stays 1 through a framework restart, so the
+test asks for user 0's state (`am get-started-user-state 0`). The emulator package was updated to 37.3.10 for this
+(36.5.10 crashed the same way).
+
+When a run fails the test prints what the device says, each command with a time limit: whether the framework and the
+app run, the memory, why Android recorded that the app ended (`dumpsys activity exit-info`), the low-memory killer's
+last kills, the app's and its WebView's last lines, crashes, the kernel's kills, and memory by importance. A page whose
+debugging socket closes (the app or its WebView is gone) ends the wait at once.
 
 Last clean run (one heavy job, from a fresh AVD): 2026-12-12, branch w2-android-rx, exit 0, every check passed but one
 that this image cannot make (below). That run was before swaps were turned on; the smoke test runs no swap (see "Swaps":
@@ -385,9 +398,14 @@ opens `/dev/kvm`, the SDK is the `android` job's pins plus the `emulator` and `p
 `system-images;android-37.0;google_apis_ps16k;x86_64` (the emulator and platform-tools are the current ones, checked
 by `sdkmanager` against Google's index), the debug builds of `latarisd` and `ltr-walletd` are built, then the
 debug-signed and the smoke x86_64 APKs (`LATARIS_ONLY_X86_64=1`), `check-apk.sh` runs on both, and `smoke.mjs` runs as
-it does locally; its logs and screenshots are kept as the `android-smoke` artifact when it fails (60 minutes at most).
-The job is new: it has not run on a hosted runner yet. Locally it is still one heavy job and needs about 7 GB free (the
-memory watchdog stopped it at 1.4 GB free on a 13 GB desktop that also ran a browser).
+it does locally, with 4 GB for the emulator (`LATARIS_EMU_MEMORY=4096`; the runner has 16 GB). A run that fails is
+tried once more, from a fresh emulator, with a warning on the job; the logs and screenshots of both attempts are kept
+as the `android-smoke` artifact when the job fails, and also when only the first attempt did (60 minutes at most for
+the job). On hosted runners the image's
+framework restarted right after the boot, before the three-button bar was chosen (it was chosen after
+`sys.boot_completed` then); one run in three ended with the app gone 10 s after its start. Locally it is still one
+heavy job and needs about 7 GB free (the memory watchdog stopped it at 1.4 GB free on a 13 GB desktop that also ran a
+browser).
 
 **Release builds**: `release-android.yml` builds unsigned APKs in a job without secrets (`build-apk.sh --unsigned`), signs
 them in a job of the `release` Environment that runs only `zipalign -P 16` and `apksigner` (build-tools 36.0.0 from Google's

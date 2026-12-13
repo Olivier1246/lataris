@@ -24,6 +24,14 @@ fuzz_target!(|data: &[u8]| {
             // not the bytes, must survive a round trip.
             let again = Message::decode(command, &msg.payload()).ok().flatten();
             assert_eq!(again.as_ref(), Some(&msg), "addrnet does not round-trip");
+        } else if command == "version" {
+            // Bytes after `relay` are ignored by design ([P2P-2], review L33: a later protocol
+            // version may append fields): the canonical encoding is a prefix of the payload, and
+            // it decodes to the same message.
+            let encoded = msg.payload();
+            assert!(payload.starts_with(&encoded), "non-canonical version payload accepted");
+            let again = Message::decode(command, &encoded).ok().flatten();
+            assert_eq!(again.as_ref(), Some(&msg), "version does not round-trip");
         } else {
             assert_eq!(msg.payload(), payload, "non-canonical {command} payload accepted");
         }

@@ -1456,6 +1456,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipnetwork"
+version = "0.21.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf370abdafd54d13e54a620e8c3e1145f28e46cc9d704bc6d94414559df41763"
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1754,7 +1760,9 @@ dependencies = [
  "ltr-consensus",
  "ltr-crypto",
  "ltr-primitives",
+ "ltr-randomx",
  "ltr-rpc",
+ "maxminddb",
  "redb",
  "serde_json",
  "thiserror",
@@ -1801,6 +1809,16 @@ dependencies = [
  "ltr-primitives",
  "ltr-wallet",
  "tempfile",
+]
+
+[[package]]
+name = "ltr-json"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "ltr-consensus",
+ "ltr-primitives",
+ "serde_json",
 ]
 
 [[package]]
@@ -1864,6 +1882,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ltr-randomx"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "ltr-consensus",
+ "ltr-crypto",
+ "ltr-primitives",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "ltr-rpc"
 version = "0.1.0"
 dependencies = [
@@ -1875,6 +1905,7 @@ dependencies = [
  "ltr-chain",
  "ltr-consensus",
  "ltr-crypto",
+ "ltr-json",
  "ltr-mempool",
  "ltr-node",
  "ltr-p2p",
@@ -1919,6 +1950,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "unicode-normalization",
+ "web-time",
  "zeroize",
 ]
 
@@ -1944,6 +1976,18 @@ name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
+
+[[package]]
+name = "maxminddb"
+version = "0.33.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "317d6b918ba3893345af072f52cb56bcfcb532a9d0ebcf861ab3c25b37a316ac"
+dependencies = [
+ "ipnetwork",
+ "memchr",
+ "serde",
+ "thiserror",
+]
 
 [[package]]
 name = "memchr"
@@ -2934,7 +2978,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys",
@@ -3395,6 +3439,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-time"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
 ]
 
 [[package]]

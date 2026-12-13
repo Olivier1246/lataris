@@ -80,7 +80,12 @@ impl Model {
         if now > expires {
             return Err(StampError::Expired);
         }
-        if bits < self.min_bits || stamp_zeros(&bytes, address, nonce) < u32::from(bits) {
+        // A challenge easier than the faucet now asks for is refused as `Raised` (stamp.rs: the
+        // difficulty may rise between the challenge and the claim), before its work is counted.
+        if bits < self.min_bits {
+            return Err(StampError::Raised);
+        }
+        if stamp_zeros(&bytes, address, nonce) < u32::from(bits) {
             return Err(StampError::TooEasy);
         }
         if self.used.contains_key(&rand) {

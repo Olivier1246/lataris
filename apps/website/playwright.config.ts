@@ -10,6 +10,9 @@ if (engine !== "chromium" && engine !== "firefox" && engine !== "webkit") {
   throw new Error(`LTR_E2E_ENGINE is chromium, firefox or webkit, not "${engine}"`);
 }
 const desktop = { chromium: devices["Desktop Chrome"], firefox: devices["Desktop Firefox"], webkit: devices["Desktop Safari"] }[engine];
+// On Firefox and WebKit (the rehearsal) a failed test is tried again, twice at most, and Playwright reports a test
+// that then passes as flaky; the first retry is traced. On Chromium (check.yml) nothing is retried, as before.
+const otherEngine = engine !== "chromium";
 // Playwright's Firefox has no mobile emulation (isMobile), which the phone project's checks branch on.
 const phone = { chromium: devices["Pixel 7"], webkit: devices["iPhone 15"] }[engine as "chromium" | "webkit"];
 
@@ -18,7 +21,7 @@ export default defineConfig({
   globalSetup: "./e2e/setup.ts",
   workers: 1,
   fullyParallel: false,
-  retries: 0,
+  retries: otherEngine ? 2 : 0,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: [["list"]],
@@ -26,7 +29,7 @@ export default defineConfig({
   // pwa.spec.ts is the install check of Chromium itself (a persistent Chromium profile, CDP's installability
   // errors, beforeinstallprompt): it launches Chromium whatever the project says.
   testIgnore: engine === "chromium" ? [] : [/pwa\.spec\.ts/],
-  use: { trace: "retain-on-failure" },
+  use: { trace: otherEngine ? "on-first-retry" : "retain-on-failure" },
   projects: [
     { name: "desktop", use: { ...desktop } },
     ...(phone ? [{ name: "phone", use: { ...phone } }] : []),

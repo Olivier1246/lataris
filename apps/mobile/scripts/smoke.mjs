@@ -4,7 +4,7 @@
 //   scripts/heavy.sh node apps/mobile/scripts/smoke.mjs --apk <smoke apk> [--out <dir>] [--bin <dir>]
 //
 // One heavy job: it starts two regtest `latarisd` (with --blockfilterindex) and a regtest `ltr-walletd` (the
-// other side), a headless x86_64 emulator (android-37, 16 KB pages, 2.25 GB), installs the SMOKE build of the
+// other side), a headless x86_64 emulator (android-37, 16 KB pages, 2.25 GB or LATARIS_EMU_MEMORY), installs the SMOKE build of the
 // app (built with scripts/build-apk.sh --smoke 10.0.2.2:<p2p1>,10.0.2.2:<p2p2>: it connects to those two
 // nodes only), and drives the app's page over the WebView's debugging port:
 //
@@ -36,6 +36,8 @@ const RPC = [38611, 38612];
 const WALLETD_RPC = 38621;
 const CDP_PORT = 39222;
 const AVD = "lataris-smoke";
+/** The navigation bar the test runs with (see startEmulator). */
+const NAVBAR = "com.android.internal.systemui.navbar.threebutton";
 /** The image's apps the test does not use, turned off to leave the app memory (see startEmulator). */
 const UNUSED_APPS = [
   "com.google.android.as", "com.google.android.as.oss", "com.google.android.googlequicksearchbox", "com.android.chrome",
@@ -44,6 +46,9 @@ const UNUSED_APPS = [
   "com.google.android.apps.youtube.music", "com.google.android.apps.docs", "com.google.android.calendar",
 ];
 const PASSWORD = "smoke test password 1";
+/** The emulator's RAM in MB. 2304 is what the 13 GB build machine can give beside the nodes; LATARIS_EMU_MEMORY raises it. */
+const EMU_MEMORY = process.env.LATARIS_EMU_MEMORY ?? "2304";
+if (!/^[1-9]\d{3,4}$/.test(EMU_MEMORY)) throw new Error(`LATARIS_EMU_MEMORY is a number of megabytes, not "${EMU_MEMORY}"`);
 const num = (x) => Number.parseFloat(String(x ?? 0)) || 0;
 
 const sdk = process.env.ANDROID_HOME ?? path.join(os.homedir(), "Android/Sdk");
@@ -58,6 +63,9 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const children = [];
 let emulatorPid = null;
 
+/** The page's debugging socket closed: the app, or its WebView, is gone. No wait for the page can end well after it. */
+class Gone extends Error {}
+
 async function until(what, fn, { timeout = 60_000, every = 500 } = {}) {
   const end = Date.now() + timeout;
   let last;
@@ -66,6 +74,7 @@ async function until(what, fn, { timeout = 60_000, every = 500 } = {}) {
       const v = await fn();
       if (v) return v;
     } catch (e) {
+      if (e instanceof Gone) throw new Gone(`waiting for ${what}: ${e.message}`);
       last = e;
     }
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}${last ? `: ${last.message ?? last}` : ""}`);
@@ -73,10 +82,19 @@ async function until(what, fn, { timeout = 60_000, every = 500 } = {}) {
   }
 }
 
+/** adb, with a time limit: a device that has stopped answering fails the call instead of holding the run. */
 function adb(...args) {
-  return execFileSync(adbBin, args, { encoding: "utf8", maxBuffer: 64 << 20 });
+  return execFileSync(adbBin, args, { encoding: "utf8", maxBuffer: 64 << 20, timeout: 120_000 });
 }
 const shell = (cmd) => adb("shell", cmd);
+/** A shell command whose failure is an answer (a service not up yet, the device restarting): its output, or null. */
+function tryShell(cmd, timeout = 30_000) {
+  try {
+    return execFileSync(adbBin, ["shell", cmd], { encoding: "utf8", maxBuffer: 64 << 20, timeout, stdio: ["ignore", "pipe", "pipe"] });
+  } catch {
+    return null;
+  }
+}
 /** Start the app. Right after a force-stop `am start` can answer "Activity class does not exist" for a few seconds. */
 const startApp = () =>
   until("the app to start", () => {
@@ -171,29 +189,76 @@ async function startOther() {
 // --------------------------------------------------------------------------------------- the emulator
 
 
+/** The framework's two processes, "<surfaceflinger pid> <system_server pid>", or "" while either is down or doubled. */
+function framework() {
+  const pids = (tryShell("echo $(pidof surfaceflinger) $(pidof system_server)") ?? "").trim();
+  return /^\d+ \d+$/.test(pids) ? pids : "";
+}
+
 /**
- * Wait until surfaceflinger and system_server have kept their PIDs for 25 s. On this image the framework
- * restarts when an activity's task is removed (the task snapshot reads the screen with the CPU, which the
- * buffer mapper aborts on), e.g. at a force-stop or an uninstall; nothing can be trusted until it is back.
+ * Whether the framework that runs now has finished booting: user 0 is running and unlocked. sys.boot_completed
+ * alone does not say so: it is set once and stays 1 through a restart of the framework.
+ */
+function booted() {
+  return (tryShell("getprop sys.boot_completed") ?? "").trim() === "1"
+    && /RUNNING_UNLOCKED/.test(tryShell("am get-started-user-state 0") ?? "");
+}
+
+/**
+ * Wait until surfaceflinger and system_server have kept their PIDs for 25 s and that framework has finished
+ * booting; returns the two PIDs. On this image the framework restarts when an activity's task is removed (the task
+ * snapshot reads the screen with the CPU, which the buffer mapper aborts on), e.g. at a force-stop or an uninstall;
+ * nothing can be trusted until it is back.
  */
 async function settle() {
-  const pids = () => {
-    try {
-      return shell("echo $(pidof surfaceflinger) $(pidof system_server)").trim();
-    } catch {
-      return "";
-    }
-  };
-  let last = pids();
+  let last = framework();
   let since = Date.now();
   await until("a stable framework", () => {
-    const now = pids();
-    if (now !== last || !/\d+ \d+/.test(now)) {
+    const now = framework();
+    if (now !== last || now === "") {
       last = now;
       since = Date.now();
     }
-    return Date.now() - since > 25_000;
+    return Date.now() - since > 25_000 && booted();
   }, { timeout: 240_000, every: 2000 });
+  return last;
+}
+
+/** Whether the three-button navigation bar is the one in use. */
+function threeButtonBar() {
+  return (tryShell("cmd overlay list") ?? "").split("\n").some((l) => l.trim() === `[x] ${NAVBAR}`);
+}
+
+/** The packages `pm list packages <flags>` names, or null when the package service does not answer. */
+function packages(flags = "") {
+  const out = tryShell(`pm list packages ${flags}`);
+  return out === null ? null : new Set(out.split("\n").map((l) => l.trim().replace(/^package:/, "")).filter(Boolean));
+}
+
+/** The image's apps this test turns off that are still on (null: no answer). */
+function unusedAppsStillOn() {
+  const have = packages();
+  const off = packages("-d");
+  return have && off ? UNUSED_APPS.filter((p) => have.has(p) && !off.has(p)) : null;
+}
+
+/**
+ * Set the device up for the run, and say whether it is: the three-button bar, no animations, the unused apps off.
+ * Each is read back, because a command given while the framework goes down can be answered and still be lost.
+ */
+function prepare() {
+  if (!booted()) return false;
+  if (!threeButtonBar()) {
+    tryShell(`cmd overlay enable ${NAVBAR}`);
+    return false;
+  }
+  if (tryShell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0") === null) return false;
+  // The image runs Google apps this test never uses. Beside the app's 256 MiB RandomX cache they leave the device
+  // so little memory that the low-memory killer ends the app's WebView (and with it the app): off for the run.
+  const on = unusedAppsStillOn();
+  if (on === null) return false;
+  for (const p of on) tryShell(`pm disable-user --user 0 ${p}`);
+  return on.length === 0;
 }
 
 /** Kill the app's process the way Android's low-memory killer does (no task removal, so no framework restart). */
@@ -224,7 +289,7 @@ async function startEmulator() {
   let t = fs.readFileSync(cfg, "utf8");
   // The simulated fingerprint sensor, so the biometric plugin has a sensor to report (no print is enrolled: this
   // image restarts its framework during enrolment, docs/ANDROID.md "Biometric unlock").
-  for (const [k, v] of [["hw.ramSize", "2304"], ["disk.dataPartition.size", "8G"], ["hw.fingerprint", "yes"]]) {
+  for (const [k, v] of [["hw.ramSize", EMU_MEMORY], ["disk.dataPartition.size", "8G"], ["hw.fingerprint", "yes"]]) {
     const re = new RegExp(`^${k.replace(".", "\\.")}=.*$`, "m");
     t = re.test(t) ? t.replace(re, `${k}=${v}`) : `${t.trimEnd()}\n${k}=${v}\n`;
   }
@@ -233,44 +298,35 @@ async function startEmulator() {
   const c = spawn(
     path.join(sdk, "emulator/emulator"),
     ["-avd", AVD, "-no-window", "-no-audio", "-no-boot-anim", "-no-snapshot", "-wipe-data", "-gpu", process.env.LATARIS_EMU_GPU ?? "swiftshader_indirect",
-     "-memory", "2304", "-no-metrics", "-netdelay", "none", "-netspeed", "full"],
+     "-memory", EMU_MEMORY, "-no-metrics", "-netdelay", "none", "-netspeed", "full"],
     { stdio: ["ignore", logFile, logFile], detached: false },
   );
   emulatorPid = c.pid;
   children.push({ name: "emulator", c });
   c.on("exit", (code) => log(`emulator exited (${code})`));
-  log("emulator pid", emulatorPid);
-  await until("the emulator to boot", () => {
-    try {
-      return shell("getprop sys.boot_completed").trim() === "1";
-    } catch {
-      return false;
-    }
-  }, { timeout: 420_000, every: 3000 });
-  // This image's surfaceflinger aborts in RegionSampling (mapper.ranchu: hasReadColorBufferDma) a few
-  // seconds after boot with the gesture navigation bar, which registers a sampling listener; the
-  // three-button bar does not, so the device stays up.
-  // sys.boot_completed can come before the overlay service answers (it failed once on a CI runner): try
-  // until it takes the command.
-  await until("the three-button navigation bar", () => {
-    try {
-      shell("cmd overlay enable com.android.internal.systemui.navbar.threebutton");
-      return true;
-    } catch {
-      return false;
-    }
-  }, { timeout: 120_000, every: 3000 });
-  shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0");
-  // The image runs Google apps this test never uses. Beside the app's 256 MiB RandomX cache they leave a 2.25 GB device
-  // so little memory that the low-memory killer ends the app's WebView (and with it the app): off for the run.
-  for (const p of UNUSED_APPS) {
-    try {
-      shell(`pm disable-user --user 0 ${p} >/dev/null 2>&1 || true`);
-    } catch {}
+  log("emulator pid", emulatorPid, "memory", EMU_MEMORY, "MB");
+  // This image's surfaceflinger aborts in RegionSampling (mapper.ranchu: hasReadColorBufferDma) whenever the
+  // gesture navigation bar samples the screen: once as the screen comes on during the boot, and again a few
+  // seconds after the boot completes. Each abort restarts the framework. The three-button bar registers no
+  // sampling listener, so it is chosen as soon as the overlay service takes the command, before the screen comes
+  // on: the framework that boots is then the one the test runs on. Chosen only after sys.boot_completed, as it
+  // was, it had a few seconds to win against the second abort; it lost on a CI runner, where the app then started
+  // on a framework booting for the third time and was gone 10 s later.
+  await until("the three-button navigation bar", () => tryShell(`cmd overlay enable ${NAVBAR}`) !== null && threeButtonBar(),
+    { timeout: 420_000, every: 1000 });
+  const chosenOn = framework();
+  await until("the emulator to boot", booted, { timeout: 420_000, every: 2000 });
+  // The setup, read back, on a framework that has settled; again if a restart took any of it away.
+  let fw;
+  for (let round = 1; ; round++) {
+    await until("the device's setup (three-button bar, no animations, unused apps off)", prepare, { timeout: 240_000, every: 2000 });
+    fw = await settle();
+    if (threeButtonBar() && unusedAppsStillOn()?.length === 0) break;
+    if (round === 3) throw new Error("the emulator's framework keeps restarting: the device's setup did not hold");
   }
-  await settle();
   log("emulator booted:", shell("getprop ro.build.version.release").trim(), "api", shell("getprop ro.build.version.sdk").trim(),
-    "page size", shell("getconf PAGE_SIZE").trim());
+    "page size", shell("getconf PAGE_SIZE").trim(),
+    fw === chosenOn ? "(the first framework)" : `(the framework restarted: ${chosenOn || "none yet"} when the bar was chosen, ${fw} now)`);
 }
 
 /**
@@ -308,12 +364,15 @@ async function attach() {
   }, { timeout: 60_000 });
   const page = targets.find((x) => x.type === "page");
   log("page", pid, page.url);
-  ws = new WebSocket(page.webSocketDebuggerUrl);
+  // The socket of an app that was stopped on purpose (a restart of the app) is let go without a word.
+  if (ws) ws.onclose = null;
+  pending.clear();
+  const cdp = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((res, rej) => {
-    ws.onopen = res;
-    ws.onerror = () => rej(new Error("cdp socket"));
+    cdp.onopen = res;
+    cdp.onerror = () => rej(new Error("cdp socket"));
   });
-  ws.onmessage = (m) => {
+  cdp.onmessage = (m) => {
     const j = JSON.parse(m.data);
     const p = pending.get(j.id);
     if (p) {
@@ -321,16 +380,28 @@ async function attach() {
       j.error ? p.rej(new Error(JSON.stringify(j.error))) : p.res(j.result);
     }
   };
+  // When the app or its WebView dies the socket closes: what waits for an answer is told at once, not after
+  // minutes of waiting for an answer that cannot come.
+  cdp.onclose = () => {
+    for (const [id, p] of pending) {
+      pending.delete(id);
+      p.rej(new Gone(GONE));
+    }
+  };
+  ws = cdp;
   await send("Runtime.enable");
 }
 
+const GONE = "the page's debugging socket closed (the app or its WebView is gone)";
+
 function send(method, params = {}) {
+  if (ws.readyState !== WebSocket.OPEN) return Promise.reject(new Gone(GONE));
   const id = nextId++;
   ws.send(JSON.stringify({ id, method, params }));
   return new Promise((res, rej) => {
     pending.set(id, { res, rej });
     setTimeout(() => {
-      if (pending.delete(id)) rej(new Error(`no answer to ${method} in 240 s (the page or the device is gone)`));
+      if (pending.delete(id)) rej(new Error(`no answer to ${method} in 240 s (the page does not answer)`));
     }, 240_000);
   });
 }
@@ -649,6 +720,31 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   });
 }
 
+/**
+ * What the device says after a failure: whether its framework and the app run, the memory, why Android says the app
+ * ended, what the low-memory killer and the kernel killed, the app's and its WebView's last lines. Each command has
+ * its own time limit and none can fail the report. (`logcat -t N -s tag` takes the last N lines of everything and
+ * then filters them, which showed nothing: the lines are filtered first here, then cut.)
+ */
+function diagnose() {
+  const say = (what, cmd, keep = 3000) => {
+    const out = tryShell(cmd, 60_000);
+    log(`${what}:${out === null ? " no answer" : `\n${out.trim().slice(-keep) || "(nothing)"}`}`);
+  };
+  say("device", `echo "framework (surfaceflinger, system_server): $(pidof surfaceflinger) $(pidof system_server)"; `
+    + `echo "app: $(pidof ${PKG} || echo not running)"; echo "user 0: $(am get-started-user-state 0 2>&1 | tail -n 1)"; `
+    + `grep -E "^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree):" /proc/meminfo`);
+  say("why the app ended, as Android recorded it", `dumpsys activity exit-info ${PKG} | head -n 16`);
+  say("low-memory kills", `logcat -d -s lowmemorykiller:I | grep "Kill '" | tail -n 15 | sed -E "s/ +[0-9]+ +[0-9]+ I lowmemorykiller: Kill / /; s/, uid [0-9]+//; s/ rss, .*; reason/ rss; reason/"`);
+  say("the app and its WebView", `logcat -d -s lataris:* RustStdoutStderr:* AndroidRuntime:E chromium:E cr_ChildProcessConn:W | tail -n 60`, 6000);
+  say("crashes", `logcat -d -b crash | tail -n 25`);
+  say("kernel", `logcat -d -b kernel | grep -i -E "out of memory|oom-kill|killed process|received SIG(ABRT|SEGV|BUS)" | tail -n 15`);
+  // The largest processes, the total at each importance (what the low-memory killer chooses by), and the totals.
+  say("memory", `m="$(dumpsys -t 40 meminfo)"; echo "$m" | sed -n '/Total PSS by process/,/Total PSS by OOM adjustment/p' | sed -n '2,13p'; `
+    + `echo "$m" | sed -n '/Total PSS by OOM adjustment/,/Total PSS by category/p' | grep -E "^ {4}[0-9,]+K: "; `
+    + `echo "$m" | grep -E "^ *(Total RAM|Free RAM|Used RAM|Lost RAM|ZRAM):"`, 4000);
+}
+
 let failed = null;
 try {
   await main();
@@ -656,12 +752,15 @@ try {
   failed = e;
   log("FAILED:", e.stack ?? e);
   try {
-    if (ws) log("page text:", (await pageText()).slice(0, 800));
-    screenshot("failure");
+    // A page that still has its socket is given 15 s to say what it shows.
+    if (ws?.readyState === WebSocket.OPEN) {
+      log("page text:", String(await Promise.race([pageText(), sleep(15_000).then(() => "(no answer in 15 s)")])).slice(0, 800));
+    }
   } catch {}
   try {
-    log("logcat tail:\n" + shell("logcat -d -t 80 -s lataris:* RustStdoutStderr:* AndroidRuntime:E").slice(-3000));
+    screenshot("failure");
   } catch {}
+  diagnose();
 } finally {
   // --hold-on-fail: keep the emulator and nodes up (and this heavy job holding its lock) until the
   // file <out>/release exists or 40 minutes pass, so a failure can be looked at on the live device.

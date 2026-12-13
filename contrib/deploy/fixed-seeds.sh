@@ -33,11 +33,16 @@ for k in SEED1_HOST SEED2_HOST SEED3_HOST; do
   hosts+=("$h")
 done
 echo "        Network::$arm => [ // $(date -u +%Y-%m-%d), from ${hosts[*]}"
+# Each address once: on one server (README, "One server to start") the three names share an address, and the
+# list holds no address twice (crates/ltr-p2p's test refuses that).
+seen=" "
 for h in "${hosts[@]}"; do
   found=0
   while read -r _ addr _; do
     [ -n "$addr" ] || continue
     found=1
+    if [[ "$seen" == *" $addr "* ]]; then printf '            // %s: %s, listed above\n' "$h" "$addr"; continue; fi
+    seen+="$addr "
     if [[ "$addr" == *:* ]]; then printf '            "[%s]:%s",   // %s\n' "$addr" "$port" "$h"
     else printf '            "%s:%s",   // %s\n' "$addr" "$port" "$h"; fi
   done < <(getent ahosts "$h" | awk '$2 == "STREAM" { print $2, $1 }' | sort -u | awk '{ print "x", $2 }')

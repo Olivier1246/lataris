@@ -77,6 +77,10 @@ jobs:
           contrib/deploy/staging/staging.sh up 2>&1 | tee "$LOGS/up.log"
       - name: smoke test (scripts/staging_smoke.sh, every step)
         run: scripts/staging_smoke.sh 2>&1 | tee "$LOGS/smoke.log"
+      # What one server needs (contrib/deploy/README.md, "One server to start"): each service's memory high-water mark
+      # after the smoke test exercised it, and the volumes' sizes, in the job summary.
+      - name: each service's memory and disk (footprint.sh)
+        run: contrib/deploy/staging/footprint.sh lataris-staging | tee "$LOGS/footprint.md" >> "$GITHUB_STEP_SUMMARY"
       # Before down removes the containers: their logs, and what is running, for a run that failed.
       - name: the rehearsal's container logs, for a failed run
         if: failure() && steps.up.outcome != 'skipped'
@@ -145,6 +149,8 @@ jobs:
           contrib/deploy/staging/staging.sh --main up 2>&1 | tee "$LOGS/up.log"
       - name: smoke test (scripts/staging_smoke.sh --network main)
         run: scripts/staging_smoke.sh --network main 2>&1 | tee "$LOGS/smoke.log"
+      - name: each service's memory and disk (footprint.sh)
+        run: contrib/deploy/staging/footprint.sh lataris-staging-main | tee "$LOGS/footprint.md" >> "$GITHUB_STEP_SUMMARY"
       - name: the rehearsal's container logs, for a failed run
         if: failure() && steps.up.outcome != 'skipped'
         run: |

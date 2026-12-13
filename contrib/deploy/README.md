@@ -12,7 +12,7 @@ https://github.com/lataris-network/lataris, where the website's documentation li
 |---|---|
 | Main's settings, the testnet's settings | `contrib/deploy/site.env`, `contrib/deploy/site.testnet.env` |
 | Rendering each machine's configuration | `contrib/deploy/render.sh` |
-| Provisioning a fresh Debian 12 server | `contrib/deploy/provision.sh` |
+| Provisioning a fresh Debian 12 or 13 server | `contrib/deploy/provision.sh` |
 | Templates (Caddy, nftables, latarisd, ltr-maker, Prometheus, the status probe) | `contrib/deploy/templates/` |
 | systemd units and drop-ins | `contrib/deploy/systemd/` |
 | SSH: sshd's drop-in, the lock-out guards | `contrib/deploy/ssh/`, `contrib/deploy/ssh-guard.sh` |
@@ -40,13 +40,112 @@ backups, upgrades, incidents).
   Using other servers for the testnet's explorer, faucet, maker, pool or status page is the alternative ("Both
   networks, other layouts").
 - **A domain** and its DNS (`lataris.com` in the settings; change `DOMAIN` and every host name below it for another).
-- **Servers**: Debian 12, SSH as root (or a sudo user) **by key**, in three regions for the seeds (ADR 0011).
+- **Servers**: Debian 12 or 13, SSH as root (or a sudo user) **by key**, in three regions for the seeds (ADR 0011).
+  To start on **one server** instead, read "One server to start" below first.
 - **Two release keys** in `contrib/release-signers` (docs/RELEASE.md, "Keys") on two maintainers' machines, and a
   release signed by both.
 - **Values for the settings** (step 3), and the secrets you keep offline: the age key for backups, the metrics
   password, the faucet's and the maker's recovery words (shown once, step 9).
 - **No paid service is needed.** Certificates are Let's Encrypt's; the maker's Bitcoin side is a signet node you run;
   its Ethereum side uses public Sepolia operators.
+
+### One server to start
+Every public service of both networks on one machine: the smallest launch, at the cost named under "What one server
+gives up". Steps 3 to 11 apply as written, with the differences below; steps 1 and 2 are replaced by this section.
+
+**The server.** One Debian 12 or 13 server, SSH as root by key, with an IPv4 address that stays its own (the fixed
+seeds compile it in, step 4). Recommended: 6 vCPU, 12 GB of memory, 100 GB SSD; 8 GB carries the usual load without the demo
+maker, but not both seeds flooded at once ("Memory and disk", below).
+
+**The settings** (step 3: the required values, and these lines):
+
+| File | Lines |
+|---|---|
+| `site.env` (main) | `MACHINES=seed1+explorer+pool+website+status`, `TESTNET_ALONGSIDE=yes`, `MONITOR_SOURCES=` (empty: Prometheus reads this server's two nodes on loopback, so no metrics site is opened and no metrics password is needed), `ALERT_MIN_PEERS=1` (there is no second seed to connect to) |
+| `site.testnet.env` (the testnet beside main) | `MACHINES=seed1+explorer+faucet+maker+pool`, `INSTANCE=testnet` (as shipped), `MINER_THREADS=0` (nothing on the server mines) |
+
+Without the demo maker (an 8 GB server): `MACHINES=seed1+explorer+faucet+pool` in the testnet's file; its settings and
+its DNS record are then unused. Without the pool: leave `+pool` out of both lines (then no `POOL_ADDRESS` and no pool
+records).
+
+**DNS** (every name to the one server; `<server>` is its address, AAAA only if it has IPv6):
+
+| Name | Type | Value |
+|---|---|---|
+| `lataris.com` | A, AAAA | `<server>` |
+| `www.lataris.com`, `status.lataris.com` | CNAME | `lataris.com` |
+| `explorer.lataris.com`, `wallet.lataris.com`, `pool.lataris.com` | A, AAAA | `<server>` |
+| `testnet-explorer.lataris.com`, `testnet-wallet.lataris.com`, `faucet.lataris.com`, `testnet-faucet.lataris.com`, `testnet-maker.lataris.com`, `testnet-pool.lataris.com` | A, AAAA | `<server>` |
+| `seed1.lataris.com`, `seed2.lataris.com`, `seed3.lataris.com` | A | `<server>` (IPv4 only) |
+| `lataris.com` | CAA | as in step 2 |
+
+The three seed names are the DNS seeds compiled into latarisd; all three answer with this server until seed servers of
+their own take over two of them. Only `seed1` has a site on 443 (its redirect); nothing uses HTTPS on the other two.
+`contrib/deploy/fixed-seeds.sh` (step 4) lists the server's address once for each network.
+
+**Render and provision** (step 7): the machine is called `seed1` (a machine is named after its first role); main
+first, then the testnet on the same server, without `--metrics-password-file`:
+```sh
+contrib/deploy/render.sh --env contrib/deploy/site.env --out contrib/deploy/out-main
+contrib/deploy/render.sh --env contrib/deploy/site.testnet.env --out contrib/deploy/out-testnet
+contrib/deploy/provision.sh --rendered out-main/seed1 --release R       # on the server: packages, firewall, SSH, Caddy, main
+contrib/deploy/provision.sh --rendered out-testnet/seed1 --release R    # then the testnet beside it
+```
+
+**Nothing on the server mines.** Some hosts forbid cryptocurrency mining on their servers (OVHcloud's terms do). With
+`MINER_THREADS=0` the faucet's miner is off, and blocks are mined on your own computer, which runs a node of its own that
+finds the server by the seed names:
+```sh
+latarisd --network main                                     # a node of main (keep it running)
+ltr-miner --network main --address lt1… --threads 4         # beside it: main's first blocks (step 8)
+latarisd --network testnet                                  # a node of the testnet
+ltr-miner --network testnet --address tlt1… --threads 4     # beside it: coins for the faucet's address
+```
+The faucet's address is `wallet.address` in `https://faucet.lataris.com/api/status`; its coins can be spent 100 blocks
+after they were mined, and until then the faucet shows as degraded. The pool (`ltr-pool`) does not mine either: it
+hands out work and checks the shares miners send from their own machines. It is still the one role a host's mining
+clause could be read against: leave it off the first server if in doubt, and add it later on a host that allows it.
+
+**Memory and disk.** Measured in the rehearsal on 2026-12-13 (run 49117316380, `seed-memory.sh`): a network's node at
+rest with 30,000 blocks, about 580 MiB; with 200 peers each asking for the whole chain twice, 1,909 MiB on main's
+settings and 2,492 MiB with the testnet's chain-serving load; plus, per node, up to 768 MiB of proof-of-work caches
+(256 MiB each: the current and next key, and a third for a moment at a key change). The other services' high-water
+marks are in every rehearsal's job summary (`contrib/deploy/staging/footprint.sh`, after the smoke test). So 12 GB
+holds both nodes flooded at once (about 6.5 GB) and leaves more than 5 GB for the services, the signet node (Bitcoin
+Core's defaults: a 450 MiB database cache and a 300 MB mempool) and the system. On 8 GB without the maker, both nodes
+at rest take about 2.2 GB with their caches and one flooded node about 3.3 GB, but both flooded at once would leave too
+little for the rest: choose 12 GB if the seeds may draw such floods. Disk: both chains start empty, and a block holds
+at most 800,000 weight units, so they grow by at most about 1.2 GB a day on main (a block a minute) and 2.3 GB on the
+testnet (one every 30 seconds) if every block were full, and by a few MB a day with a new network's nearly empty
+blocks; each explorer's index follows its chain. The signet node's chain with its two indexes is a few GB (not measured
+here). The rest is small: Prometheus' 60 days, the journal's 1 GiB, four encrypted backups of each kind.
+`DiskAlmostFull` (`ALERT_DISK_PERCENT`) warns before the disk fills.
+
+**What one server gives up.**
+- **The seeds alone.** The node that takes every inbound connection is the node the explorer, the wallet service and the
+  pool read, so a flood of peers takes memory and CPU from them; and the ADR 0011 measurement refuses a seed that runs
+  anything else, so it waits for seed servers of their own.
+- **Three regions.** One data centre: its outage, or a network cut there, takes away both networks' only public nodes.
+  Nodes already running keep their peers and their chain, but a new node finds nobody until the server is back.
+- **No single point of failure.** When the server is down, the website, both explorers and web wallets, the faucet,
+  the maker, the pool and the status page are down together, and the status page cannot say so (it runs there): check
+  it from elsewhere, for example `curl -fsS https://status.lataris.com/status.json` from your own computer.
+- The services' credentials and the faucet's and the maker's keys share a machine with a public P2P listener, and the two
+  networks share one kernel (their units, users and directories stay apart). Backups still leave the server ("Backups").
+
+**Growing later.** Add a seed server (seed2, then seed3), each a Debian 12 or 13 server in another region:
+1. `site.env`: `MACHINES=seed1+explorer+pool+website+status,seed2` and `MONITOR_SOURCES=` the first server's IPv4 and
+   IPv6 addresses (its Prometheus now reads the new server's metrics); `site.testnet.env`:
+   `MACHINES=seed1+explorer+faucet+maker+pool,seed2`. Render both.
+2. Provision the new server (main, then the testnet, with the metrics password, the same on both servers), check
+   `nc -vz <new address> 47333` and `47433`, then change one record: `seed2.lataris.com` A to the new address.
+3. Provision the first server again (its nodes now keep `seed2` connected; Prometheus scrapes it), with
+   `--metrics-password-file`. Set `ALERT_MIN_PEERS=2` again once all three seeds run (each then has two).
+
+No new release is needed: the DNS seed names stay, and the fixed seed compiled into the release (the first server's
+address) keeps working while the server keeps that address. Run `fixed-seeds.sh` again before the next release you make
+anyway, so it carries the new seeds too. Moving another role to a server of its own works the same way: its own item in
+`MACHINES`, render, provision the new server, provision the first again, then point the role's records at the new server.
 
 ### 1. Machines and roles
 | Server (default name) | Main runs | The testnet runs beside it | Public ports |
@@ -271,7 +370,7 @@ Nothing below can be done from the repository; each item blocks the step named.
 
 | Item | What for | Blocks |
 |---|---|---|
-| **Servers**: seven Debian 12 machines by default (below), with SSH as root (or a sudo user) **by key** | running the roles | everything |
+| **Servers**: seven Debian 12 or 13 machines by default (below; one server is enough to start: "One server to start"), with SSH as root (or a sudo user) **by key** | running the roles | everything |
 | **Three regions for the seeds** (for example Europe, North America, East Asia) | the seeds, and the ADR 0011 measurement | the measurement |
 | **The domain and its DNS** (records below; the accounts secured as in "Accounts and DNS") | names, certificates, the DNS seeds compiled into latarisd | everything |
 | `ACME_EMAIL` in site.env | the certificate authority's contact | rendering |
@@ -367,8 +466,8 @@ contrib/deploy/provision.sh --rendered out/<machine> --release ~/release-<versio
   --metrics-password-file ~/metrics.password
 shred -u ~/metrics.password
 ```
-`provision.sh` (Debian 12 only, as root; `--help` lists its options) does, in this order:
-1. checks, before changing anything: Debian 12, the rendered files, that the firewall opens the port sshd
+`provision.sh` (Debian 12 or 13, as root; `--help` lists its options) does, in this order:
+1. checks, before changing anything: Debian 12 or 13, the rendered files, that the firewall opens the port sshd
    listens on, and that root or the user who ran sudo has a public key sshd accepts ("SSH");
 2. packages: nftables, chrony, unattended-upgrades, sshguard, age, zstd, Prometheus' node exporter, Caddy
    from Caddy's own apt repository, and Prometheus and Alertmanager on the status machine. Caddy's signing
@@ -871,7 +970,7 @@ cannot read them back): `rsync root@faucet.lataris.com:/var/backups/lataris/ ./b
 | The point of sale's token (a shop) | docs/POS.md |
 | TLS keys | Caddy renews by itself; to replace a key now, delete the name's directory under `/var/lib/caddy/.local/share/caddy/certificates/` and `systemctl reload caddy` |
 | SSH keys | add the new key to `~/.ssh/authorized_keys`, log in with it, then remove the old one; `ssh-guard.sh keys` (as root) lists what sshd would accept |
-| A machine believed compromised | treat its secrets as known: rebuild it from a fresh Debian 12 (new SSH host keys, new RPC users, a new administrator password), and for the faucet move the coins to a new wallet |
+| A machine believed compromised | treat its secrets as known: rebuild it from a fresh Debian 12 or 13 (new SSH host keys, new RPC users, a new administrator password), and for the faucet move the coins to a new wallet |
 
 The faucet wallet's password goes from one root-only file to the wallet service, never on a command line
 (written from the wallet's API, docs/WALLET.md `changepassword`):
@@ -1108,10 +1207,16 @@ plain name and share no unit or user with main's, that main's Caddy accepts the 
 `conf.d`), that main's firewall opens the testnet's ports only with `TESTNET_ALONGSIDE=yes`, that the maker's settings
 are the demo's (and Sepolia's once SwapLock is set), that the maker's SwapLock code hash is the release's pin, that
 every host name of both settings files is in this README's DNS list, and that the refusals (a faucet or a maker on main,
-a Docker instance, a missing Bitcoin Core pin) hold.
+a Docker instance, a missing Bitcoin Core pin) hold. The one-server layout ("One server to start") is rendered for both
+networks and checked the same way (Caddy with the testnet's sites, the firewall, Prometheus, the units), with every
+rendered system-users file loaded by `systemd-sysusers` and `fixed-seeds.sh` listing a shared address once.
 
-What it cannot check without servers: `provision.sh` on a Debian 12 machine (it is checked by shellcheck,
+What it cannot check without servers: `provision.sh` on a Debian 12 or 13 machine (it is checked by shellcheck,
 and its parts by the tests above), certificates being obtained, and the images and containers running (the
 staging rehearsal does that). Debian 12's own Prometheus (2.42), Alertmanager (0.25) and nftables (1.0.6)
 packages, which the native variant installs, are older than the versions the checks use; the rendered
-files use nothing newer than those support, as far as their documentation says.
+files use nothing newer than those support, as far as their documentation says. On Debian 13 (checked on
+2026-12-13 in a `debian:trixie-slim` container: the packages, Caddy's repository with apt 3's signature check, OpenSSH
+10 with the kit's drop-in, sshguard's journal reader and parser on OpenSSH 10's `sshd-session` messages, systemd 257
+verifying every unit and loading the system users, Prometheus 2.53, Alertmanager 0.28, nftables 1.1.3, Python 3.13)
+the one-server layout's files pass the same checks.

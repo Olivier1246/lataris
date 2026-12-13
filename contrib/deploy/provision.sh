@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision one machine of a Lataris network (main or the public testnet) on a fresh Debian 12 server (contrib/deploy/README.md).
+# Provision one machine of a Lataris network (main or the public testnet) on a fresh Debian 12 or 13 server (contrib/deploy/README.md).
 # Run as root on the server, from a copy of the repository (it uses contrib/deploy and scripts/), after
 # rendering this machine's configuration with contrib/deploy/render.sh. Running it again is safe: it
 # brings the machine to the same state, and with a newer --release it upgrades (contrib/deploy/README.md).
@@ -27,7 +27,7 @@
 #   --yes                do not stop to confirm an ADMIN_SOURCES list applied from a session that is not
 #                        over SSH
 #
-# What it does, in order: checks (Debian 12, root, the rendered files, sshd's port against the
+# What it does, in order: checks (Debian 12 or 13, root, the rendered files, sshd's port against the
 # firewall's, a public key sshd accepts for root or the user who ran sudo), packages (nftables, chrony,
 # unattended-upgrades, sshguard, Caddy from its own apt repository, its signing key checked against the
 # fingerprints below and the repository pinned to the caddy package, Prometheus' node exporter; Prometheus
@@ -116,7 +116,12 @@ done
 [ "$(id -u)" = 0 ] || die "run as root"
 # shellcheck source=/dev/null
 . /etc/os-release
-[ "${ID:-}" = debian ] && [ "${VERSION_ID:-}" = 12 ] || die "this is for Debian 12 (found ${PRETTY_NAME:-unknown})"
+# Debian 12 (bookworm) and 13 (trixie): the packages, Caddy's repository, OpenSSH, sshguard and systemd units of both
+# are checked (contrib/deploy/README.md, "Requirements").
+case "${ID:-}:${VERSION_ID:-}" in
+  debian:12 | debian:13) ;;
+  *) die "this is for Debian 12 or 13 (found ${PRETTY_NAME:-unknown})" ;;
+esac
 [ -n "$rendered" ] && [ -f "$rendered/machine.env" ] && [ -f "$rendered/roles" ] \
   || die "--rendered needs a machine's directory from contrib/deploy/render.sh"
 
@@ -240,7 +245,7 @@ nft -f /etc/nftables.conf
 if [ "$ssh_present" = 1 ]; then
   say "SSH: keys only (/etc/ssh/sshd_config.d/10-lataris.conf)"
   grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config \
-    || die "/etc/ssh/sshd_config does not include /etc/ssh/sshd_config.d/*.conf (Debian 12's does, at its top): add that line first"
+    || die "/etc/ssh/sshd_config does not include /etc/ssh/sshd_config.d/*.conf (Debian 12's and 13's do, at its top): add that line first"
   dropin=/etc/ssh/sshd_config.d/10-lataris.conf
   before="$(mktemp)" had=0
   if [ -f "$dropin" ]; then cp -p "$dropin" "$before"; had=1; fi

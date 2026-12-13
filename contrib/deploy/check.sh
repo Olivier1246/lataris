@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Static checks of the deploy kit (contrib/deploy/README.md, "Checking the kit"): nothing is started or
 # deployed. It renders every machine of both networks' settings (site.env is main's, site.testnet.env the
-# testnet's; with stand-ins for the operator's values) for both targets, the testnet on main's machines, and the
+# testnet's; with stand-ins for the operator's values) for both targets, the testnet on main's machines, one server for
+# both networks (README, "One server to start"), and the
 # two staging rehearsals (regtest, and main on its real parameters), then checks the result with the real tools, through their official
 # Docker images where they are not installed:
 #   caddy validate (every Caddyfile), promtool check config and test rules, amtool check-config,
@@ -1795,8 +1796,45 @@ a, b = (open(p).read() for p in sys.argv[1:])
 assert "[devnet]" in a and "[main]" in b and "metricsport = 47436" in a and "metricsport = 47336" in b, (a[:300], b[:300])
 print("ok")
 PY
-check "the units of every rendered deployment verify (main, the testnet, the instance)" bash -c "
-  for d in '$work'/main-native/seed1 '$work'/main-native/explorer '$work'/main-native/pool '$work'/native/faucet '$work'/inst/seed1 '$work'/inst/explorer '$work'/inst/pool; do
+# One server to start (README, "One server to start"): every role of main on one machine, the testnet beside it
+# with its faucet, maker and pool, no miner, and no metrics site (Prometheus reads this machine's nodes on loopback).
+sed -e 's/^MACHINES=.*/MACHINES=seed1+explorer+pool+website+status/' -e 's/^MONITOR_SOURCES=.*/MONITOR_SOURCES=/' \
+    -e 's/^ALERT_MIN_PEERS=.*/ALERT_MIN_PEERS=1/' "$work/along.env" > "$work/one-main.env"
+sed -e 's/^MACHINES=.*/MACHINES=seed1+explorer+faucet+maker+pool/' -e 's/^MINER_THREADS=.*/MINER_THREADS=0/' "$work/inst.env" > "$work/one-testnet.env"
+check "render (one server: main)" "$kit/render.sh" --env "$work/one-main.env" --out "$work/one-main"
+check "render (one server: the testnet beside main)" "$kit/render.sh" --env "$work/one-testnet.env" --out "$work/one-testnet"
+check "one server: one machine per network with every role, both networks' public ports, both nodes scraped, no miner" bash -c "
+  [ \"\$(ls '$work/one-main')\" = seed1 ] && [ \"\$(ls '$work/one-testnet')\" = seed1 ] &&
+  [ \"\$(tr '\n' ' ' < '$work/one-main/seed1/roles')\" = 'seed1 explorer pool website status ' ] &&
+  [ \"\$(tr '\n' ' ' < '$work/one-testnet/seed1/roles')\" = 'seed1 explorer faucet maker pool ' ] &&
+  for p in 47333 47433 47350 47450; do grep -q \"tcp dport \$p \" '$work/one-main/seed1/etc/nftables.conf' || exit 1; done &&
+  grep -q 'job_name: latarisd-local' '$work/one-main/seed1/etc/prometheus/prometheus.yml' &&
+  grep -q 'job_name: latarisd-testnet-local' '$work/one-main/seed1/etc/prometheus/prometheus.yml' &&
+  ! grep -q ':9443' '$work/one-main/seed1/etc/caddy/Caddyfile' &&
+  grep -qx 'MINER_THREADS=0' '$work/one-testnet/seed1/machine.env'"
+check "nft -c one-main/seed1" unshare -rn nft -c -f "$work/one-main/seed1/etc/nftables.conf"
+check "caddy validate: one server (main's sites with the testnet's in conf.d)" bash -c "
+  d='$work/confd1'; rm -rf \"\$d\"; mkdir -p \"\$d/conf.d\"; echo '# placeholder' > \"\$d/conf.d/00-lataris.caddy\"
+  cp '$work/one-testnet/seed1/etc/caddy/conf.d/lataris-testnet.caddy' \"\$d/conf.d/\"; chmod -R a+rX \"\$d\"
+  docker run --rm -e 'LTR_METRICS_HASH=$hash' -v '$work/one-main/seed1/etc/caddy/Caddyfile:/etc/caddy/Caddyfile:ro' -v \"\$d/conf.d:/etc/caddy/conf.d:ro\" \
+    '$caddy_img' caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
+cp "$kit/templates/prometheus/lataris.rules.test.yml" "$work/one-main/seed1/etc/prometheus/rules/"
+check "promtool check config (one server)" docker run --rm --entrypoint promtool -v "$work/one-main/seed1/etc/prometheus:/etc/prometheus:ro" \
+  "$prometheus_img" check config /etc/prometheus/prometheus.yml
+check "fixed-seeds.sh lists an address once when several seed names share it (one server)" bash -c "
+  printf 'SEED1_HOST=localhost\nSEED2_HOST=localhost\nSEED3_HOST=localhost\n' > '$work/seeds.env'
+  out=\"\$('$kit/fixed-seeds.sh' --network main --env '$work/seeds.env')\" || exit 1
+  [ \"\$(grep -c '\"127.0.0.1:47333\"' <<< \"\$out\")\" = 1 ] && grep -q 'listed above' <<< \"\$out\""
+# systemd-sysusers refuses the whole file for one bad line (a ':' in a description, for one), and provision.sh creates
+# every service's user with it: each rendered file must load.
+check "every rendered sysusers file loads with systemd-sysusers" bash -c "
+  for f in '$work'/*/*/etc/sysusers.d/*.conf; do
+    r=\"\$(mktemp -d)\"; mkdir -p \"\$r/etc\"
+    systemd-sysusers --root=\"\$r\" \"\$f\" || { echo \"\$f\"; exit 1; }
+    rm -rf \"\$r\"
+  done"
+check "the units of every rendered deployment verify (main, the testnet, the instance, one server)" bash -c "
+  for d in '$work'/main-native/seed1 '$work'/main-native/explorer '$work'/main-native/pool '$work'/native/faucet '$work'/inst/seed1 '$work'/inst/explorer '$work'/inst/pool '$work'/one-main/seed1 '$work'/one-testnet/seed1; do
     r=\"$work/vroot-\${d##*/}-\$(basename \$(dirname \$d))\"; rm -rf \"\$r\"; mkdir -p \"\$r/usr/local/bin\" \"\$r/usr/local/sbin\" \"\$r/usr/bin\" \"\$r/etc/systemd/system\"
     for b in latarisd ltr-walletd ltr-explorer ltr-faucet ltr-pool ltr-miner ltr-maker bitcoind; do printf '#!/bin/sh\n' > \"\$r/usr/local/bin/\$b\"; done
     for f in \"\$d\"/usr/local/sbin/*; do cp \"\$f\" \"\$r/usr/local/sbin/\"; done

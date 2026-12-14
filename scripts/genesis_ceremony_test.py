@@ -3,6 +3,10 @@ network beyond 127.0.0.1, a few seconds): a launch time before the run is refuse
 latest Bitcoin block or cannot be read are refused, and agreeing sources give the headline. Every run here is a
 --dry-run, so nothing is built or written even if a check failed to refuse.
 
+Since main's launch (MAIN_GENESIS_PROVISIONAL = false in params.rs) the script refuses every ceremony, a dry run
+included, so the launch-day checks cannot be reached: they are skipped, and one test checks the refusal. A tree
+that sets the flag true again (a new network) runs them as before.
+
   python3 -I scripts/genesis_ceremony_test.py
 """
 import datetime
@@ -16,6 +20,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "genesis_ceremony.sh"
+PARAMS = ROOT / "crates" / "ltr-consensus" / "src" / "params.rs"
+PROVISIONAL = "pub const MAIN_GENESIS_PROVISIONAL: bool = true;" in PARAMS.read_text(encoding="utf-8")
+FINAL = "main's genesis is final (MAIN_GENESIS_PROVISIONAL = false): the ceremony refuses to run"
 
 HASH_A = "0" * 19 + "6e166c33d4d3987f405a5d4fc3256a5b8c9d0e1f2a3b4c5d6e7f8"[:45]
 HASH_B = "0" * 20 + "9f0e1d2c3b4a59687706f5e4d3c2b1a0918273645546372819a0b"[:44]
@@ -71,6 +78,26 @@ def sources(*fakes):
     return out
 
 
+@unittest.skipIf(PROVISIONAL, "main's genesis is provisional: the ceremony can still run")
+class AfterTheLaunch(unittest.TestCase):
+    def setUp(self):
+        now = int(time.time())
+        self.a = FakeEsplora(979_892, HASH_A, now - 300)
+        self.b = FakeEsplora(979_892, HASH_A, now - 300)
+        self.addCleanup(self.a.close)
+        self.addCleanup(self.b.close)
+
+    def test_a_second_ceremony_is_refused_before_any_source_is_asked(self):
+        for launch in ("now", str(int(time.time()) + 3600)):
+            r = ceremony("--launch", launch, *sources(self.a, self.b))
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("no longer provisional", r.stderr)
+            self.assertIn("a new genesis is a new network", r.stderr)
+            self.assertNotIn("Headline:", r.stdout)
+        self.assertEqual(self.a.requests + self.b.requests, 0)
+
+
+@unittest.skipUnless(PROVISIONAL, FINAL)
 class Ceremony(unittest.TestCase):
     def setUp(self):
         now = int(time.time())

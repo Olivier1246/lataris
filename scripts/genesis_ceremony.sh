@@ -334,7 +334,13 @@ def new_files(result, facts):
                      "params.rs MAIN_GENESIS_TIME comment")
     p = replace_once(p, f"pub const MAIN_GENESIS_MESSAGE: &[u8] =\n    {rust_bytes_literal(old['message'])};",
                      f"pub const MAIN_GENESIS_MESSAGE: &[u8] =\n    {rust_bytes_literal(msg)};", "params.rs MAIN_GENESIS_MESSAGE")
-    p = replace_once(p, "pub const MAIN_GENESIS_PROVISIONAL: bool = true;",
+    if provisional():
+        p = replace_once(p, "pub const MAIN_GENESIS_PROVISIONAL: bool = true;",
+                         "pub const MAIN_GENESIS_PROVISIONAL: bool = false;", "params.rs MAIN_GENESIS_PROVISIONAL")
+    else:
+        # After the launch only --self-test comes here (a ceremony is refused before it reads a source): the flag
+        # is false already, and stays.
+        replace_once(p, "pub const MAIN_GENESIS_PROVISIONAL: bool = false;",
                      "pub const MAIN_GENESIS_PROVISIONAL: bool = false;", "params.rs MAIN_GENESIS_PROVISIONAL")
     p = replace_once(p, f"assert_eq!(MAIN_GENESIS_MESSAGE.len(), {len(old['message'].encode())});",
                      f"assert_eq!(MAIN_GENESIS_MESSAGE.len(), {len(msg.encode())});", "params.rs message length test")
@@ -365,7 +371,9 @@ def new_files(result, facts):
     f = sub_once(f, r'^  hash: "[0-9a-f]{64}",$', f'  hash: "{h}",', "facts.ts MAIN_GENESIS.hash")
     f = sub_once(f, r"^  time: [0-9_]+,$", f"  time: {underscores(t)},", "facts.ts MAIN_GENESIS.time")
     f = sub_once(f, r'^  message: "[^"\n]*",$', f"  message: {json.dumps(msg)},", "facts.ts MAIN_GENESIS.message")
-    f = sub_once(f, r"^  provisional: true,$", "  provisional: false,", "facts.ts MAIN_GENESIS.provisional")
+    # As for params.rs above: true before the launch, false (and kept) after it.
+    f = sub_once(f, r"^  provisional: true,$" if provisional() else r"^  provisional: false,$", "  provisional: false,",
+                 "facts.ts MAIN_GENESIS.provisional")
     out[FACTS] = f
 
     n = open(NETWORKS, encoding="utf-8").read()

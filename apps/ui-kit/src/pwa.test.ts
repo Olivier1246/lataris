@@ -11,7 +11,8 @@ import {
   dismissInstall,
   getPwaState,
   inDesktopApp,
-  isIosSafari,
+  isIos,
+  isIosBrowser,
   reserveDockSpace,
   resetPwaForTests,
   startPwa,
@@ -253,21 +254,48 @@ describe("the dock's space", () => {
   });
 });
 
-describe("Safari on an iPhone or iPad", () => {
+describe("browsers on an iPhone or iPad", () => {
   const SAFARI_IPHONE =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
   const CHROME_IPHONE =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1";
+  const EDGE_IPHONE =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/131.0 Version/18.1 Mobile/15E148 Safari/605.1.15";
+  const FIREFOX_IPHONE =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/131.0 Mobile/15E148 Safari/605.1.15";
+  const OPERA_IPHONE =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) OPiOS/16.0 Mobile/15E148 Safari/9537.53";
+  const GOOGLE_APP_IPHONE =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) GSA/330.0 Mobile/15E148 Safari/604.1";
   const IPAD_DESKTOP_MODE =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
   const ANDROID_CHROME =
     "Mozilla/5.0 (Linux; Android 15; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
 
   it("is told how to add the app to the Home Screen; nobody else is", () => {
-    expect(isIosSafari(SAFARI_IPHONE)).toBe(true);
-    expect(isIosSafari(IPAD_DESKTOP_MODE, true)).toBe(true);
-    expect(isIosSafari(IPAD_DESKTOP_MODE, false)).toBe(false);
-    expect(isIosSafari(CHROME_IPHONE)).toBe(false);
-    expect(isIosSafari(ANDROID_CHROME)).toBe(false);
+    expect(isIosBrowser(SAFARI_IPHONE)).toBe(true);
+    expect(isIosBrowser(IPAD_DESKTOP_MODE, true)).toBe(true);
+    expect(isIosBrowser(IPAD_DESKTOP_MODE, false)).toBe(false);
+    expect(isIosBrowser(CHROME_IPHONE)).toBe(true);
+    expect(isIosBrowser(EDGE_IPHONE)).toBe(true);
+    expect(isIosBrowser(FIREFOX_IPHONE)).toBe(true);
+    expect(isIosBrowser(OPERA_IPHONE)).toBe(false);
+    expect(isIosBrowser(GOOGLE_APP_IPHONE)).toBe(false);
+    expect(isIosBrowser(ANDROID_CHROME)).toBe(false);
+  });
+
+  it("knows an iPhone or iPad by the device, in a browser or inside the installed home-screen app", () => {
+    const HOME_SCREEN_APP =
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
+    const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+    const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+    expect(isIos(SAFARI_IPHONE)).toBe(true);
+    expect(isIos(HOME_SCREEN_APP)).toBe(true);
+    expect(isIosBrowser(HOME_SCREEN_APP)).toBe(false);
+    expect(isIos(CHROME_IPHONE)).toBe(true);
+    expect(isIos(IPAD_DESKTOP_MODE, true)).toBe(true);
+    expect(isIos(MAC, false)).toBe(false);
+    expect(isIos(ANDROID_CHROME)).toBe(false);
+    expect(isIos(WINDOWS)).toBe(false);
   });
 });

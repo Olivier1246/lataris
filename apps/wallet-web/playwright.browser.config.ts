@@ -27,5 +27,7 @@ export default defineConfig({
     { name: "views", testMatch: /views\.spec\.ts/, dependencies: ["flows"], use: { ...devices["Desktop Chrome"] } },
     // The browser wallet in every language and its language offer (e2e-browser/languages.spec.ts).
     { name: "languages", testMatch: /languages\.spec\.ts/, dependencies: ["flows"], use: { ...devices["Desktop Chrome"] } },
+    // The install path on a phone: the iPhone plate, the installed app, the install dock (e2e-browser/install.spec.ts).
+    { name: "install", testMatch: /install\.spec\.ts/, dependencies: ["flows"], use: { ...devices["Desktop Chrome"] } },
   ],
 });

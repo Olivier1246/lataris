@@ -128,12 +128,16 @@ export const enBrowser = {
   "dashboard.your_wallet_is_ready": "Your wallet is ready.",
   "dashboard.your_wallet_is_restored": "Your wallet is restored.",
   // keepdata
+  "keepdata.a_browser_on_an_iphone_or_ipad_can_erase": "A browser on an iPhone or iPad can erase a site's data after 7 days without a visit. Add the wallet to your Home Screen, or keep the wallet file.",
   "keepdata.a_wallet_file_can_be_guessed_at": "A wallet file can be guessed at offline, so keep it as safe as your recovery words.",
   "keepdata.continue": "Continue",
   "keepdata.download_wallet_file": "Download wallet file",
   "keepdata.keep_a_copy_of_your_wallet": "Keep a copy of your wallet",
   "keepdata.this_browser_may_delete_this_wallets": "This browser may delete this wallet's data. Your recovery words are the backup.",
+  "keepdata.tap_the_button_again_to_open_the_share": "Tap the button again to open the share sheet.",
   "keepdata.wallet_file_saved": "Wallet file saved.",
+  // install
+  "install.open_the_wallet_in_its_own_window": "Open the wallet in its own window, from your desktop or home screen.",
   // openfile
   "openfile.a_file_saved_as_lataris_wallet_ltw": "A file saved from a Lataris wallet, ending in .ltw.",
   "openfile.at_least_10_characters_it_unlocks_the": "At least 10 characters. It unlocks the wallet in this browser. Nobody can reset it.",
@@ -182,6 +186,7 @@ export const enBrowser = {
   "vaultrestore.type_it_again": "Type it again",
   "vaultrestore.wallet_file_saved": "Wallet file saved.",
   // vaultsettings
+  "vaultsettings.a_browser_on_an_iphone_or_ipad_can_erase": "A browser on an iPhone or iPad can erase a site's data after 7 days without a visit. Add the wallet to your Home Screen, or keep the wallet file.",
   "vaultsettings.about": "About",
   "vaultsettings.ask_the_browser_to_keep_it": "Ask the browser to keep it",
   "vaultsettings.at_least_10_characters_nobody_can_reset": "At least 10 characters. Nobody can reset it.",
@@ -233,6 +238,9 @@ export const enBrowser = {
   "vaultunlock.unlock_your_wallet": "Unlock your wallet",
   "vaultunlock.wallet_password": "Wallet password",
   // vaultwelcome
+  "vaultwelcome.a_wallet_made_in_this_tab_stays_in": "A wallet made in this browser tab stays in this tab: the installed app keeps its own data.",
+  "vaultwelcome.install_the_wallet_first": "Install the wallet first",
+  "vaultwelcome.on_an_iphone_or_ipad_tap_share_then": "On an iPhone or iPad, tap Share, then Add to Home Screen. Then create or restore your wallet from the new icon.",
   "vaultwelcome.about_two_minutes": "About two minutes",
   "vaultwelcome.a_lataris_wallet_made_in_this": "A Lataris wallet, made in this browser and kept on this device. No account, no email.",
   "vaultwelcome.check_three_of_them": "Check three of them",

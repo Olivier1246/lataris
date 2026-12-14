@@ -1236,7 +1236,23 @@ wallet. Swaps run in the desktop and Android apps: the dashboard's Swap card nam
 page.
 
 **Pinned builds.** A service worker serves only the files of the build it installed, each checked against the
-SHA-384 built into it. A new build is offered only when it is listed in the release's signed manifest (two
+SHA-384 built into it. At install it keeps each file with the headers the server sent. When one of the files is
+missing from its cache (a browser may delete the site's Cache Storage and keep the worker, for example under
+storage pressure), the worker fetches that file once more and uses it only if its SHA-384 is the pinned one;
+otherwise the page does not load. In detail: the fetch bypasses the HTTP cache, refuses redirects, gives up
+after 30 seconds and reads at most 4 MiB (the build fails on a larger file). The bytes are served, and put back
+in the cache, only when the answer is a same-origin 200 that was not redirected and the SHA-384 of those bytes
+equals the built-in one; the bytes hashed are the bytes served and cached. Unlike install, a repaired file keeps
+no header from the network: the worker gives it the Content-Type of its extension and the wallet site's
+security headers (Content-Security-Policy, Integrity-Policy, Permissions-Policy, the cross-origin, framing,
+type-sniffing and referrer headers), built into it from `apps/wallet-web/src/sw/repair.ts`, which a test holds
+to the site's Caddy templates. Anything else (no network, a time-out, another status, a redirect, a larger or
+different body, a file that is not part of the build or whose type the worker does not know) is answered with a
+504 and nothing is cached. Requests for the same missing file at the same time share one fetch. A file of
+another build never matches, so a page is never assembled from two builds: if a newer release is already on the
+site at that moment, the page stays closed until every wallet tab and window is closed; the new build then
+starts, as for any service-worker update. Repairing a file never installs or activates a worker.
+A new build is offered only when it is listed in the release's signed manifest (two
 release keys); before the release keys exist every new build counts as unsigned. The manifest is three files
 the site serves fresh (`Cache-Control: no-cache`): `/release/current.json` (`{"build": N, "version": "…"}`),
 `/release/SHA256SUMS` (the SHA-256 of every file of the site, named by its path in the release's `web/`
@@ -1245,7 +1261,9 @@ the script and the notice it is served, and refuses a notice whose build number 
 its own: a signed older release is no update) and `/release/SHA256SUMS.<name>.sig`, one SSH signature (namespace `lataris-release`) per
 maintainer of the embedded keys. `scripts/release.sh` writes the first two into `web/wallet/release/` and the
 release carries a copy of the sums as `SHA256SUMS.wallet`, which the maintainers sign offline with the rest
-of the release; `provision.sh` serves their signatures beside it (docs/RELEASE.md, "The browser wallet"). A new or changed service worker
+of the release; `provision.sh` serves their signatures beside it (docs/RELEASE.md, "The browser wallet").
+The page offers a new build only after this check, and switches to it on the user's tap; the browser also
+activates a waiting worker, with neither, once no tab or window uses the old one. A new or changed service worker
 nobody asked for makes the open page warn "Don't enter your password; use the desktop app." and close the vault.
 The desktop app verifies its own downloads. The web wallet runs the code this site serves.
 

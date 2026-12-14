@@ -2,7 +2,7 @@
 // the existing pages expect (always signed in: the wallet is in this browser), and the browser screens. In a
 // production build the pinned service worker is registered and its tripwire closes the vault.
 
-import { Announcer } from "@ltr/ui-kit";
+import { Announcer, startPwa } from "@ltr/ui-kit";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,6 +11,7 @@ import type { Locale } from "@ltr/ui-kit";
 import { LanguageProvider } from "../i18n/language";
 import { SessionProvider } from "../session";
 import { BrowserApp } from "./BrowserApp";
+import { InstallDock } from "./install";
 import { VaultProvider } from "./vault";
 
 export function mountBrowser(root: HTMLElement, client: QueryClient, locale: Locale): void {
@@ -29,6 +30,9 @@ export function mountBrowser(root: HTMLElement, client: QueryClient, locale: Loc
       return m.registerPinnedWorker();
     });
   }
+  // Install state only (the Install dock, the Home Screen hint): the pinned worker is the one worker, so the
+  // kit registers none and its update plate never shows.
+  startPwa({ app: "wallet", serviceWorker: null });
   createRoot(root).render(
     <StrictMode>
       <LanguageProvider initial={locale}>
@@ -38,6 +42,7 @@ export function mountBrowser(root: HTMLElement, client: QueryClient, locale: Loc
               <VaultProvider onTripwire={onTripwire}>
                 <SessionProvider>
                   <BrowserApp />
+                  <InstallDock />
                 </SessionProvider>
               </VaultProvider>
             </BrowserRouter>

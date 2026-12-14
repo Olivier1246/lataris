@@ -1,5 +1,4 @@
-// sri(): Subresource Integrity for the browser wallet's index.html (docs: the browser wallet design,
-// "Page security and pinning").
+// sri(): Subresource Integrity for the browser wallet's index.html (docs/WALLET.md, "Pinned builds").
 //
 // Contract
 // - Build only. After the bundle is written (writeBundle, order "post"), it reads <outDir>/index.html and

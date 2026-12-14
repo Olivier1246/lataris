@@ -1,5 +1,5 @@
-// pinnedServiceWorker(): the browser wallet's pinned service worker, /sw.js (docs: the browser wallet
-// design, "Page security and pinning"; the worker itself: src/sw/sw.ts).
+// pinnedServiceWorker(): the browser wallet's pinned service worker, /sw.js (docs/WALLET.md, "Pinned
+// builds"; the worker itself: src/sw/sw.ts).
 //
 // Contract
 // - Build only. Options: `signersFile`, contrib/release-signers (allowed-signers format, docs/RELEASE.md),
@@ -20,6 +20,9 @@
 //   (src/sw/manifest.ts): an older signed release is not an update.
 // - The page's own bundle cannot hold the hash of the build it belongs to: the page asks the active worker
 //   ({type:"build"}, src/sw/tripwire.ts buildHash()).
+// - Every pinned file must be one the worker can repair (src/sw/repair.ts): an extension with a known
+//   Content-Type and at most REPAIR_MAX_BYTES, else the build fails, for the main and the testnet build
+//   alike (checkRepairable). A file could otherwise install and later never be repaired.
 // - Paths are URL paths as a browser writes them (`new URL(path, origin).pathname`), so the worker
 //   matches requests by `url.pathname` as is.
 
@@ -28,6 +31,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type Plugin } from "vite";
+import { contentTypeOf, REPAIR_MAX_BYTES } from "../src/sw/repair.ts";
 
 export interface Signer {
   /** The maintainer's name in the allowed-signers file: the release has SHA256SUMS.<name>.sig. */
@@ -104,6 +108,20 @@ export function pinFiles(files: { path: string; bytes: Uint8Array }[]): { files:
   return { files: Object.fromEntries(entries), hash };
 }
 
+/** Throws unless the worker could repair every file (src/sw/repair.ts): a known Content-Type for its
+ * extension, and at most REPAIR_MAX_BYTES. */
+export function checkRepairable(files: { path: string; bytes: Uint8Array }[]): void {
+  for (const f of files) {
+    const path = new URL(f.path, "https://pin.invalid/").pathname;
+    if (contentTypeOf(path) === null) {
+      throw new Error(`pinned service worker: ${path} has no Content-Type in src/sw/repair.ts, so the worker could not repair it`);
+    }
+    if (f.bytes.byteLength > REPAIR_MAX_BYTES) {
+      throw new Error(`pinned service worker: ${path} is ${f.bytes.byteLength} bytes, over the worker's repair cap of ${REPAIR_MAX_BYTES}`);
+    }
+  }
+}
+
 /** Every file under `dir` but this plugin's own and dot files, as paths relative to `dir` with "/". */
 function buildFiles(dir: string): { path: string; bytes: Uint8Array }[] {
   const walk = (d: string): string[] =>
@@ -160,7 +178,9 @@ export function pinnedServiceWorker(opts: { signersFile: string; number?: number
       async handler(error?: Error) {
         if (error) return;
         const signers = readSigners(readFileSync(resolve(root, opts.signersFile), "utf8"));
-        const { files, hash } = pinFiles(buildFiles(outDir));
+        const built = buildFiles(outDir);
+        checkRepairable(built);
+        const { files, hash } = pinFiles(built);
         if (!Object.hasOwn(files, "/index.html")) throw new Error(`pinned service worker: no index.html in ${outDir}`);
         const number = opts.number ?? buildNumber(process.env.SOURCE_DATE_EPOCH);
         const code = await bundleServiceWorker({ files, build: hash, number, signers, dir: opts.releaseDir ?? "wallet" });

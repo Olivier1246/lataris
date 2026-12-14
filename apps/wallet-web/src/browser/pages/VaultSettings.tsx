@@ -9,8 +9,9 @@ import { t } from "../../i18n/t";
 import { checkNewPassword, Section } from "../../pages/common";
 import { useBrowserTitle, useFocusHeading, vaultErrorText } from "../BrowserLayout";
 import { activateUpdate, type ReleaseInfo, releaseStatus } from "../../sw/tripwire";
+import { useIosInstallNeeded } from "../install";
 import { useVault } from "../vault";
-import { saveWalletFile } from "./KeepData";
+import { saveWalletFile, TapAgain, toWalletFile, useWalletFile } from "./KeepData";
 import { BROWSER_NETWORK } from "../network";
 
 /** The release check of the running build, and the "Update (signed)" offer (src/sw/tripwire.ts). */
@@ -107,6 +108,7 @@ function AutoLock() {
 
 function Storage() {
   const vault = useVault();
+  const installFirst = useIosInstallNeeded();
   const announce = useAnnounce();
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -125,6 +127,7 @@ function Storage() {
   };
   return (
     <div className="stack-s">
+      {installFirst && <p>{t("vaultsettings.a_browser_on_an_iphone_or_ipad_can_erase")}</p>}
       {vault.persisted === true && (
         <p role="status">
           <Status kind="done">{t("vaultsettings.kept")}</Status> {t("vaultsettings.this_browser_keeps_the_wallet_data")}
@@ -152,14 +155,19 @@ function Storage() {
 
 function WalletFile() {
   const vault = useVault();
+  const { file, refresh } = useWalletFile();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [again, setAgain] = useState(false);
   const download = async () => {
     setError(null);
     setSaved(false);
+    setAgain(false);
     try {
-      saveWalletFile(await vault.exportFile());
-      setSaved(true);
+      const result = await saveWalletFile(file ?? toWalletFile(await vault.exportFile()));
+      if (result === "saved") refresh();
+      setSaved(result === "saved");
+      setAgain(result === "retry");
     } catch (e) {
       setError(vaultErrorText(e));
     }
@@ -183,6 +191,7 @@ function WalletFile() {
           {t("vaultsettings.download")}
         </button>
       </div>
+      <TapAgain show={again} />
     </div>
   );
 }

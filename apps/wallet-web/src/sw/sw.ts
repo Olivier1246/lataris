@@ -1,15 +1,37 @@
-// The browser wallet's service worker, /sw.js (docs: the browser wallet design, "Page security and
-// pinning"). vite/pinned-sw.ts builds this file into a classic script and replaces __LTR_PIN__ with the
-// build's data: the SHA-384 of every file of the build, the build hash, and the release keys of
-// contrib/release-signers.
+// The browser wallet's service worker, /sw.js (docs/WALLET.md, "Pinned builds"). vite/pinned-sw.ts builds
+// this file into a classic script and replaces __LTR_PIN__ with the build's data: the SHA-384 of every file
+// of the build, the build hash, and the release keys of contrib/release-signers.
 //
 // - Install fetches every file of the build, checks its SHA-384, and only then puts them all in the cache
-//   `build-<hash>`. One mismatch or a missing file fails the install: the browser keeps the old worker,
-//   and the old build stays.
-// - Fetch: a navigation gets the cached /index.html; a file of the build comes from that cache only (never
-//   the network, even when the cache lost it); /api/* and everything else go to the network, never cached.
-// - It never takes over by itself (no skipWaiting at install, no clients.claim): a waiting worker
-//   activates only when the page posts {type:"activate"}, after the user's tap.
+//   `build-<hash>`, each with the headers the server sent (all but the encoding and length ones). One
+//   mismatch or a missing file fails the install: the browser keeps the old worker, and the old build stays.
+// - Fetch: a navigation gets the cached /index.html; a file of the build comes from that cache;
+//   /api/* and everything else go to the network, never cached.
+// - Repair: when a file of the build is missing from `build-<hash>` (a browser may delete Cache Storage
+//   and keep the registration, for example under storage pressure), the worker fetches that file's own
+//   path once more (`cache: "no-store"`, `redirect: "error"`, given up after REPAIR_TIMEOUT_MS) and reads
+//   its body, up to REPAIR_MAX_BYTES (repair.ts). It serves those bytes, and puts them back in
+//   `build-<hash>`, only if the response is a same-origin ("basic") 200 that was not redirected and the
+//   SHA-384 of exactly those bytes equals the file's pin (all 48 bytes compared). In every other case
+//   (network error, time-out, another status such as 206 or 404, a redirect, another response type, a body
+//   over the cap, a digest that differs, a path that is not pinned or whose extension has no known
+//   Content-Type, a pin that does not decode to 48 bytes) the answer stays a 504 and nothing is cached.
+//   Why no unchecked byte is served: the one buffer read from the network is hashed, compared, and then
+//   given to both the served and the cached Response (each copies it); nothing reads the network again
+//   between the check and cache.put.
+//   Headers: unlike install, a repaired file keeps NO header from the network. Its headers are built here:
+//   the Content-Type of its extension and the wallet site's security headers, both fixed in repair.ts
+//   (repair.test.ts holds them to the Caddy templates). So a server that later turns hostile cannot drop
+//   the page's CSP or Integrity-Policy, or add a header, through a repair.
+//   A file of another build (a newer release on the server) has another digest: 504, never a mixed
+//   build. So if a newer release is already on the site when this worker's cache is gone, the page stays
+//   closed (504) until every wallet tab and window is closed; the new build then starts, as for any
+//   service-worker update. Misses for one path at the same time share one fetch. Repair never installs or
+//   activates a worker and never changes the pin.
+// - Updates: it never takes over by itself (no skipWaiting at install, no clients.claim). The page offers
+//   a new build only after the release check ({type:"check"}) and switches to it on the user's tap
+//   ({type:"activate"}); the browser also activates a waiting worker, with neither, once no tab or window
+//   uses the old one.
 //
 // Messages from the page (an answer goes to the MessageChannel port sent with the message, else to the
 // sender):
@@ -29,6 +51,7 @@
 //   {type:"activate"} -> skipWaiting(), on the waiting worker the page posts it to.
 
 import { checkRelease, parseCurrent, type ReleaseStatus } from "./manifest";
+import { REPAIR_MAX_BYTES, repairHeaders } from "./repair";
 
 /** What the build embeds (vite/pinned-sw.ts, `PinData`). */
 interface Pin {
@@ -84,6 +107,10 @@ const CACHE = "build-" + PIN.build;
 const INDEX = "/index.html";
 /** Headers not kept with a cached copy: the body is stored decoded and whole. */
 const DROPPED = new Set(["content-encoding", "content-length", "transfer-encoding"]);
+/** How long a repair waits for the network, the body included, before it answers 504. */
+export const REPAIR_TIMEOUT_MS = 30_000;
+/** SHA-384: 48 bytes. */
+const DIGEST_BYTES = 48;
 
 function base64(buf: ArrayBuffer): string {
   return btoa(String.fromCharCode(...new Uint8Array(buf)));
@@ -100,11 +127,7 @@ async function install(): Promise<void> {
       if (!res.ok) throw new Error(path);
       const body = await res.arrayBuffer();
       if (base64(await crypto.subtle.digest("SHA-384", body)) !== want) throw new Error(path);
-      const headers = new Headers();
-      res.headers.forEach((value, name) => {
-        if (!DROPPED.has(name)) headers.set(name, value);
-      });
-      return [path, new Response(body, { status: 200, headers })] as const;
+      return [path, new Response(body, { status: 200, headers: keptHeaders(res.headers) })] as const;
     }),
   );
   const cache = await caches.open(CACHE);
@@ -117,10 +140,141 @@ async function dropOldBuilds(): Promise<void> {
   }
 }
 
+/** The headers install keeps with a cached copy: the server's, but the encoding and length ones. (Repair
+ * uses none of the server's: repairHeaders().) */
+function keptHeaders(from: Headers): Headers {
+  const headers = new Headers();
+  from.forEach((value, name) => {
+    if (!DROPPED.has(name)) headers.set(name, value);
+  });
+  return headers;
+}
+
+/** The pin of `path` as its 48 bytes, or null when the path is not pinned or its pin is not the
+ * canonical base64 of 48 bytes. */
+function pinnedDigest(path: string): Uint8Array | null {
+  if (!Object.hasOwn(PIN.files, path)) return null;
+  const want = PIN.files[path];
+  if (typeof want !== "string") return null;
+  let bytes: Uint8Array<ArrayBuffer>;
+  try {
+    bytes = Uint8Array.from(atob(want), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  // atob also takes unpadded or spaced text: only the canonical form the build writes is a pin.
+  if (bytes.length !== DIGEST_BYTES || base64(bytes.buffer) !== want) return null;
+  return bytes;
+}
+
+/** Whether two digests are equal, every byte compared (no early exit). */
+function sameDigest(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return diff === 0;
+}
+
+/** The whole body, or null past `max` bytes (reading stops there). */
+async function bodyUpTo(res: Response, max: number): Promise<ArrayBuffer | null> {
+  if (res.body === null) return new ArrayBuffer(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out.buffer;
+}
+
+/** A file of the build fetched again and checked against its pin. */
+interface Repaired {
+  /** The bytes that were hashed: the only bytes ever served or cached for this repair. */
+  body: ArrayBuffer;
+  /** Built by repairHeaders(), never taken from the network. */
+  headers: Headers;
+}
+
+/** `path` from the network, or null unless its bytes are the pinned ones (sw.ts header, "Repair"). */
+async function refetch(path: string): Promise<Repaired | null> {
+  const want = pinnedDigest(path);
+  const headers = repairHeaders(path);
+  if (want === null || headers === null) return null;
+  try {
+    // The signal also ends a body that stalls: reading it then throws.
+    const res = await fetch(path, {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(REPAIR_TIMEOUT_MS),
+    });
+    if (res.status !== 200 || res.type !== "basic" || res.redirected) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const body = await bodyUpTo(res, REPAIR_MAX_BYTES);
+    if (body === null) return null;
+    // crypto.subtle.digest reads a copy of `body`; `body` is never written after this point.
+    if (!sameDigest(new Uint8Array(await crypto.subtle.digest("SHA-384", body)), want)) return null;
+    // No header of the network's response is used (sw.ts header, "Headers").
+    return { body, headers };
+  } catch {
+    return null;
+  }
+}
+
+/** A Response of checked bytes. The constructor copies the body and the headers, so the shared
+ * `Repaired` is never changed through a Response. */
+function served(r: Repaired): Response {
+  return new Response(r.body, { status: 200, headers: r.headers });
+}
+
+/** Repairs in progress, by path: misses for one path at the same time share one fetch. */
+const repairs = new Map<string, Promise<Repaired | null>>();
+
+async function repair(path: string): Promise<Response | null> {
+  let job = repairs.get(path);
+  if (job === undefined) {
+    job = (async () => {
+      const r = await refetch(path);
+      if (r !== null) {
+        // The cache is a convenience: when it cannot be written (storage full), the checked bytes are
+        // still served, and the next miss repairs again.
+        try {
+          await (await caches.open(CACHE)).put(path, served(r));
+        } catch {
+          // nothing cached
+        }
+      }
+      return r;
+    })().finally(() => repairs.delete(path));
+    repairs.set(path, job);
+  }
+  const r = await job;
+  return r === null ? null : served(r);
+}
+
 async function fromCache(path: string): Promise<Response> {
-  const hit = await (await caches.open(CACHE)).match(path);
-  // Never the network for a file of the build: a 504 rather than bytes nobody checked.
-  return hit ?? new Response(null, { status: 504 });
+  const hit = await caches
+    .open(CACHE)
+    .then((c) => c.match(path))
+    .catch(() => undefined);
+  if (hit !== undefined) return hit;
+  // Never bytes nobody checked: the network's copy only if it is the pinned one, else a 504.
+  return (await repair(path)) ?? new Response(null, { status: 504 });
 }
 
 /** The answer for a request, or null to leave it to the network. */

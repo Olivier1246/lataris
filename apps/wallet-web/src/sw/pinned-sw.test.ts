@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Script } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { buildNumber, pinFiles, pinnedServiceWorker, readSigners } from "../../vite/pinned-sw";
+import { buildNumber, checkRepairable, pinFiles, pinnedServiceWorker, readSigners } from "../../vite/pinned-sw";
+import { REPAIR_MAX_BYTES } from "./repair";
 import { refuseTestCore, requireCoreNetwork } from "../../vite/vault-integrity";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -88,6 +89,27 @@ describe("buildNumber", () => {
   });
 });
 
+describe("checkRepairable", () => {
+  const file = (path: string, size = 1) => ({ path, bytes: new Uint8Array(size) });
+
+  it("takes every kind of file a browser build has, up to the cap", () => {
+    const live = [
+      "index.html", "manifest.webmanifest", "favicon.svg", "apple-touch-icon.png", "assets/index-x.js",
+      "assets/index-x.css", "assets/Archivo-var-x.woff2", "vault/core-x.wasm", "vault/worker-x.js", "a.json", "a.ico",
+      "a.txt", "UPPER.PNG",
+    ];
+    expect(() => checkRepairable(live.map((p) => file(p)))).not.toThrow();
+    expect(() => checkRepairable([file("vault/core-x.wasm", REPAIR_MAX_BYTES)])).not.toThrow();
+  });
+
+  it("refuses a file the worker could not repair: an unknown or missing extension, or over the cap", () => {
+    expect(() => checkRepairable([file("index.html"), file("assets/x.mjs")])).toThrow("/assets/x.mjs has no Content-Type");
+    expect(() => checkRepairable([file("LICENSE")])).toThrow("/LICENSE has no Content-Type");
+    expect(() => checkRepairable([file("assets/x.v1/README")])).toThrow("no Content-Type");
+    expect(() => checkRepairable([file("vault/core-x.wasm", REPAIR_MAX_BYTES + 1)])).toThrow("over the worker's repair cap");
+  });
+});
+
 describe("pinnedServiceWorker()", () => {
   it("writes /sw.js, a classic script with the build's data, and /build.json after the build", async () => {
     const root = mkdtempSync(join(tmpdir(), "ltr-pin-"));
@@ -134,6 +156,24 @@ describe("pinnedServiceWorker()", () => {
       const port = { postMessage: vi.fn() };
       listeners.get("message")?.({ data: { type: "build" }, ports: [port], source: null, waitUntil: () => {} });
       expect(port.postMessage).toHaveBeenCalledWith({ type: "build", hash: build.hash });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails the build when a file could not be repaired, and writes no worker", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ltr-pin-"));
+    try {
+      const dist = join(root, "dist");
+      mkdirSync(dist, { recursive: true });
+      writeFileSync(join(dist, "index.html"), "<html>");
+      writeFileSync(join(dist, "data.bin"), "x");
+      writeFileSync(join(root, "signers"), fixture("release-signers"));
+      const plugin = pinnedServiceWorker({ signersFile: "signers", number: 1795392000 });
+      const hook = <T>(h: unknown) => (typeof h === "function" ? h : (h as { handler: T }).handler) as T;
+      hook<(c: unknown) => void>(plugin.configResolved)({ root, build: { outDir: "dist" } });
+      await expect(hook<(error?: Error) => Promise<void>>(plugin.closeBundle)()).rejects.toThrow("/data.bin has no Content-Type");
+      expect(() => readFileSync(join(dist, "sw.js"))).toThrow();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

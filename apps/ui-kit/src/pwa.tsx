@@ -96,10 +96,20 @@ export function isStandalone(): boolean {
   return mq("(display-mode: standalone)") || mq("(display-mode: fullscreen)") || mq("(display-mode: window-controls-overlay)") || nav.standalone === true;
 }
 
-/** Whether the browser is Safari on an iPhone or iPad, which installs from Share → Add to Home Screen only. */
-export function isIosSafari(ua = typeof navigator === "undefined" ? "" : navigator.userAgent, touchMac = false): boolean {
-  const ios = /iPad|iPhone|iPod/.test(ua) || (touchMac && /Macintosh/.test(ua));
-  return ios && /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua);
+/** Whether the device is an iPhone, iPad or iPod, in any browser and inside an installed home-screen app
+ * (whose user agent has no "Safari/" token). `touchMac`: an iPad in desktop mode calls itself a Mac, and
+ * has a touch screen. */
+export function isIos(ua = typeof navigator === "undefined" ? "" : navigator.userAgent, touchMac = false): boolean {
+  return /iPad|iPhone|iPod/.test(ua) || (touchMac && /Macintosh/.test(ua));
+}
+
+/** Whether the browser is Safari, Chrome, Edge or Firefox on an iPhone or iPad: all of them install from
+ * Share → Add to Home Screen only (iOS 16.4 and later), and none fires beforeinstallprompt. */
+export function isIosBrowser(ua = typeof navigator === "undefined" ? "" : navigator.userAgent, touchMac = false): boolean {
+  if (!isIos(ua, touchMac)) return false;
+  // Safari, or a browser built on iOS's WebKit that names itself (Chrome, Edge, Firefox). Opera, the Google
+  // app and in-app browsers cannot add to the Home Screen.
+  return /CriOS|EdgiOS|FxiOS/.test(ua) || (/Safari\//.test(ua) && !/OPiOS|GSA\//.test(ua));
 }
 
 function remembered(): boolean {
@@ -370,11 +380,11 @@ export function OfflineBand({ id, offline, children }: { id?: string; offline?: 
   );
 }
 
-/** One quiet line for Safari on an iPhone or iPad, which installs from its Share menu only; nothing
+/** One quiet line for a browser on an iPhone or iPad, which installs from its Share menu only; nothing
  * anywhere else, or once installed. For an app's help text, never as a banner. */
 export function IosInstallHint({ children }: { children: ReactNode }) {
   const { standalone } = usePwa();
-  const ios = typeof navigator !== "undefined" && isIosSafari(navigator.userAgent, (navigator.maxTouchPoints ?? 0) > 1);
+  const ios = typeof navigator !== "undefined" && isIosBrowser(navigator.userAgent, (navigator.maxTouchPoints ?? 0) > 1);
   if (!ios || standalone || isStandalone()) return null;
   return <p className="install-hint">{children}</p>;
 }

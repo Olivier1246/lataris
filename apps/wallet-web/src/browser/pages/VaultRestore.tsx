@@ -11,7 +11,7 @@ import { useBrowserTitle, useFocusHeading, useOnboarding, vaultErrorText } from 
 import { type Restored, type ScanProgress, useVault } from "../vault";
 import { secretInput } from "./CreateCheck";
 import { ServiceLine } from "./CreatePassword";
-import { saveWalletFile } from "./KeepData";
+import { saveWalletFile, TapAgain, toWalletFile, useWalletFile } from "./KeepData";
 import { markJustRestored } from "./Dashboard";
 
 /** The scan while it runs (a live line) and what it found. */
@@ -65,7 +65,9 @@ export function VaultRestore() {
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ScanProgress | null>(null);
   const [restored, setRestored] = useState<Restored | null>(null);
+  const { file: oldFile, refresh: refreshOld } = useWalletFile(replace);
   const [saved, setSaved] = useState(false);
+  const [tapAgain, setTapAgain] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const count = splitWords(text).length;
@@ -74,9 +76,12 @@ export function VaultRestore() {
 
   const saveOld = async () => {
     setSaveError(null);
+    setTapAgain(false);
     try {
-      saveWalletFile(await vault.exportFile());
-      setSaved(true);
+      const result = await saveWalletFile(oldFile ?? toWalletFile(await vault.exportFile()));
+      if (result === "saved") refreshOld();
+      setSaved(result === "saved");
+      setTapAgain(result === "retry");
     } catch (e) {
       setSaveError(vaultErrorText(e));
     }
@@ -137,6 +142,7 @@ export function VaultRestore() {
                 </button>
                 {saved && <Status kind="done">{t("vaultrestore.wallet_file_saved")}</Status>}
               </div>
+              <TapAgain show={tapAgain} />
               {saveError && (
                 <p className="field-error" role="alert">
                   {saveError}

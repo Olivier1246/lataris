@@ -28,9 +28,10 @@ export const MACOS_MINIMUM: string = tauriMacos.bundle.macOS.minimumSystemVersio
 
 /** Whether this release holds the Android files (release-android.yml's two APKs and SHA256SUMS.android). The
  * Download page offers Android only while it is true: no door, no check command, no first-run steps, and an
- * Android visitor is sent to the wallet in the browser like any other phone. Set it to true in the commit of the
- * first release that has the APKs (docs/RELEASE.md, "Android"); nothing else changes. */
-export const ANDROID_RELEASED: boolean = true;
+ * Android visitor is sent to the wallet in the browser like any other phone. Set it to true in the commit of a
+ * release that has the APKs (docs/RELEASE.md, "Android") once the app can synchronise on the public networks: it
+ * needs two nodes that serve block filters from different networks (docs/KNOWN_ISSUES.md). Nothing else changes. */
+export const ANDROID_RELEASED: boolean = false;
 
 /** The Android release's own list of SHA-256 hashes (release-android.yml), signed by the maintainers like SHA256SUMS. */
 export const ANDROID_SUMS_FILE = "SHA256SUMS.android";

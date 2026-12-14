@@ -93,7 +93,7 @@ case "$1" in
     ;;
   verify)
     echo "Signer #1 certificate DN: CN=Lataris"
-    echo "Signer #1 certificate SHA-256 digest: $FAKE_DIGEST"
+    echo "${FAKE_SIGNER:-Signer #1} certificate SHA-256 digest: $FAKE_DIGEST"
     ;;
 esac
 EOF
@@ -123,6 +123,11 @@ else
   out="$(sign "$committed" "$tmp/signed2" "$tmp/pass")" && fail "sign-release passed an APK check-apk.sh fails"
   grep -q "FAKE-AAPT2-REACHED" <<<"$out" || fail "sign-release did not run check-apk.sh on the signed APK: $out"
   [ -z "$(ls -A "$tmp/signed2" 2>/dev/null)" ] || fail "sign-release wrote files although check-apk.sh failed"
+  # apksigner 37 names the signer by signature scheme, one line each: the same certificate twice is one signer.
+  out="$(FAKE_SIGNER="V3.0 Signer:" sign "$committed" "$tmp/signed4" "$tmp/pass")" || true
+  grep -q "FAKE-AAPT2-REACHED" <<<"$out" || fail "sign-release did not read apksigner 37's certificate line: $out"
+  out="$(FAKE_SIGNER="V3.0 Signer:" sign "$other" "$tmp/signed5" "$tmp/pass")" && fail "sign-release passed another certificate (apksigner 37's line)"
+  grep -q "are not the one contrib/android-release-cert.sha256 names" <<<"$out" || fail "sign-release did not name the certificate (apksigner 37's line): $out"
 fi
 cp "$tmp/pass" "$tmp/pass-open" && chmod 644 "$tmp/pass-open"
 out="$(sign "$other" "$tmp/signed3" "$tmp/pass-open")" && fail "sign-release took a password file others can read"

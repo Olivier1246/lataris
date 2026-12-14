@@ -26,6 +26,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 # shellcheck source=env.sh
 . "$here/env.sh"
+# env.sh takes the newest build-tools on the machine; a release is signed with the version the workflows pin
+# (ANDROID_BUILD_TOOLS in check.yml and release-android.yml) when the machine has it.
+pinned_tools="$ANDROID_HOME/build-tools/36.0.0"
+[ ! -x "$pinned_tools/apksigner" ] || PATH="$pinned_tools:$PATH"
 
 fail() { echo "sign-release.sh: $*" >&2; exit 1; }
 unsigned="" out="" keystore="" store_pass="" key_pass="" alias="lataris" version=""
@@ -43,12 +47,16 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$unsigned" ] && [ -n "$out" ] && [ -n "$keystore" ] && [ -n "$store_pass" ] ||
   fail "usage: sign-release.sh --unsigned DIR --out DIR --keystore FILE --store-pass-file FILE [--key-pass-file FILE] [--alias NAME] [--version X.Y.Z]"
-key_pass="${key_pass:-$store_pass}"
+# apksigner reads one line per password from a file, in the order asked: given the same file twice, it looks for
+# the key's password on a second line. Without --key-pass it uses the store's password for the key, so the option
+# is passed only when the key has a file of its own.
+pass_args=(--ks-pass "file:$store_pass")
+[ -z "$key_pass" ] || [ "$key_pass" -ef "$store_pass" ] || pass_args+=(--key-pass "file:$key_pass")
 [ -n "$version" ] || version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version '$version' is not X.Y.Z"
 
 [ -f "$keystore" ] || fail "no keystore at $keystore"
-for f in "$keystore" "$store_pass" "$key_pass"; do
+for f in "$keystore" "$store_pass" ${key_pass:+"$key_pass"}; do
   [ -f "$f" ] || fail "no file $f"
   mode="$(stat -c %a "$f")"
   case "$mode" in
@@ -84,12 +92,13 @@ for abi in "${abis[@]}"; do
   name="lataris-$version-$abi.apk"
   echo "==> $name"
   zipalign -P 16 -f 4 "$unsigned/lataris-$version-$abi-unsigned.apk" "$tmp/aligned-$abi.apk"
-  apksigner sign --ks "$keystore" --ks-key-alias "$alias" \
-    --ks-pass "file:$store_pass" --key-pass "file:$key_pass" \
+  apksigner sign --ks "$keystore" --ks-key-alias "$alias" "${pass_args[@]}" \
     --out "$tmp/$name" "$tmp/aligned-$abi.apk"
   # Signed by the release key alone, the certificate the tracked file names.
   certs="$(apksigner verify --print-certs "$tmp/$name")"
-  digests="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$certs")"
+  # One line per signer ("Signer #1 certificate SHA-256 digest: ..."; apksigner 37 writes "V3.0 Signer:
+  # certificate SHA-256 digest: ...", one line per signature scheme): every one of them must be the release key's.
+  digests="$(sed -n -E 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: //p' <<<"$certs" | sort -u)"
   [ "$digests" = "$expected" ] ||
     fail "$name: signer certificates $(tr '\n' ' ' <<<"$digests")are not the one contrib/android-release-cert.sha256 names"
   zipalign -c -P 16 4 "$tmp/$name"

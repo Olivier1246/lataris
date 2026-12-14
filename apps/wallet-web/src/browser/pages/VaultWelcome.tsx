@@ -4,15 +4,26 @@
 import { Link } from "react-router";
 import { t } from "../../i18n/t";
 import { useBrowserTitle } from "../BrowserLayout";
+import { useIosInstallNeeded } from "../install";
 
 export function VaultWelcome() {
   useBrowserTitle(t("vaultwelcome.welcome"));
+  const installFirst = useIosInstallNeeded();
   return (
     <div className="stack welcome">
       <div className="page-head welcome-head">
         <h1>{t("vaultwelcome.set_up_your_wallet")}</h1>
         <p className="lede">{t("vaultwelcome.a_lataris_wallet_made_in_this")}</p>
       </div>
+      {installFirst && (
+        <section className="notice notice-warn install-first" aria-labelledby="w-install">
+          <p id="w-install">
+            <strong>{t("vaultwelcome.install_the_wallet_first")}</strong>
+          </p>
+          <p>{t("vaultwelcome.on_an_iphone_or_ipad_tap_share_then")}</p>
+          <p>{t("vaultwelcome.a_wallet_made_in_this_tab_stays_in")}</p>
+        </section>
+      )}
       <div className="welcome-doors welcome-doors-web">
         <section className="panel welcome-door door-new" aria-labelledby="w-create">
           <h2 id="w-create">{t("vaultwelcome.create_a_new_wallet")}</h2>

@@ -52,7 +52,7 @@ env:
 jobs:
   macos:
     name: macOS ${{ matrix.arch }} - app and dmg
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 120
     environment: release
     strategy:
@@ -125,8 +125,11 @@ jobs:
           pnpm install --frozen-lockfile
       - name: build latarisd, ltr-walletd, ltr-wallet-cli and ltr-miner
         run: cargo build --release --locked --target ${{ matrix.target }} -p latarisd -p ltr-walletd -p ltr-miner
+      # As check.yml's macOS smoke job does it: the workspace's packages first, then the web wallet.
       - name: build the web wallet
-        run: pnpm --filter @ltr/wallet-web build
+        run: |
+          pnpm -r --filter "./packages/*" --if-present run build
+          pnpm --filter @ltr/wallet-web build
       # The same things `node apps/desktop/scripts/stage.mjs --target <triple>` stages, staged
       # here directly.
       - name: stage the programs and the web wallet

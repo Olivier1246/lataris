@@ -357,10 +357,11 @@ function windowFlags() {
 /**
  * Where on the screen the first element whose text or description matches `re` is (uiautomator's view of the page,
  * which FLAG_SECURE does not hide), or null. For the release build, which has no debugging port. An element below the
- * screen is scrolled up to first.
+ * screen is scrolled up to first. The last dump is deleted first: a dump that fails must not leave the one before it
+ * to be read as this screen.
  */
 function onScreen(re) {
-  const xml = tryShell("uiautomator dump /sdcard/lataris-ui.xml >/dev/null 2>&1; cat /sdcard/lataris-ui.xml", 60_000);
+  const xml = tryShell("rm -f /sdcard/lataris-ui.xml; uiautomator dump /sdcard/lataris-ui.xml >/dev/null 2>&1; cat /sdcard/lataris-ui.xml 2>/dev/null", 60_000);
   if (!xml) return null;
   const height = Number(shell("wm size").match(/(\d+)x(\d+)\s*$/m)?.[2] ?? 2400);
   for (const m of xml.matchAll(/<node [^>]*>/g)) {
@@ -748,7 +749,14 @@ async function finish() {
       windowFlags().flags.slice(0, 120));
     screenshot("15-release-build-welcome");
     shell(`input tap ${restoreLink.x} ${restoreLink.y}`);
-    await until("the restore screen", () => onScreen(/Restore the wallet/i), { timeout: 60_000, every: 1000 });
+    // The label of the restore screen's first field, near its top (its button is below the fold, where a dump does
+    // not reach). The first screen has no element that is exactly these words.
+    // The flag coming back on after the tap is the other sign that the screen changed, should the dump not show
+    // the label.
+    await until("the restore screen", () => onScreen(/^\s*Recovery words\s*$/i) ?? (windowFlags().secure ? true : null), {
+      timeout: 60_000,
+      every: 1000,
+    });
     const onRestore = windowFlags();
     log("release window flags on the restore screen:", onRestore.flags.slice(0, 200));
     check("the release build's window has FLAG_SECURE while recovery words are typed (Restore)", onRestore.secure,

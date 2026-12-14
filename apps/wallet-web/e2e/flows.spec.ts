@@ -80,7 +80,7 @@ test("signing in: nothing without the link, a wrong link is refused, the link wo
   await other.close();
 });
 
-test("create: a password, 24 words shown once, three of them checked; nothing leaves the words before the check", async () => {
+test("create: a password, 24 words, three of them checked; nothing leaves the words before the check, and a reload shows them again after the password", async () => {
   await page.getByRole("link", { name: "Create a wallet" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Create a wallet" })).toBeVisible();
   await page.getByRole("button", { name: "Create the wallet" }).click();
@@ -140,44 +140,52 @@ test("create: a password, 24 words shown once, three of them checked; nothing le
   await page.getByRole("button", { name: "Check" }).click();
   await expect(page.getByText(`This is not word ${(positions[0] ?? 0) + 1}.`)).toBeVisible();
   await accessible(page);
-  // "Show the words again" goes back inside the flow, and on again.
+  // "Show the words again" goes back inside the flow.
   await page.getByRole("button", { name: "Show the words again" }).click();
   await expect(heading).toBeVisible();
-  await page.getByLabel("I have written down all 24 words, in order.").check();
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Check your recovery words" })).toBeVisible();
+  await expect(list).toHaveCount(24);
 
-  // A reload before the check passed (the page's memory, and the words in it, are gone): every route is the check
-  // of the words against the paper copy, which the wallet service makes; nothing else opens until it passes.
+  // A reload during the words (the page's memory, and the words in it, are gone; a change of language reloads too):
+  // every route is the same flow from its first step, the wallet password, which shows the same words again
+  // (the service answers `revealmnemonic` to a browser only until the words are first checked).
   await page.reload();
   const unchecked = page.getByText("Your recovery words have never been checked against this wallet.");
   await expect(unchecked).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { level: 1, name: "Check your recovery words" })).toBeVisible();
+  await expect(heading).toBeVisible();
+  await expect(list).toHaveCount(0);
   await page.goto("/receive");
   await expect(unchecked).toBeVisible({ timeout: 30_000 });
   await expect(page).toHaveURL(/\/create$/);
   await expect(page.getByRole("banner").getByRole("link")).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1, name: "Receive" })).toHaveCount(0);
-  const check = async (wrong: boolean) => {
-    await expect(page.getByLabel(/^Word \d+$/)).toHaveCount(3);
-    const labels = (await page.locator("main label").allTextContents()).filter((t) => /^Word \d+$/.test(t.trim()));
-    expect(labels).toHaveLength(3);
-    for (const [i, label] of labels.entries()) {
-      const pos = Number(label.replace("Word ", ""));
-      await page.getByLabel(label, { exact: true }).fill(wrong && i === 1 ? "notaword" : (words[pos - 1] ?? ""));
-    }
-    await page.getByLabel("Wallet password").fill(PASSWORD);
-    await page.getByRole("button", { name: "Check the words" }).click();
-  };
-  await check(true);
-  await expect(page.getByText("Those words do not match.", { exact: false })).toBeVisible();
   await accessible(page);
-  await check(false);
+  // A wrong password shows nothing.
+  await page.getByLabel("Wallet password").fill("not the password");
+  await page.getByRole("button", { name: "Show the words again" }).click();
+  await expect(page.getByText("That password is not right.")).toBeVisible();
+  await expect(list).toHaveCount(0);
+  await page.getByLabel("Wallet password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Show the words again" }).click();
+  await expect(list).toHaveCount(24);
+  expect(await list.allTextContents()).toEqual(words);
+  await page.getByLabel("I have written down all 24 words, in order.").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Check your recovery words" })).toBeVisible();
+  await expect(inputs).toHaveCount(3);
+  const asked: number[] = [];
+  for (const label of await page.locator("label[for^='word-']").allTextContents()) {
+    asked.push(Number(label.replace("Word ", "")) - 1);
+  }
+  for (const [i, p] of asked.entries()) {
+    await inputs.nth(i).fill(words[p] ?? "");
+  }
+  await page.getByRole("button", { name: "Check" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   await expect(unchecked).toHaveCount(0);
 
-  const info = await rpc<{ loaded: boolean; locked: boolean }>(s.alice, "getwalletinfo");
-  expect(info).toMatchObject({ loaded: true, locked: true });
+  // Checked: the wallet's record is gone, so no browser session can read the words any more (R-11).
+  const info = await rpc<{ loaded: boolean; locked: boolean; words_unchecked: boolean }>(s.alice, "getwalletinfo");
+  expect(info).toMatchObject({ loaded: true, locked: true, words_unchecked: false });
   // The words are not shown again by going back, and a reload stays in the wallet.
   await page.goto("/create");
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();

@@ -521,7 +521,7 @@ impl Host for Service {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::unwrap_used)]
     use ltr_rpc::client::Client;
     use ltr_wallet::ChainSource;
@@ -533,15 +533,29 @@ mod tests {
     use crate::methods;
     use crate::node::NodeClient;
 
-    const PW: &str = "test password";
+    pub(crate) const PW: &str = "test password";
 
     /// A service over a new regtest wallet (locked), its node never reached.
-    fn service(dir: &Path) -> Arc<Service> {
-        let options = WalletOptions {
+    pub(crate) fn service(dir: &Path) -> Arc<Service> {
+        service_with(dir, Wallet::create)
+    }
+
+    /// How [`service_with`] makes its wallet: [`Wallet::create`], [`Wallet::create_unchecked`]
+    /// (as from the web wallet's page) or [`Wallet::create_restored`].
+    pub(crate) type Create =
+        fn(&Path, Network, &str, &Mnemonic, &str, u32, WalletOptions) -> ltr_wallet::Result<Wallet>;
+
+    /// The test wallets' options.
+    fn options() -> WalletOptions {
+        WalletOptions {
             kdf: KdfParams::INSECURE_TEST,
             lookahead: 25,
             ..WalletOptions::default()
-        };
+        }
+    }
+
+    /// A service with no wallet yet, its node never reached.
+    pub(crate) fn service_without_wallet(dir: &Path) -> Arc<Service> {
         let node = NodeClient::new(Client::with_user(
             "http://127.0.0.1:9/",
             "u",
@@ -551,18 +565,23 @@ mod tests {
         let config = ServiceConfig {
             network: Network::Regtest,
             dir: dir.to_owned(),
-            options,
+            options: options(),
             poll: Duration::from_secs(60),
         };
-        let svc = Arc::new(Service::open(config, node).unwrap());
-        let mut w = Wallet::create(
+        Arc::new(Service::open(config, node).unwrap())
+    }
+
+    /// A service over a wallet made by `create` from the words of [`words_at`] (locked).
+    pub(crate) fn service_with(dir: &Path, create: Create) -> Arc<Service> {
+        let svc = service_without_wallet(dir);
+        let mut w = create(
             dir,
             Network::Regtest,
             PW,
             &Mnemonic::from_entropy(&[3; 32]),
             "",
             0,
-            options,
+            options(),
         )
         .unwrap();
         w.lock();
@@ -692,6 +711,72 @@ mod tests {
             methods::WALLET_PASSPHRASE_INCORRECT
         );
         assert_eq!(svc.unlock_origin(), Some(UnlockOrigin::Cli));
+    }
+
+    /// The words of the service's wallet ([`service`]) at 0-based `positions`.
+    pub(crate) fn words_at(positions: &[usize]) -> Vec<String> {
+        let m = Mnemonic::from_entropy(&[3; 32]);
+        let all: Vec<&str> = m.phrase().split(' ').collect();
+        positions.iter().map(|&i| all[i].to_owned()).collect()
+    }
+
+    /// R-11's one opening ([`crate::web::WEB_REVEAL_RULE`]): a browser session reads the words
+    /// of a wallet made from the page with its password until they are first checked, never
+    /// after, and never a restored wallet's or one made from the command line. The command line
+    /// is not touched by it.
+    #[test]
+    fn a_browser_sees_a_new_wallets_words_only_until_they_are_checked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service_with(&tmp.path().join("w"), Wallet::create_unchecked);
+        let phrase = Mnemonic::from_entropy(&[3; 32]).phrase().to_string();
+        let reveal = |pw: &str| methods::web_reveal_mnemonic(&svc, &json!([pw]));
+        let v = reveal(PW).unwrap();
+        assert_eq!(v["mnemonic"], json!(phrase));
+        assert_eq!(v["has_passphrase"], json!(false));
+        assert!(v.get("passphrase").is_none(), "never the passphrase");
+        // A wrong password is refused and counted with every other password try.
+        let e = reveal("wrong password").unwrap_err();
+        assert_eq!(e.code, methods::WALLET_PASSPHRASE_INCORRECT);
+        assert_eq!(svc.passwords().failures(), 1);
+        assert_eq!(reveal(PW).unwrap()["mnemonic"], json!(phrase));
+        assert_eq!(svc.passwords().failures(), 0);
+        // A wrong check leaves it open; the first right one ends it for good.
+        let wrong = json!([PW, ["a", "b", "c"]]);
+        let r = methods::check_recovery_words(&*svc, &wrong, &[0, 1, 2]).unwrap();
+        assert_eq!(r["correct"], json!(false));
+        assert!(reveal(PW).is_ok());
+        let right = json!([PW, words_at(&[0, 5, 23])]);
+        let r = methods::check_recovery_words(&*svc, &right, &[0, 5, 23]).unwrap();
+        assert_eq!(r["correct"], json!(true));
+        for pw in [PW, "wrong password"] {
+            let e = reveal(pw).unwrap_err();
+            assert_eq!(e.code, ltr_rpc::error::METHOD_NOT_FOUND, "{pw}");
+            assert_eq!(e.reason(), Some("not_available_here"));
+        }
+        assert_eq!(
+            svc.passwords().failures(),
+            0,
+            "refused before any password try"
+        );
+        // The command line still reads them, with the password.
+        let v = methods::call(&svc, "revealmnemonic", &json!([PW])).unwrap();
+        assert_eq!(v["mnemonic"], json!(phrase));
+
+        // A restored wallet, and one made from the command line: never, from the start.
+        for (name, create) in [
+            ("r", Wallet::create_restored as Create),
+            ("c", Wallet::create as Create),
+        ] {
+            let svc = service_with(&tmp.path().join(name), create);
+            let e = methods::web_reveal_mnemonic(&svc, &json!([PW])).unwrap_err();
+            assert_eq!(e.code, ltr_rpc::error::METHOD_NOT_FOUND, "{name}");
+            assert_eq!(svc.passwords().failures(), 0);
+            assert!(methods::call(&svc, "revealmnemonic", &json!([PW])).is_ok());
+        }
+        // No wallet: the allowlist's refusal, as before.
+        let svc = service_without_wallet(&tmp.path().join("none"));
+        let e = methods::web_reveal_mnemonic(&svc, &json!([PW])).unwrap_err();
+        assert_eq!(e.code, ltr_rpc::error::METHOD_NOT_FOUND);
     }
 
     #[test]

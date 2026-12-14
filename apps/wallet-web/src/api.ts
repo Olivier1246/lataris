@@ -65,6 +65,8 @@ export type WalletInfo =
       restore_scanning?: boolean;
       /** Receive addresses below this index are from before the restore (SPEC [WAL-8]). */
       pre_restore_receive_end?: number | null;
+      /** A new wallet whose recovery words were never checked: the page holds on finishing that (backup.ts). */
+      words_unchecked?: boolean;
       /** Unused addresses kept, and scanned, past the last used one on each chain (SPEC [WAL-5]). */
       gap_window: number;
       /** The window a rescan asked for ("Look further for payments"), kept; null if none. */
@@ -557,6 +559,11 @@ export const wallet = {
   recoveryChallenge: () => rpc<{ positions: number[] }>("getrecoverychallenge"),
   checkRecoveryWords: (password: string, words: string[]) =>
     rpc<{ correct: boolean }>("checkrecoverywords", { password, words }),
+  /**
+   * The words of a wallet made from this page again, and whether a recovery passphrase was set (never the
+   * passphrase): answered to a browser session only until the words are first checked (R-11).
+   */
+  revealMnemonic: (password: string) => rpc<{ mnemonic: string; has_passphrase: boolean }>("revealmnemonic", { password }),
   receiveAddress: (label?: string) => rpc<string>("getreceiveaddress", label ? { label } : {}),
   newAddress: (label?: string) => rpc<string>("getnewaddress", label ? { label } : {}),
   receiveAddresses: () => rpc<ReceiveAddress[]>("listreceiveaddresses"),

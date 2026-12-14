@@ -78,12 +78,23 @@ async fn run_rpc(app: &App, body: &[u8], caller: &Caller) -> Value {
                         "expires_in": web::SIGN_IN_TTL.as_secs(),
                     }))
                 }
+                // R-11's one opening: the words of a new wallet not yet checked (web.rs).
+                (Caller::Web(_), web::WEB_REVEAL_RULE) => {
+                    blocking(Box::new(move || {
+                        methods::web_reveal_mnemonic(&svc, &params)
+                    }))
+                    .await
+                }
                 (Caller::Web(_), m) if !WEB_METHODS.contains(&m) => Err(RpcError::new(
                     ltr_rpc::error::METHOD_NOT_FOUND,
                     format!("{method} is not available to the web wallet"),
                 )
                 .with_reason("not_available_here")
                 .with_data("method", serde_json::json!(method))),
+                // A new wallet made from the page keeps its record of words not yet checked.
+                (Caller::Web(_), "createwallet") => {
+                    blocking(Box::new(move || methods::web_create_wallet(&*svc, &params))).await
+                }
                 (Caller::Web(id), "rescan") => {
                     let id = id.clone();
                     blocking(Box::new(move || methods::web_rescan(&svc, &id, &params))).await
@@ -367,6 +378,75 @@ mod tests {
         let head = out.split("\r\n\r\n").next().unwrap_or_default().to_owned();
         let status = head.split(' ').nth(1).unwrap().parse().unwrap();
         (status, head)
+    }
+
+    /// The reveal rule is where the allowlist is enforced, for every browser session (the Android
+    /// app's bridge included, through this router): the words of a wallet made from the page, with
+    /// the password, until the first check passes, then never; the command line is not touched.
+    #[tokio::test]
+    async fn a_browser_reads_the_words_only_under_the_reveal_rule() {
+        use crate::service::tests::{PW, service_without_wallet};
+        use serde_json::{Value, json};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("w");
+        let app = App {
+            service: service_without_wallet(&dir),
+            auth: Arc::new(Auth::create_cookie(&dir).unwrap()),
+            sessions: Arc::new(Sessions::new(0)),
+            web: Arc::new(WebConfig::default()),
+        };
+        let rpc = |caller: Caller, method: &str, params: Value| {
+            let app = app.clone();
+            let body = serde_json::to_vec(
+                &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+            )
+            .unwrap();
+            async move { run_rpc(&app, &body, &caller).await }
+        };
+        let (id, _) = app.sessions.create().unwrap();
+        let (other, _) = app.sessions.create().unwrap();
+        let web = || Caller::Web(id.clone());
+        let refused = |v: &Value| v["error"]["data"]["reason"] == json!("not_available_here");
+        let r = rpc(web(), "revealmnemonic", json!([PW])).await;
+        assert!(refused(&r), "no wallet: {r}");
+        // Made from the page: the words again, with the password, until they are checked.
+        let made = rpc(web(), "createwallet", json!([PW])).await;
+        let words: Vec<String> = made["result"]["mnemonic"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(words.len(), 24, "{made}");
+        let info = rpc(web(), "getwalletinfo", json!([])).await;
+        assert_eq!(info["result"]["words_unchecked"], json!(true), "{info}");
+        let r = rpc(web(), "revealmnemonic", json!([PW])).await;
+        assert_eq!(r["result"]["mnemonic"], json!(words.join(" ")), "{r}");
+        assert_eq!(r["result"]["has_passphrase"], json!(false), "{r}");
+        assert!(r["result"].get("passphrase").is_none(), "{r}");
+        let r = rpc(web(), "revealmnemonic", json!(["wrong password"])).await;
+        assert_eq!(r["error"]["data"]["reason"], json!("wrong_password"), "{r}");
+        // testrestore stays the command line's.
+        let r = rpc(web(), "testrestore", json!([words.join(" ")])).await;
+        assert!(refused(&r), "{r}");
+        // The browser's own check passes: the words are closed to every browser session.
+        let c = rpc(web(), "getrecoverychallenge", json!([])).await;
+        let given: Vec<&str> = c["result"]["positions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| words[usize::try_from(v.as_u64().unwrap() - 1).unwrap()].as_str())
+            .collect();
+        let r = rpc(web(), "checkrecoverywords", json!([PW, given])).await;
+        assert_eq!(r["result"]["correct"], json!(true), "{r}");
+        for caller in [web(), Caller::Web(other.clone())] {
+            let r = rpc(caller, "revealmnemonic", json!([PW])).await;
+            assert!(refused(&r), "{r}");
+        }
+        let info = rpc(web(), "getwalletinfo", json!([])).await;
+        assert_eq!(info["result"]["words_unchecked"], json!(false), "{info}");
+        let r = rpc(Caller::Cli, "revealmnemonic", json!([PW])).await;
+        assert_eq!(r["result"]["mnemonic"], json!(words.join(" ")), "{r}");
     }
 
     #[test]

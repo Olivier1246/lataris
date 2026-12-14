@@ -14,6 +14,10 @@ use crate::store::{Batch, TxStatus};
 pub(super) const EVENT_META: &str = "event/";
 /// The meta key of the last verified backup (Unix seconds).
 pub(super) const BACKUP_META: &str = "backup/verified";
+/// The meta key present from the creation of a new wallet by [`Wallet::create_unchecked`] (the web
+/// wallet's page) until its recovery words are first shown to match: only until then may a
+/// browser session read the words again.
+pub(super) const UNCHECKED_META: &str = "backup/unchecked-since-create";
 /// At most this many events are kept; the oldest go first.
 pub const MAX_EVENTS: usize = 1_000;
 /// A backup verified longer ago than this (90 days) is due for another check.
@@ -191,7 +195,10 @@ impl Wallet {
     /// When the recovery words were last shown to match this wallet (a three-word check or a
     /// restore test), if ever.
     pub fn backup_verified(&self) -> Option<u64> {
-        self.backup_verified
+        match self.backup {
+            Backup::Verified(t) => Some(t),
+            Backup::Never | Backup::NeverSinceCreate => None,
+        }
     }
 
     /// Record that the recovery words were just shown to match this wallet.
@@ -202,9 +209,19 @@ impl Wallet {
             BACKUP_META.to_owned(),
             Some(now.to_le_bytes().to_vec()),
         );
+        stage_meta(&mut batch, UNCHECKED_META.to_owned(), None);
         self.store.commit(&batch)?;
-        self.backup_verified = Some(now);
+        self.backup = Backup::Verified(now);
         Ok(())
+    }
+
+    /// A wallet made by [`Wallet::create_unchecked`] (new words, from the web wallet's page; never
+    /// a restored, watch-only or multisig wallet, nor one made before this record existed) whose
+    /// recovery words have not yet been shown to match: they were shown at creation and may not be
+    /// on paper yet. Kept in the wallet's database (sealed with it when it is encrypted: unknown,
+    /// so false, while that is locked); ends at the first check that passes.
+    pub fn unchecked_since_create(&self) -> bool {
+        self.backup == Backup::NeverSinceCreate
     }
 
     /// Whether a backup check is due at `now`: never verified, or not within
@@ -212,7 +229,7 @@ impl Wallet {
     pub fn backup_check_due(&self, now: u64) -> bool {
         self.holds_secrets()
             && self
-                .backup_verified
+                .backup_verified()
                 .is_none_or(|t| now.saturating_sub(t) > BACKUP_REMINDER_SECS)
     }
 
@@ -261,8 +278,19 @@ pub(super) struct Loaded {
     /// The highest event id stored, also of a row that could not be read (so a new event never
     /// takes its key).
     pub(super) last_id: u64,
-    /// When the backup was last verified.
-    pub(super) backup: Option<u64>,
+    /// Whether, and when, the backup was last verified.
+    pub(super) backup: Backup,
+}
+
+/// Whether, and when, a wallet's recovery words were last shown to match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Backup {
+    /// Never (or not known: a sealed database not yet open).
+    Never,
+    /// Never, and the wallet was made by [`Wallet::create_unchecked`] ([`UNCHECKED_META`]).
+    NeverSinceCreate,
+    /// Last at this time (Unix seconds).
+    Verified(u64),
 }
 
 /// Load the events and the backup time from the meta table. Events are notices: a row this
@@ -291,6 +319,12 @@ pub(super) fn load(meta: &HashMap<String, Vec<u8>>) -> Loaded {
         .get(BACKUP_META)
         .and_then(|v| <[u8; 8]>::try_from(v.as_slice()).ok())
         .map(u64::from_le_bytes);
+    // A check removes the record in the same commit that writes its time; a time wins.
+    let backup = match (backup, meta.contains_key(UNCHECKED_META)) {
+        (Some(t), _) => Backup::Verified(t),
+        (None, true) => Backup::NeverSinceCreate,
+        (None, false) => Backup::Never,
+    };
     Loaded {
         events,
         last_id,

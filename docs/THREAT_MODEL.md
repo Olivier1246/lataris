@@ -238,8 +238,9 @@ Open items across the project are listed in `docs/KNOWN_ISSUES.md`.
   by swapping to disk are not controlled.
 - **The web wallet's sign-in link is a bearer credential until it is used.** It signs in once, within 10
   minutes, and is not the API cookie (review finding R-11). Whoever uses it first gets a browser session: that
-  session can unlock for at most 5 minutes with the password, and never sees the recovery words, but while
-  the wallet is unlocked it can spend. Open the link only in your own browser.
+  session can unlock for at most 5 minutes with the password, and sees the recovery words only of a wallet made
+  from the page whose words were never checked (with the password, until the first check). While the wallet is
+  unlocked it can spend. Open the link only in your own browser.
 - **Local clock.** Block timestamps are checked against the local clock only ([BLK-8]), with no
   network-adjusted time. This is by design: peers could shift a network-adjusted time, and the 2-hour window
   ([BLK-8]) absorbs ordinary clock drift. A badly wrong clock makes a node reject valid blocks until it is fixed.

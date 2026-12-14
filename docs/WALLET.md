@@ -271,7 +271,7 @@ Results give every amount twice: `"amount": "1.50000000"` and `"amount_units": 1
 
 | Method | Params | Result |
 |---|---|---|
-| `getwalletinfo` | | `loaded`, `network`, `kind` (hd/watchonly), `locked`, `unlocked_for`, `synced_height`, `birth_height`, `keypool`, `next_index`, `txcount`, `gap_exceeded`, `restore_scanning` (a wallet restored from its words that has not finished its first scan: it hands out no address yet; see "After a restore"), `rescanning` (a rescan has not reached the node's tip yet: no address is handed out; see "The address window"), `pre_restore_receive_end` (in a restored wallet, receive indexes below it are from before the restore; `null` otherwise), `encrypted_db`, `db_locked` (encrypted and locked: the other numbers are zero, not the wallet's; see "Encrypted wallet database"), `keys_left` (unused keys per chain), `warnings` (a watch-only wallet with fewer than 100 unused keys on a chain: where to export more from), `node_height` (the node's tip at the last sync), `sync_error`, `balances` |
+| `getwalletinfo` | | `loaded`, `network`, `kind` (hd/watchonly), `locked`, `unlocked_for`, `synced_height`, `birth_height`, `keypool`, `next_index`, `txcount`, `gap_exceeded`, `restore_scanning` (a wallet restored from its words that has not finished its first scan: it hands out no address yet; see "After a restore"), `rescanning` (a rescan has not reached the node's tip yet: no address is handed out; see "The address window"), `pre_restore_receive_end` (in a restored wallet, receive indexes below it are from before the restore; `null` otherwise), `words_unchecked` (a wallet made from the web wallet's page whose recovery words have never been checked; the page holds every route on finishing that, and only then may a browser session see the words again, R-11), `encrypted_db`, `db_locked` (encrypted and locked: the other numbers are zero, not the wallet's; see "Encrypted wallet database"), `keys_left` (unused keys per chain), `warnings` (a watch-only wallet with fewer than 100 unused keys on a chain: where to export more from), `node_height` (the node's tip at the last sync), `sync_error`, `balances` |
 | `createwallet` | `password`, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false) | new: `mnemonic` (shown once), `birth_height` = the node's tip as known without waiting (on the light client the last scanned height, 0 while there is none); restore: `restored: true`, scans from 0, and hands out no address until that scan reaches the node's tip with the node out of its initial block download, then none from before the restore (see "After a restore") |
 | `createwatchonly` | `keys` (a bundle from `exportwatchkeys` or `export-watch`), `birth_height`? | number of keys |
 | `createmultisig` | `threshold`, `cosigners` (each cosigner's `exportmultisigkeys` bundle, in the order every cosigner uses), `password`?, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false; a cosigner's wallet only) | `threshold`, `cosigners`, `own_slot`: with `mnemonic` (and `password`), this cosigner's wallet, which signs its share; without, a coordinator that watches and builds (SPEC [WAL-7]) |
@@ -281,7 +281,7 @@ Results give every amount twice: `"amount": "1.50000000"` and `"amount_units": 1
 | `changepassword` | `old`, `new` (at least 10 characters) | null; an encrypted database is encrypted again under the new password. Ends every browser session but the one that called it (from the command line: every one). From the command line use `ltr-wallet-cli changepassword`, which reads both passwords |
 | `encryptwalletdb` | `password` | `encrypted_db: true`: encrypts `wallet.redb` under the wallet password ([WAL-13]); a locked wallet is then unreadable until unlocked. Not available to a browser session |
 | `decryptwalletdb` | `password` | `encrypted_db: false`: writes `wallet.redb` back in plaintext. Not available to a browser session |
-| `revealmnemonic` | `password` | `mnemonic`, `passphrase` (command line only, never to a browser) |
+| `revealmnemonic` | `password` | `mnemonic`, `passphrase` (command line). To a browser session only for a wallet made from the page whose words were never checked (`words_unchecked`), and then `mnemonic` and `has_passphrase`, never the passphrase; refused otherwise (R-11, see "Web wallet") |
 | `websignin` | | `token` for one web sign-in within `expires_in` (600) seconds (command line only; `weburl` uses it) |
 | `getrecoverychallenge` | | browser only: `positions`, three word positions (1-based) to check a paper copy against |
 | `checkrecoverywords` | `password`, `words` (the words at those positions) | browser only: `correct`; answers the open challenge once, never returns words |
@@ -529,7 +529,7 @@ block it scans from, the date printed, and the self-test address: the receive ad
 `m/204'/<coin>'/0'/0'/0'`. A correct restore derives it (`listreceiveaddresses` lists it at index 0, with its
 history), but hands it out on Receive only while nothing has paid it: once it was paid, Receive shows a newer
 address, so comparing Receive with the card is no test. A restore test is. The browser never receives the words
-after the wallet is created (review finding R-11), so the card has 24 numbered blank lines to write them on by
+once they are checked (review finding R-11), so the card has 24 numbered blank lines to write them on by
 hand, and a "passphrase used: no / yes" line (the passphrase itself belongs elsewhere). Its print style
 leaves out the navigation and everything but the card; the page loads nothing from the internet.
 
@@ -1043,13 +1043,14 @@ by the service for this link (`websignin`), good for **one** sign-in within 10 m
 cookie, so it cannot reach the JSON-RPC API at `POST /`. The page sends it once to `POST /api/session`, then
 removes it from the address bar. Until it is used, anyone who has it can sign in as you.
 
-Pages: create (password, the 24 words shown once, three of them checked: from the moment `createwallet` is sent
-until the three words match, every route shows the flow, the lockup is not a link and the lock control is hidden, and
-back or a typed address comes back to it; a reload or a restart before the check comes back to a check of three words
-against the paper copy, `checkrecoverywords` with the password, since the page never sees the words again, and nothing
-else opens until it passes: a marker in this browser's storage for the site, one per network, naming the wallet by its
-creation time, removed when the words match; clearing the site's storage removes it, and then only the wallet health
-card says the words were never checked), restore (words, optional
+Pages: create (password, the 24 words, three of them checked: the wallet picks the three positions and the page
+sends them with the password, `checkrecoverywords`. From the moment `createwallet` is sent until the three words
+match, every route shows the flow, the lockup is not a link and the lock control is hidden, and back or a typed
+address comes back to it. A wallet made from the page keeps a record in its own database that its words were never
+checked, removed by the first check that passes; `getwalletinfo` shows it as `words_unchecked`. While it is there,
+after a reload, a change of language or the app closed, every route shows the same flow from its first step: the
+wallet password, then the same 24 words again (`revealmnemonic`, which a browser session may call only then), then
+the check, then the overview. Clearing the site's storage changes nothing, since the record is the wallet's), restore (words, optional
 passphrase; a restored wallet has nothing to check), unlock and lock, overview (balances, sync progress), receive (QR code of a `lataris:`
 payment link with an optional amount, label and message, labelled addresses), payment requests (make one
 with an amount, a label, a note and an expiry; its QR code, link and address in full; its status, live, with
@@ -1078,11 +1079,24 @@ transaction's **label**. Create has the collapsed **Advanced: recovery passphras
 `lataris:` link in every way, and Send still shows it for checking. On the **test network** only (`devnet`), Overview
 and Receive offer **Get test coins**, a link to `https://faucet.lataris.com/?address=<receive address>` in a new tab.
 
-The browser never holds the wallet open for long or sees the words again (review finding R-11). It can unlock
-for at most five minutes, so a left-open tab cannot spend for hours without the password. After the wallet is
-created the words stay on the server: the settings page asks for three of them, at positions the server
-picks, and learns only whether they match. One answer per challenge, so a session cannot use it to guess the
+The browser never holds the wallet open for long, and once the words are checked it never sees them again (review
+finding R-11). It can unlock for at most five minutes, so a left-open tab cannot spend for hours without the
+password. Once checked, the words stay on the server: the settings page asks for three of them, at positions the
+server picks, and learns only whether they match. One answer per challenge, so a session cannot use it to guess the
 words one at a time. `ltr-wallet-cli revealmnemonic` shows them on the machine that runs the service.
+
+R-11 has one opening, so that a creation cut short does not leave a person stuck: a browser session may call
+`revealmnemonic` only while the wallet was made from the web wallet's page (`createwallet` from a browser session or
+the app's page, not the command line) and its words have never been checked, and only with the right wallet
+password, which counts against the same limit of wrong passwords as every other check. The answer is the words and
+whether a recovery passphrase was set (`has_passphrase`), never the passphrase. The rule is in the wallet service,
+where the page's method list is enforced (`bins/ltr-walletd/src/web.rs`, `WEB_REVEAL_RULE`), so the Android app's page
+gets it through its bridge too. The record is written in the same database commit that creates the wallet and
+removed by the first check that passes, from the page (`checkrecoverywords`) or the command line (`testrestore`).
+A restored, watch-only or multisig wallet, a wallet made from the command line, a wallet made by an older version,
+and any wallet whose words were checked once never have it, so for them a browser session gets the same refusal as
+before. In an encrypted database the record is sealed with the rest: while that is locked it cannot be read, and
+the words are refused.
 
 How the browser side is protected:
 
@@ -1097,7 +1111,7 @@ How the browser side is protected:
 | A stolen session | sessions live in memory: a restart ends them, and so do 8 idle hours or 12 hours after sign-in, whichever comes first (at most 32 at once). `Sign out` ends every browser session, not only its own; a new password (`changepassword`) ends every one but the session that set it (from the command line, every one) |
 | A page trying many passwords | `/api/rpc` takes one call per request (a JSON-RPC batch is refused whole, -32600) and at most 1 MiB, as `/api/session` does; wrong passwords share the wallet's count with the command line (see "Password attempts") |
 | The command line's unlock used from a browser | a browser session signs and spends (`signpslt`, `signmessage`, a `migrate` run, a `rescan` with `gap`) only with an unlock it made itself, with the password typed there. While the wallet is unlocked from the command line or by another browser session, `getwalletinfo` tells it the wallet is locked, so the page asks for the password; its unlock then replaces the other one (at most 5 minutes). A later unlock from the command line takes the browser's away again, and signing out locks a browser's unlock |
-| Methods a page should not have | `/api/rpc` allows only the methods the pages use: not `stop`, `exportwatchkeys`, `createwatchonly`, `importwatchkeys`, `createmultisig`, `exportmultisigkeys`, `importmultisigkeys`, `combinepslt`, `sendmany`, `sendall`, `cancelpayment`, `revealmnemonic`, `testrestore` or `websignin` (the last two that sign and send in one call, `sendall` and `cancelpayment`, because the page must show the exact PSLT before anything is signed; it builds them with `createsendallpslt` and `createcancelpslt`, which only build). It does allow `listrecipients` (read only),  `signmessage` (needs the wallet unlocked; the page unlocks for that signature only), `verifymessage`, `getwallethealth` (webhook counts only), `exporttransactions`, `listwalletevents`, `getsavingsinfo`, `getsavingslock` and `migrate` (a run needs the wallet unlocked; the page unlocks for that run only), and `rescan` (Settings, "Look further for payments": it moves no coin; only with `gap` and with the wallet unlocked, so a session without the password cannot make the wallet forget its synced blocks; a plain rescan is the command line's; the page unlocks the wallet for the scan and locks it again when the scan is done. An unlocked session can still rescan again and again, or keep a window of up to 5,000, as it could also spend) |
+| Methods a page should not have | `/api/rpc` allows only the methods the pages use: not `stop`, `exportwatchkeys`, `createwatchonly`, `importwatchkeys`, `createmultisig`, `exportmultisigkeys`, `importmultisigkeys`, `combinepslt`, `sendmany`, `sendall`, `cancelpayment`, `revealmnemonic` (but for its one opening: the words of a wallet made from the page, with the password, until they are first checked), `testrestore` or `websignin` (the last two that sign and send in one call, `sendall` and `cancelpayment`, because the page must show the exact PSLT before anything is signed; it builds them with `createsendallpslt` and `createcancelpslt`, which only build). It does allow `listrecipients` (read only),  `signmessage` (needs the wallet unlocked; the page unlocks for that signature only), `verifymessage`, `getwallethealth` (webhook counts only), `exporttransactions`, `listwalletevents`, `getsavingsinfo`, `getsavingslock` and `migrate` (a run needs the wallet unlocked; the page unlocks for that run only), and `rescan` (Settings, "Look further for payments": it moves no coin; only with `gap` and with the wallet unlocked, so a session without the password cannot make the wallet forget its synced blocks; a plain rescan is the command line's; the page unlocks the wallet for the scan and locks it again when the scan is done. An unlocked session can still rescan again and again, or keep a window of up to 5,000, as it could also spend) |
 | A session left open, or taken over | unlocks from a browser last at most 5 minutes, and sending asks for the password when locked; the recovery words are never sent to a browser after creation, nor asked for in one but three at a time (the restore test is the command line's) |
 
 The service still binds to loopback only. If it is bound elsewhere on purpose (a container network),

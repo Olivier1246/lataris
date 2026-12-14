@@ -58,11 +58,13 @@
   // Screenshots (docs/ANDROID.md, "Security"): the window carries FLAG_SECURE until the page says no secret is on
   // screen (wallet-web's screen.ts, the one caller). `secure(on)` keeps the protection unless `on` is exactly false.
   // The calls go one after another, in the order made, so the last one made is the one in force; the first, made
-  // here at every page load, turns the protection on.
-  let screen = Promise.resolve()
-    .then(() => invoke("screen_secure", { secure: true }))
-    .catch(() => {});
+  // here at every page load, turns the protection on, and `ready` settles with the app's answer to it (the page
+  // counts the protection as confirmed only once it has resolved).
+  const ready = Promise.resolve().then(() => invoke("screen_secure", { secure: true }));
+  ready.catch(() => {});
+  let screen = ready.catch(() => {});
   window.__LATARIS_SCREEN__ = Object.freeze({
+    ready,
     secure: (on) => {
       const next = screen.then(() => invoke("screen_secure", { secure: on !== false }));
       screen = next.catch(() => {});

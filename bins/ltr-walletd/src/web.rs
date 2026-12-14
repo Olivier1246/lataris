@@ -59,12 +59,27 @@ const MAX_SIGN_INS: usize = 16;
 /// Positions of the recovery words a backup check asks for.
 pub const CHALLENGE_WORDS: usize = 3;
 
+/// The one method off [`WEB_METHODS`] a browser session may still call, and only under this rule
+/// (R-11's single opening, [`crate::methods::web_reveal_mnemonic`]): `revealmnemonic` answers a
+/// browser session only while the wallet was made from the web wallet's page (`createwallet` from a
+/// browser session, [`ltr_wallet_api::methods::web_create_wallet`]) and its recovery words have
+/// never been checked ([`ltr_wallet::Wallet::unchecked_since_create`]: written in the commit that
+/// creates the wallet, removed by the first check that passes, a browser's `checkrecoverywords` or
+/// the command line's `testrestore`), and only with the right wallet password, counted like every
+/// other password try. It answers the words and `has_passphrase`, never the passphrase. So a person
+/// whose creation was cut short before the words were on paper (a reload, a change of language,
+/// the app closed) can see them again and check them. A restored, watch-only or multisig wallet, a
+/// wallet made from the command line or before this record existed, and any wallet once its words
+/// are checked get the same refusal as any method off the allowlist. The Android app's in-process
+/// bridge goes through the same router, so the same rule.
+pub const WEB_REVEAL_RULE: &str = "revealmnemonic";
+
 /// The wallet methods a browser session may call. Not `stop`, the watch-only and key-export
 /// methods, nor `revealmnemonic` and `testrestore` (a browser never handles the recovery words
-/// after creation, review finding R-11): those stay with the command-line client. `rescan` is
-/// here for Settings, "Look further for payments" ([WAL-5]): it changes no coin or key a
-/// session could not already use, and a browser may call it only with `gap` and with the wallet
-/// unlocked ([`crate::methods::web_rescan`]; a plain rescan stays with the command line).
+/// once they are checked, review finding R-11): those stay with the command-line client, but for
+/// [`WEB_REVEAL_RULE`]. `rescan` is here for Settings, "Look further for payments" ([WAL-5]): it
+/// changes no coin or key a session could not already use, and a browser may call it only with
+/// `gap` and with the wallet unlocked ([`crate::methods::web_rescan`]; a plain rescan stays with the command line).
 /// `createsendallpslt` and `createcancelpslt` only build a PSLT, as `createpslt` does; the
 /// browser signs it with `signpslt` (an unlock of its own) and sends it with `finalizepslt`, so
 /// `sendall`, `cancelpayment` and `sendmany`, which sign in the same call, stay with the command

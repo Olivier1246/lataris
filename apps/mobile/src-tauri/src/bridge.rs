@@ -580,6 +580,41 @@ pub(crate) mod tests {
         }
     }
 
+    /// The service's reveal rule reaches the page through the bridge too: a new wallet's words
+    /// with its password until they are first checked, then never (R-11).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_page_sees_a_new_wallets_words_again_only_until_they_are_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let (br, _svc) = with_wallet(dir.path()).await;
+        let call = |method: &'static str, params: Value| {
+            let br = &br;
+            async move { json_of(&br.call(rpc_with(method, params)).await) }
+        };
+        let v = call("revealmnemonic", json!([PASSWORD])).await;
+        let words: Vec<String> = v["result"]["mnemonic"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(words.len(), 24, "{v}");
+        let c = call("getrecoverychallenge", json!([])).await;
+        let given: Vec<&str> = c["result"]["positions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| words[usize::try_from(p.as_u64().unwrap() - 1).unwrap()].as_str())
+            .collect();
+        let r = call("checkrecoverywords", json!([PASSWORD, given])).await;
+        assert_eq!(r["result"]["correct"], json!(true), "{r}");
+        let v = call("revealmnemonic", json!([PASSWORD])).await;
+        assert_eq!(
+            v["error"]["data"]["reason"],
+            json!("not_available_here"),
+            "{v}"
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn page_headers_ignored() {
         let dir = tempfile::tempdir().unwrap();

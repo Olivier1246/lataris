@@ -445,8 +445,8 @@ pub struct Wallet {
     events: BTreeMap<u64, WalletEvent>,
     /// The highest event id stored (also of a row this version could not read).
     last_event_id: u64,
-    /// When the recovery words were last shown to match (Unix seconds).
-    backup_verified: Option<u64>,
+    /// Whether, and when, the recovery words were last shown to match.
+    backup: events::Backup,
     /// Savings keys ([WAL-12]) by program.
     savings: HashMap<[u8; 32], SavingsKey>,
     /// Savings programs by path.
@@ -509,6 +509,18 @@ pub fn first_receive_address(
 
 /// Set (`Some`) or remove (`None`) a meta key in `batch`; the last change to a key wins, as it
 /// does in memory (a batch writes every insert before any removal).
+/// Where a new HD wallet's words come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NewWords {
+    /// Words used before ([`Wallet::create_restored`]).
+    Restored,
+    /// New words ([`Wallet::create`]).
+    New,
+    /// New words not yet checked ([`Wallet::create_unchecked`], native only).
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    NewUnchecked,
+}
+
 fn stage_meta(batch: &mut Batch, key: String, value: Option<Vec<u8>>) {
     batch.meta.retain(|(k, _)| *k != key);
     batch.meta_remove.retain(|k| *k != key);
@@ -896,7 +908,7 @@ impl Wallet {
             created: None,
             events: BTreeMap::new(),
             last_event_id: 0,
-            backup_verified: None,
+            backup: events::Backup::Never,
             savings: HashMap::new(),
             savings_by_path: BTreeMap::new(),
             savings_cursors: BTreeMap::new(),
@@ -1016,7 +1028,32 @@ impl Wallet {
             (password, mnemonic, passphrase),
             birth_height,
             options,
-            false,
+            NewWords::New,
+        )
+    }
+
+    /// [`Wallet::create`], for words just made and shown to a person who has not yet checked a
+    /// copy of them: the wallet keeps a record of that, from this commit until the first check
+    /// that passes ([`Wallet::unchecked_since_create`], [`Wallet::record_backup_verified`]).
+    /// The wallet service uses it for a wallet made from the web wallet's page, whose words it
+    /// may then show that page again until they are checked (docs/WALLET.md, R-11).
+    #[cfg(feature = "native")]
+    pub fn create_unchecked(
+        dir: &Path,
+        network: Network,
+        password: &str,
+        mnemonic: &Mnemonic,
+        passphrase: &str,
+        birth_height: u32,
+        options: WalletOptions,
+    ) -> Result<Self> {
+        Self::create_hd(
+            dir,
+            network,
+            (password, mnemonic, passphrase),
+            birth_height,
+            options,
+            NewWords::NewUnchecked,
         )
     }
 
@@ -1039,7 +1076,7 @@ impl Wallet {
             (password, mnemonic, passphrase),
             birth_height,
             options,
-            true,
+            NewWords::Restored,
         )
     }
 
@@ -1050,7 +1087,7 @@ impl Wallet {
         (password, mnemonic, passphrase): (&str, &Mnemonic, &str),
         birth_height: u32,
         options: WalletOptions,
-        restored: bool,
+        words: NewWords,
     ) -> Result<Self> {
         check_new_password(password)?;
         if options.lookahead < GAP_LIMIT {
@@ -1073,7 +1110,7 @@ impl Wallet {
             birth_height,
             options,
         );
-        w.finish_new_hd(mnemonic, passphrase, restored)
+        w.finish_new_hd(mnemonic, passphrase, words)
     }
 
     /// The rest of making a new HD wallet, once its file and empty database exist: unlocked,
@@ -1082,7 +1119,7 @@ impl Wallet {
         mut self,
         mnemonic: &Mnemonic,
         passphrase: &str,
-        restored: bool,
+        words: NewWords,
     ) -> Result<Self> {
         self.created = Some(now());
         self.unlocked = Some(Unlocked {
@@ -1091,12 +1128,20 @@ impl Wallet {
         });
         let mut batch = Batch::default();
         self.base_meta(&mut batch);
-        if restored {
-            let scan = restored::RestoreScan::Scanning;
-            self.restore = Some(scan);
-            batch
-                .meta
-                .push((restored::RESTORE_META.into(), scan.encode()));
+        match words {
+            NewWords::Restored => {
+                let scan = restored::RestoreScan::Scanning;
+                self.restore = Some(scan);
+                batch
+                    .meta
+                    .push((restored::RESTORE_META.into(), scan.encode()));
+            }
+            NewWords::NewUnchecked => {
+                // New words, just shown: not yet on paper as far as the wallet knows.
+                self.backup = events::Backup::NeverSinceCreate;
+                batch.meta.push((events::UNCHECKED_META.into(), vec![1]));
+            }
+            NewWords::New => {}
         }
         self.top_up(&mut batch);
         self.store.commit(&batch)?;
@@ -1480,7 +1525,7 @@ impl Wallet {
         let loaded_events = events::load(&meta);
         w.events = loaded_events.events;
         w.last_event_id = loaded_events.last_id;
-        w.backup_verified = loaded_events.backup;
+        w.backup = loaded_events.backup;
         for (program, entry) in loaded.keys {
             w.insert_key(program, entry);
         }

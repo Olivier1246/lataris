@@ -1019,15 +1019,19 @@ fn web_wallet_sessions_and_csrf() {
         }
     }
 
-    // R-11: the browser never sees the words again; it checks a paper copy instead.
+    // R-11's one opening: until its words are first checked, a new wallet's words can be read
+    // again with the password (a creation cut short before they were on paper), a wrong password
+    // counted like every other.
+    let info = || call("getwalletinfo", json!([]))["result"].clone();
+    assert_eq!(info()["words_unchecked"], json!(true));
     let reveal = call("revealmnemonic", json!({ "password": PW }));
-    assert!(
-        reveal["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("not available to the web wallet"),
+    assert_eq!(
+        reveal["result"]["mnemonic"],
+        json!(words.join(" ")),
         "{reveal}"
     );
+    let bad = call("revealmnemonic", json!({ "password": "not the password" }));
+    assert_eq!(bad["error"]["code"], json!(-14), "{bad}");
     // Settings' "Look further for payments" ([WAL-5]) reaches `rescan`: the new wallet is locked,
     // so it is refused for that (-13), not as a method the web wallet may not call.
     let rescan = call("rescan", json!({ "gap": 160 }));
@@ -1099,6 +1103,20 @@ fn web_wallet_sessions_and_csrf() {
     assert_eq!(health()["backup"]["last_verified"], Value::Null);
     assert_eq!(health()["backup"]["check_due"], json!(true));
     assert_eq!(challenge(&right)["result"]["correct"], json!(true));
+    // Checked: the browser never sees the words again (R-11); the command line still does.
+    assert_eq!(info()["words_unchecked"], json!(false));
+    let reveal = call("revealmnemonic", json!({ "password": PW }));
+    assert!(
+        reveal["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not available to the web wallet"),
+        "{reveal}"
+    );
+    assert_eq!(
+        w.ok("revealmnemonic", &json!([PW]))["mnemonic"],
+        json!(words.join(" "))
+    );
     // A right answer is when the backup was last verified, for the health check.
     assert!(health()["backup"]["last_verified"].is_u64(), "{}", health());
     assert_eq!(health()["backup"]["check_due"], json!(false));

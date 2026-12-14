@@ -76,7 +76,12 @@ impl Wallet {
         let mut home = Home::vault(Vec::new());
         home.write_secrets(ltw)?;
         let w = Self::empty(home, store, network, WalletKind::Hd, birth_height, options);
-        w.finish_new_hd(mnemonic, passphrase, restored)
+        let words = if restored {
+            super::NewWords::Restored
+        } else {
+            super::NewWords::New
+        };
+        w.finish_new_hd(mnemonic, passphrase, words)
     }
 
     /// Open browser vault `image` on `network`, locked: nothing in its rows is read before

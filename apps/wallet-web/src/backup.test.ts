@@ -3,21 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  backupHold,
-  type CreateFlow,
-  clearMarker,
-  created,
-  creationFailed,
-  getFlow,
-  noteWallet,
-  readMarker,
-  restoring,
-  setFlow,
-  startCreating,
-  wordsChecked,
-  writeMarker,
-} from "./backup";
+import { backupHold, type CreateFlow, created, creationFailed, getFlow, setFlow, startCreating, wordsChecked, wordsUnchecked } from "./backup";
 import { App } from "./App";
 import { en } from "./i18n/en";
 
@@ -27,129 +13,79 @@ vi.mock("./session", () => ({
   SessionProvider: ({ children }: { children: unknown }) => children,
 }));
 
-/** A browser's storage for this origin, kept across "restarts" of the page. */
-function fakeStorage() {
-  const m = new Map<string, string>();
-  return {
-    getItem: (k: string) => m.get(k) ?? null,
-    setItem: (k: string, v: string) => void m.set(k, v),
-    removeItem: (k: string) => void m.delete(k),
-    size: () => m.size,
-  };
-}
-
 const WORDS = Array.from({ length: 24 }, (_, i) => `word${i + 1}`).join(" ");
-let storage: ReturnType<typeof fakeStorage>;
+const PW = "a wallet password";
 
-beforeEach(() => {
-  storage = fakeStorage();
-  vi.stubGlobal("localStorage", storage);
-  setFlow(null);
+beforeEach(() => setFlow(null));
+afterEach(() => setFlow(null));
+
+const flowAt = (step: CreateFlow["step"], creating = false): CreateFlow => ({
+  step,
+  words: [],
+  passphrase: false,
+  password: "",
+  creating,
+  resumed: false,
 });
-
-afterEach(() => {
-  clearMarker("main");
-  clearMarker("devnet");
-  setFlow(null);
-  vi.unstubAllGlobals();
-});
-
-const flowAt = (step: CreateFlow["step"], creating = false): CreateFlow => ({ step, words: [], passphrase: false, creating });
 
 describe("what the shell holds its routes on", () => {
   it("holds them on the flow from createwallet sent until the words are checked", () => {
     for (const f of [flowAt("password", true), flowAt("words"), flowAt("verify")]) {
-      expect(backupHold({ flow: f, marker: null, loaded: true, wallet: undefined })).toBe("flow");
+      expect(backupHold({ flow: f, unchecked: false })).toBe("flow");
+      expect(backupHold({ flow: f, unchecked: true })).toBe("flow");
     }
-    expect(backupHold({ flow: flowAt("password"), marker: null, loaded: false, wallet: undefined })).toBeNull();
-    expect(backupHold({ flow: flowAt("done"), marker: null, loaded: true, wallet: undefined })).toBeNull();
+    expect(backupHold({ flow: flowAt("password"), unchecked: false })).toBeNull();
+    expect(backupHold({ flow: flowAt("done"), unchecked: false })).toBeNull();
   });
 
-  it("without the flow, a marker holds them on the check for the loaded wallet it names", () => {
-    const marker = { wallet: "created:1" };
-    expect(backupHold({ flow: null, marker, loaded: true, wallet: "created:1" })).toBe("check");
-    // Not known yet, or not said: the check, not the wallet.
-    expect(backupHold({ flow: null, marker, loaded: true, wallet: undefined })).toBe("check");
-    expect(backupHold({ flow: null, marker: { wallet: null }, loaded: true, wallet: "created:2" })).toBe("check");
-    // Another wallet, or none loaded: nothing.
-    expect(backupHold({ flow: null, marker, loaded: true, wallet: "created:2" })).toBeNull();
-    expect(backupHold({ flow: null, marker, loaded: false, wallet: undefined })).toBeNull();
-    expect(backupHold({ flow: null, marker: null, loaded: true, wallet: "created:1" })).toBeNull();
+  it("without the flow, the wallet's own record holds them on finishing: password, the words again, the check", () => {
+    expect(backupHold({ flow: null, unchecked: true })).toBe("resume");
+    expect(backupHold({ flow: flowAt("password"), unchecked: true })).toBe("resume");
+    expect(backupHold({ flow: null, unchecked: false })).toBeNull();
+  });
+
+  it("reads the record from getwalletinfo, for a wallet with words of its own only", () => {
+    expect(wordsUnchecked({ ...INFO, words_unchecked: true })).toBe(true);
+    expect(wordsUnchecked({ ...INFO, words_unchecked: false })).toBe(false);
+    // A service from before the record, a watch-only wallet, no wallet.
+    expect(wordsUnchecked(INFO)).toBe(false);
+    expect(wordsUnchecked({ ...INFO, kind: "watchonly", words_unchecked: true })).toBe(false);
+    expect(wordsUnchecked({ loaded: false, network: "main", node_height: 0, sync_error: null })).toBe(false);
+    expect(wordsUnchecked(undefined)).toBe(false);
   });
 });
 
-describe("the marker of a new wallet whose words are not checked", () => {
-  it("is set before createwallet is sent, survives a restart, and goes only when the words are checked", () => {
-    startCreating("main");
-    expect(readMarker("main")).toEqual({ wallet: null });
-    created(WORDS, false);
-    noteWallet("main", { created: 1_765_000_000 });
-    expect(readMarker("main")).toEqual({ wallet: "created:1765000000" });
-    expect(getFlow()?.step).toBe("words");
-    // The page is reloaded (or the app restarted): this page's memory is gone, the storage is not.
-    setFlow(null);
-    expect(readMarker("main")).toEqual({ wallet: "created:1765000000" });
-    expect(backupHold({ flow: getFlow(), marker: readMarker("main"), loaded: true, wallet: "created:1765000000" })).toBe("check");
-    // A failed check changes nothing; a passed one removes it.
-    expect(readMarker("main")).not.toBeNull();
-    wordsChecked("main");
-    expect(readMarker("main")).toBeNull();
-    expect(storage.size()).toBe(0);
+describe("the creation flow", () => {
+  it("keeps the words and the password from createwallet until the check, then drops them", () => {
+    startCreating();
+    expect(getFlow()).toMatchObject({ step: "password", creating: true, resumed: false });
+    created(WORDS, false, PW);
+    expect(getFlow()).toMatchObject({ step: "words", password: PW, creating: false });
+    expect(getFlow()?.words).toHaveLength(24);
+    wordsChecked();
+    expect(getFlow()).toEqual({ step: "done", words: [], passphrase: false, password: "", creating: false, resumed: false });
   });
 
-  it("names the wallet only while it is there: a check that came first is not undone", () => {
-    startCreating("main");
-    created(WORDS, false);
-    wordsChecked("main");
-    expect(getFlow()).toEqual({ step: "done", words: [], passphrase: false, creating: false });
-    noteWallet("main", { created: 5 });
-    expect(readMarker("main")).toBeNull();
+  it("finishing a cut-short creation ends without the ready step", () => {
+    startCreating(true);
+    created(WORDS, true, PW);
+    expect(getFlow()).toMatchObject({ step: "words", passphrase: true, resumed: true });
+    wordsChecked();
+    expect(getFlow()).toBeNull();
   });
 
-  it("stays when createwallet fails (a lost answer may hide a wallet that was made)", () => {
-    startCreating("main");
+  it("is dropped when createwallet or revealmnemonic fails", () => {
+    startCreating();
     creationFailed();
     expect(getFlow()).toBeNull();
-    expect(readMarker("main")).toEqual({ wallet: null });
-  });
-
-  it("is one per network", () => {
-    startCreating("main");
-    expect(readMarker("devnet")).toBeNull();
-  });
-
-  it("a wallet restored from its words sets none, and removes one left", () => {
-    restoring("main");
-    expect(readMarker("main")).toBeNull();
-    writeMarker("main", { wallet: null });
-    restoring("main");
-    expect(readMarker("main")).toBeNull();
-  });
-
-  it("is kept for the page's life where storage is blocked, and an unreadable one holds", () => {
-    vi.stubGlobal("localStorage", {
-      getItem: () => {
-        throw new Error("blocked");
-      },
-      setItem: () => {
-        throw new Error("blocked");
-      },
-      removeItem: () => {
-        throw new Error("blocked");
-      },
-    });
-    startCreating("main");
-    expect(readMarker("main")).toEqual({ wallet: null });
-    vi.stubGlobal("localStorage", { ...fakeStorage(), getItem: () => "not json" });
-    expect(readMarker("main")).toEqual({ wallet: null });
   });
 });
 
 /** The loaded wallet as getwalletinfo says it: new, locked. */
 const INFO = {
-  loaded: true,
+  loaded: true as const,
   network: "main",
-  kind: "hd",
+  kind: "hd" as const,
   locked: true,
   unlocked_for: null,
   synced_height: 0,
@@ -164,6 +100,9 @@ const INFO = {
   encrypted_db: false,
   db_locked: false,
   keys_left: [20, 20],
+  gap_window: 20,
+  gap_window_set: null,
+  gap_window_max: 1000,
   warnings: [],
   node_height: 0,
   sync_error: null,
@@ -175,66 +114,84 @@ const INFO = {
 /** The lockup as a link to the overview. */
 const BRAND_LINK = /<a(?=[^>]*class="brand")(?=[^>]*href="\/")[^>]*>/;
 
-/** The walletd page at `path`, rendered once (no effects run). */
-function page(path: string): string {
+/** The walletd page at `path`, rendered once (no effects run), for a wallet whose words are (not) checked. */
+function page(path: string, unchecked = false): string {
   const client = new QueryClient();
-  client.setQueryData(["info"], INFO);
+  client.setQueryData(["info"], { ...INFO, words_unchecked: unchecked });
   return renderToStaticMarkup(
     createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: [path] }, createElement(App))),
   );
 }
 
+/** No way out of the hold: the lockup is not a link, the lock control (a link to /unlock) and the wallet's pages are not there. */
+function noWayOut(html: string, path: string) {
+  expect(html, path).toMatch(/<span class="brand">/);
+  expect(html, path).not.toContain('href="/"');
+  expect(html, path).not.toContain('href="/unlock"');
+  expect(html, path).not.toContain('href="/receive"');
+}
+
 describe("the shell while the words are not checked", () => {
-  it("keeps the words on screen whatever the route (the lockup, back, a typed address), with no way out", async () => {
-    startCreating("main");
-    created(WORDS, false);
+  it("keeps the words on screen whatever the route (the lockup, back, a typed address), with no way out", () => {
+    startCreating();
+    created(WORDS, false, PW);
     for (const path of ["/", "/receive", "/settings", "/create"]) {
-      const html = page(path);
+      const html = page(path, true);
       expect(html, path).toContain(en["create.write_down_your_recovery_words"]);
       expect(html, path).toContain("word24");
-      // The lockup is not a link, the lock control (a link to /unlock) is not there, and no page of the wallet is.
-      expect(html, path).toMatch(/<span class="brand">/);
-      expect(html, path).not.toContain('href="/"');
-      expect(html, path).not.toContain('href="/unlock"');
-      expect(html, path).not.toContain('href="/receive"');
+      expect(html, path).toContain(en["create.only_now"]);
+      noWayOut(html, path);
     }
   });
 
-  it("keeps the check on screen, with 'show the words again' going back inside the flow", async () => {
-    startCreating("main");
-    created(WORDS, false);
+  it("keeps the check on screen, with 'show the words again' going back inside the flow", () => {
+    startCreating();
+    created(WORDS, false, PW);
     setFlow({ ...getFlow()!, step: "verify" });
-    const html = page("/");
+    const html = page("/", true);
     expect(html).toContain(en["create.check_your_recovery_words"]);
     expect(html).toContain(en["create.show_the_words_again"]);
     expect(html).not.toContain('href="/"');
   });
 
-  it("after a reload or a restart, sends every route to the check of the words", async () => {
-    writeMarker("main", { wallet: null });
-    for (const path of ["/", "/receive", "/create"]) {
-      const html = page(path);
+  it("after a reload, a change of language or a restart, sends every route to the password that shows the words again", () => {
+    for (const path of ["/", "/receive", "/settings", "/create"]) {
+      const html = page(path, true);
+      expect(html, path).toContain(en["create.write_down_your_recovery_words"]);
       expect(html, path).toContain(en["health.your_paper_copy_of_the_recovery"]);
-      expect(html, path).toContain(en["settings.check_your_paper_copy_of_the"]);
-      expect(html, path).not.toContain('href="/"');
-      expect(html, path).not.toContain('href="/unlock"');
+      expect(html, path).toContain(en["settings.wallet_password"]);
+      expect(html, path).toContain(en["create.show_the_words_again"]);
+      expect(html, path).not.toContain("word24");
+      // Not the creation of a new wallet.
+      expect(html, path).not.toContain(en["create.create_the_wallet"]);
+      noWayOut(html, path);
     }
   });
 
-  it("shows the wallet once the words are checked, with the lockup a link again", async () => {
-    startCreating("main");
-    created(WORDS, false);
-    wordsChecked("main");
+  it("shows the words again with no 'only now', in the same steps", () => {
+    startCreating(true);
+    created(WORDS, false, PW);
+    const html = page("/", true);
+    expect(html).toContain("word24");
+    expect(html).toContain(en["recoverycard.write_each_word_by_hand_in"]);
+    expect(html).not.toContain(en["create.only_now"]);
+    expect(html).toContain(en["create.i_have_written_down_all_24"]);
+    noWayOut(html, "/");
+  });
+
+  it("shows the wallet once the words are checked, with the lockup a link again", () => {
+    startCreating();
+    created(WORDS, false, PW);
+    wordsChecked();
     setFlow(null);
-    const html = page("/");
+    const html = page("/", false);
     expect(html).not.toContain(en["health.your_paper_copy_of_the_recovery"]);
     expect(html).toMatch(BRAND_LINK);
     expect(html).toContain('href="/unlock"');
   });
 
-  it("a restored wallet is used at once", async () => {
-    restoring("main");
-    const html = page("/");
+  it("a restored wallet (no record) is used at once", () => {
+    const html = page("/", false);
     expect(html).not.toContain(en["health.your_paper_copy_of_the_recovery"]);
     expect(html).toMatch(BRAND_LINK);
   });

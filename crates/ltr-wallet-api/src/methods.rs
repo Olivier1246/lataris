@@ -451,7 +451,7 @@ pub fn call(svc: &dyn Host, method: &str, params: &Value) -> R {
         "getwalletinfo" => Ok(wallet_info(svc)),
         m if SWAP_METHODS.contains(&m) => swap_call(svc, m, params),
         #[cfg(feature = "native")]
-        "createwallet" => create_wallet(svc, &p),
+        "createwallet" => create_wallet(svc, &p, false),
         #[cfg(feature = "native")]
         "createwatchonly" => create_watch_only(svc, &p),
         #[cfg(feature = "native")]
@@ -791,6 +791,7 @@ pub fn wallet_info(svc: &dyn Host) -> Value {
         "txcount": info.tx_count,
         "gap_exceeded": info.gap_exceeded,
         "restore_scanning": g.restore_scanning(),
+        "words_unchecked": g.unchecked_since_create(),
         "rescanning": g.rescanning(),
         "pre_restore_receive_end": g.pre_restore_receive_end(),
         "encrypted_db": info.encrypted_db,
@@ -841,8 +842,18 @@ fn key_pool_warnings(kind: WalletKind, keys_left: [u32; 2], start: u32) -> Vec<S
         .collect()
 }
 
+/// `createwallet` from the web wallet's page (a browser session, or the app's page through its
+/// bridge): a new wallet (not a restore) keeps a record that its words are not yet checked, until
+/// the first check that passes ([`Wallet::create_unchecked`]); while it is there the page holds
+/// every route on finishing the words, and the service shows the page the words again with the
+/// password (`revealmnemonic`, docs/WALLET.md, R-11). From the command line, no record.
 #[cfg(feature = "native")]
-fn create_wallet(svc: &dyn Host, p: &Params<'_>) -> R {
+pub fn web_create_wallet(svc: &dyn Host, params: &Value) -> R {
+    create_wallet(svc, &Params(params), true)
+}
+
+#[cfg(feature = "native")]
+fn create_wallet(svc: &dyn Host, p: &Params<'_>, from_page: bool) -> R {
     if svc.wallet().is_some() {
         return Err(RpcError::new(WALLET_ERROR, "a wallet is already loaded"));
     }
@@ -862,10 +873,10 @@ fn create_wallet(svc: &dyn Host, p: &Params<'_>) -> R {
     };
     // A restored wallet hands out no address until its scan is done, then none from before the
     // restore ([WAL-8]): invoices are not in the words.
-    let create = if restored {
-        Wallet::create_restored
-    } else {
-        Wallet::create
+    let create = match (restored, from_page) {
+        (true, _) => Wallet::create_restored,
+        (false, true) => Wallet::create_unchecked,
+        (false, false) => Wallet::create,
     };
     let mut w = create(
         svc.dir(),

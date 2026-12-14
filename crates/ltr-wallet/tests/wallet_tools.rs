@@ -624,3 +624,71 @@ fn the_rescue_drill_matches_the_draft_and_is_refused_on_main() {
     let err = main.rescue_drill(coin.outpoint).err().unwrap();
     assert!(err.to_string().contains("refused on main"), "{err}");
 }
+
+/// A wallet made by `create_unchecked` (the web wallet's page) counts its words as not yet checked
+/// from its creation until the first check that passes, across restarts; one made by `create`
+/// (the command line), a restored, watch-only or multisig wallet never does. The record is what
+/// lets a browser show a new wallet's words again (docs/WALLET.md, R-11).
+#[test]
+fn a_new_wallet_is_unchecked_until_its_words_are_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let words = Mnemonic::from_entropy(&[41; 32]);
+    let path = dir.path().join("new");
+    let mut w = Wallet::create_unchecked(&path, NET, PW, &words, "", 0, opts()).unwrap();
+    assert!(w.unchecked_since_create());
+    let bundle = w.export_multisig_keys(0, 30).unwrap();
+    let keys: Vec<WatchKey> = w.export_watch_keys();
+    drop(w);
+    let mut w = Wallet::open(&path, NET, opts()).unwrap();
+    assert!(w.unchecked_since_create(), "kept across a restart");
+    w.record_backup_verified(1_000).unwrap();
+    assert!(!w.unchecked_since_create());
+    drop(w);
+    let w = Wallet::open(&path, NET, opts()).unwrap();
+    assert!(!w.unchecked_since_create(), "a check ends it for good");
+    assert_eq!(w.backup_verified(), Some(1_000));
+
+    // Restored: the words came from paper.
+    let r = Wallet::create_restored(&dir.path().join("r"), NET, PW, &words, "", 0, opts()).unwrap();
+    assert!(!r.unchecked_since_create());
+    drop(r);
+    assert!(
+        !Wallet::open(&dir.path().join("r"), NET, opts())
+            .unwrap()
+            .unchecked_since_create()
+    );
+    // From the command line: no record.
+    let c = Wallet::create(&dir.path().join("c"), NET, PW, &words, "", 0, opts()).unwrap();
+    assert!(!c.unchecked_since_create());
+    // Watch-only and multisig (a cosigner too): no words made here.
+    let watch = Wallet::create_watch_only(&dir.path().join("w"), NET, &keys, 0).unwrap();
+    assert!(!watch.unchecked_since_create());
+    let other = Mnemonic::from_entropy(&[42; 32]);
+    let mut o = Wallet::create(&dir.path().join("o"), NET, PW, &other, "", 0, opts()).unwrap();
+    let bundles = vec![bundle, o.export_multisig_keys(0, 30).unwrap()];
+    let m = Wallet::create_multisig(
+        &dir.path().join("m"),
+        NET,
+        2,
+        &bundles,
+        Some((PW, &words, "")),
+        0,
+        opts(),
+    )
+    .unwrap();
+    assert!(!m.unchecked_since_create());
+
+    // An encrypted database keeps the record sealed: unknown (so not unchecked) while locked.
+    let sealed = dir.path().join("sealed");
+    let enc = WalletOptions {
+        encrypt_db: true,
+        ..opts()
+    };
+    let w = Wallet::create_unchecked(&sealed, NET, PW, &other, "", 0, enc).unwrap();
+    assert!(w.unchecked_since_create());
+    drop(w);
+    let mut w = Wallet::open(&sealed, NET, enc).unwrap();
+    assert!(!w.unchecked_since_create(), "sealed and locked: not known");
+    w.unlock(PW, None).unwrap();
+    assert!(w.unchecked_since_create());
+}

@@ -145,6 +145,40 @@ pub fn web_rescan(svc: &Service, session: &str, params: &Value) -> R {
     call(svc, "rescan", params)
 }
 
+/// A browser's `revealmnemonic` (R-11, [`crate::web::WEB_REVEAL_RULE`]): only for a wallet
+/// made from the web wallet's page whose recovery words have never been checked
+/// ([`ltr_wallet::Wallet::unchecked_since_create`]), and only the words and whether a recovery
+/// passphrase was set (`has_passphrase`), never the passphrase, so a person whose creation was
+/// cut short (a reload, a language change, the app closed) sees the words again and checks them.
+/// Any other wallet is refused as if the method were not on the allowlist, before the password is
+/// tried.
+/// The password goes through the same attempt count as every other check; the record is read
+/// again under the same wallet lock as the reveal, so a check that passes in between ends it
+/// (the words read are then dropped, wiped, and the call refused).
+pub fn web_reveal_mnemonic(svc: &Service, params: &Value) -> R {
+    let refused = || {
+        RpcError::new(
+            ltr_rpc::error::METHOD_NOT_FOUND,
+            "revealmnemonic is not available to the web wallet",
+        )
+        .with_reason("not_available_here")
+        .with_data("method", json!("revealmnemonic"))
+    };
+    // No wallet, or not one under the rule: the allowlist's own refusal, as before.
+    let Some(w) = svc.wallet().filter(|w| lock(w).unchecked_since_create()) else {
+        return Err(refused());
+    };
+    let password = Params(params).str(0, "password")?;
+    let revealed = svc.passwords().check("revealmnemonic", || {
+        let g = lock(&w);
+        let revealed = g.reveal_mnemonic(password)?;
+        Ok(g.unchecked_since_create().then_some(revealed))
+    })?;
+    let (m, passphrase) = revealed.ok_or_else(refused)?;
+    // The words only: the page needs to know a passphrase was set, never the passphrase.
+    Ok(json!({ "mnemonic": m.phrase(), "has_passphrase": !passphrase.is_empty() }))
+}
+
 /// A browser's `unlock` by session `session`: at most `max` seconds, and `max` when no timeout
 /// is given (R-11). Only that session may sign with it.
 pub fn web_unlock(svc: &Service, session: &str, params: &Value, max: u64) -> R {

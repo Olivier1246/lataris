@@ -1,42 +1,30 @@
 import { Field, Icon, Panel, useAnnounce } from "@ltr/ui-kit";
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
-import { createWalletWith, wallet } from "../api";
-import { created, creationFailed, type CreateStep, getFlow, noteWallet, setFlow, startCreating, useCreateFlow, wordsChecked } from "../backup";
+import { createWalletWith, type WalletInfo, wallet } from "../api";
+import { created, creationFailed, type CreateStep, getFlow, setFlow, startCreating, useCreateFlow, wordsChecked, wordsUnchecked } from "../backup";
 import { usePageTitle } from "../layout";
 import { SecretScreen, useSecretScreen } from "../screen";
-import { useSession } from "../session";
-import { useLoaded } from "../wallet";
+import { useWalletInfo } from "../wallet";
 import { checkNewPassword, errorText, NewPassword, Steps } from "./common";
 import { t } from "../i18n/t";
 
-/** Three different positions (0-based), sorted, chosen at random. */
-function pick3(): number[] {
-  const all = Array.from({ length: 24 }, (_, i) => i);
-  const out: number[] = [];
-  const r = new Uint32Array(3);
-  crypto.getRandomValues(r);
-  for (const x of r) out.push(...all.splice(x % all.length, 1));
-  return out.sort((a, b) => a - b);
-}
-
-/** The network the session is on. */
-function useNetwork(): string | null {
-  const { state } = useSession();
-  return state.status === "ready" ? state.network : null;
-}
-
 /**
  * Create a wallet: password, the recovery words, their check, ready. From `createwallet` until the words are
- * checked the shell holds every route on this page (App.tsx, backup.ts): nothing in it leads away, and a reload or
- * a restart comes back to the check of the words.
+ * checked the shell holds every route on this page (App.tsx, backup.ts): nothing in it leads away. A creation cut
+ * short before the check (a reload, a change of language, the app closed) comes back here as the same flow from its
+ * first step: the wallet password, the same words again, their check; then the wallet is used.
  */
 export function CreatePage() {
-  const loaded = useLoaded() !== undefined;
-  const network = useNetwork();
+  const info = useWalletInfo().data;
+  const loaded = info?.loaded === true;
+  // A new wallet whose words were never checked, and no flow in this page's memory: the flow starts again.
+  const resume = wordsUnchecked(info);
+  const client = useQueryClient();
   const flow = useCreateFlow();
   const step: CreateStep = flow?.step ?? "password";
+  const resumed = flow?.resumed ?? (resume && !flow);
   const words = flow?.words ?? [];
   // A recovery passphrase was set: the words alone will not restore this wallet.
   const withPassphrase = flow?.passphrase ?? false;
@@ -55,14 +43,14 @@ export function CreatePage() {
     [],
   );
   const titles: Record<CreateStep, string> = {
-    password: t("create.create_a_wallet"),
+    password: resumed ? t("create.write_down_your_recovery_words") : t("create.create_a_wallet"),
     words: t("create.write_down_your_recovery_words"),
     verify: t("create.check_your_recovery_words"),
     done: t("create.your_wallet_is_ready"),
   };
   usePageTitle(titles[step]);
-  // A wallet that exists already (and was not just made here) is not created twice.
-  if (loaded && !flow) return <Navigate to="/" replace />;
+  // A wallet that exists already (and was not just made here, nor left unchecked) is not created twice.
+  if (loaded && !flow && !resume) return <Navigate to="/" replace />;
   return (
     <div className="stack create">
       <div className="page-head flow-head">
@@ -77,21 +65,28 @@ export function CreatePage() {
       </div>
       <div className="flow">
       <Panel className="flow-plate stack-s">
-      {step === "password" && <PasswordStep network={network} onCreated={() => go("words")} />}
+      {step === "password" &&
+        (resumed ? <RevealStep onRevealed={() => go("words")} /> : <PasswordStep onCreated={() => go("words")} />)}
       {/* The words and their check are secret screens (no screenshot in the app). */}
       {step === "words" && (
         <SecretScreen>
-          <WordsStep words={words} passphrase={withPassphrase} onNext={() => go("verify")} />
+          <WordsStep words={words} passphrase={withPassphrase} again={resumed} onNext={() => go("verify")} />
         </SecretScreen>
       )}
       {step === "verify" && (
         <SecretScreen>
           <VerifyStep
             words={words}
+            password={flow?.password ?? ""}
             onBack={() => go("words")}
-            onDone={() => {
-              // Checked: the words leave this page's memory, and the wallet may be used.
-              wordsChecked(network);
+            onDone={async () => {
+              // Checked: the wallet's record is gone (the shell's hold with it; a poll asked before the check must
+              // not bring it back), the words and the password leave this page's memory, and the wallet may be used.
+              await client.cancelQueries({ queryKey: ["info"] });
+              client.setQueryData<WalletInfo>(["info"], (old) => (old?.loaded ? { ...old, words_unchecked: false } : old));
+              void client.invalidateQueries({ queryKey: ["info"] });
+              void client.invalidateQueries({ queryKey: ["health"] });
+              wordsChecked();
               requestAnimationFrame(() => heading.current?.focus());
             }}
           />
@@ -121,7 +116,7 @@ export function CreatePage() {
   );
 }
 
-function PasswordStep({ network, onCreated }: { network: string | null; onCreated: () => void }) {
+function PasswordStep({ onCreated }: { onCreated: () => void }) {
   const client = useQueryClient();
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
@@ -141,19 +136,12 @@ function PasswordStep({ network, onCreated }: { network: string | null; onCreate
     setTried(true);
     if (errors.password || errors.confirm || phraseError || busy) return;
     setError(null);
-    startCreating(network);
+    startCreating();
     try {
       const r = phrase ? await createWalletWith(pw, phrase) : await wallet.create(pw);
-      created(r.mnemonic, phrase !== "");
+      created(r.mnemonic, phrase !== "", pw);
       onCreated();
       void client.invalidateQueries({ queryKey: ["info"] });
-      // Which wallet the marker is for (best effort: without it, it holds for any wallet loaded on this network).
-      if (network !== null) {
-        void wallet
-          .recoveryCard()
-          .then((card) => noteWallet(network, card))
-          .catch(() => {});
-      }
     } catch (err) {
       creationFailed();
       setError(errorText(err));
@@ -217,14 +205,61 @@ function PasswordStep({ network, onCreated }: { network: string | null; onCreate
   );
 }
 
-function WordsStep({ words, passphrase, onNext }: { words: string[]; passphrase: boolean; onNext: () => void }) {
+/**
+ * The first step of a creation cut short (`resumed`): the wallet password, then the same words again
+ * (`revealmnemonic`, which the service answers a browser session only until the words are first checked, R-11).
+ */
+function RevealStep({ onRevealed }: { onRevealed: () => void }) {
+  const [pw, setPw] = useState("");
+  const busy = useCreateFlow()?.creating === true;
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pw || busy) return;
+    setError(null);
+    startCreating(true);
+    try {
+      const r = await wallet.revealMnemonic(pw);
+      created(r.mnemonic, r.has_passphrase, pw);
+      onRevealed();
+    } catch (err) {
+      creationFailed();
+      setPw("");
+      setError(errorText(err));
+    }
+  };
+  return (
+    <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+      <div className="notice notice-warn">
+        <p>{t("health.your_paper_copy_of_the_recovery")}</p>
+      </div>
+      <Field id="reveal-password" label={t("settings.wallet_password")} error={error}>
+        {(p) => (
+          <input {...p} type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        )}
+      </Field>
+      <div className="actions">
+        <button type="submit" className="key-tag" disabled={busy || !pw} aria-busy={busy || undefined}>
+          {t("create.show_the_words_again")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The recovery words, to write down; `again`: shown again after a creation cut short (not "only now"). */
+function WordsStep({ words, passphrase, again, onNext }: { words: string[]; passphrase: boolean; again: boolean; onNext: () => void }) {
   const [written, setWritten] = useState(false);
   return (
     <>
       <div className="notice notice-warn">
-        <p>
-          {t("create.these_24_words_are_your_wallet")}<strong>{t("create.only_now")}</strong>.
-        </p>
+        {again ? (
+          <p>{t("recoverycard.write_each_word_by_hand_in")}</p>
+        ) : (
+          <p>
+            {t("create.these_24_words_are_your_wallet")}<strong>{t("create.only_now")}</strong>.
+          </p>
+        )}
       </div>
       {passphrase && (
         <div className="notice notice-warn">
@@ -252,25 +287,69 @@ function WordsStep({ words, passphrase, onNext }: { words: string[]; passphrase:
   );
 }
 
-function VerifyStep({ words, onBack, onDone }: { words: string[]; onBack: () => void; onDone: () => void }) {
-  const positions = useMemo(pick3, []);
+/**
+ * The check of the words: the wallet picks three positions (`getrecoverychallenge`) and, once the three typed here
+ * match the words shown, says whether they match (`checkrecoverywords`, with the wallet password), which removes its
+ * record of words never checked. A mismatch is shown here without using up the wallet's question.
+ */
+function VerifyStep({ words, password, onBack, onDone }: { words: string[]; password: string; onBack: () => void; onDone: () => Promise<void> }) {
+  // 0-based positions, from the wallet; null while asked.
+  const [positions, setPositions] = useState<number[] | null>(null);
   const [given, setGiven] = useState<string[]>(["", "", ""]);
   const [wrong, setWrong] = useState<boolean[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const announce = useAnnounce();
-  const submit = (e: FormEvent) => {
+  const ask = useCallback(async () => {
+    try {
+      const c = await wallet.recoveryChallenge();
+      setPositions(c.positions.map((p) => p - 1));
+      setGiven(c.positions.map(() => ""));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
+  useEffect(() => {
+    void ask();
+  }, [ask]);
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const w = positions.map((p, i) => (given[i] ?? "").trim().toLowerCase() !== words[p]);
+    if (!positions || busy) return;
+    const typed = given.map((g) => g.trim().toLowerCase());
+    const w = positions.map((p, i) => typed[i] !== words[p]);
     setWrong(w);
     if (w.some(Boolean)) {
       announce(t("create.some_words_do_not_match_check"));
       return;
     }
-    onDone();
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await wallet.checkRecoveryWords(password, typed);
+      if (r.correct) {
+        await onDone();
+        return;
+      }
+      setWrong(positions.map(() => true));
+      announce(t("create.some_words_do_not_match_check"));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+    // One answer per question: the next try is asked other words.
+    setPositions(null);
+    void ask();
   };
   return (
-    <form className="form" onSubmit={submit} noValidate>
+    <form className="form" onSubmit={(e) => void submit(e)} noValidate>
       <p>{t("create.to_make_sure_your_copy_is")}</p>
-      {positions.map((p, i) => (
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+      {(positions ?? []).map((p, i) => (
         <Field key={p} id={`word-${p + 1}`} label={t("create.word_v0", { v0: p + 1 })} error={wrong?.[i] ? t("create.this_is_not_word") + (p + 1) + "." : null}>
           {(props) => (
             <input
@@ -286,7 +365,7 @@ function VerifyStep({ words, onBack, onDone }: { words: string[]; onBack: () => 
         </Field>
       ))}
       <div className="actions">
-        <button type="submit" className="key-tag">
+        <button type="submit" className="key-tag" disabled={!positions || busy} aria-busy={busy || undefined}>
           {t("create.check")}
         </button>
         <button type="button" className="button-quiet" onClick={onBack}>

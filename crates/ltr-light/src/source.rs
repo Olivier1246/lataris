@@ -31,10 +31,10 @@ const REMEMBERED: usize = 64;
 const MAX_TIP_AGE: u64 = 24 * 60 * 60;
 
 /// The height a new wallet is born at, read from `s` without waiting: the last decided height,
-/// never above the header tip; `None` (birth 0) while nothing is decided. A decided height is on a
-/// header chain with the network's minimum work, and its filter headers were cross-checked across
-/// filter peers in different network groups, so the network's chain has it. The header tip alone
-/// is not used: a single peer can show it.
+/// never above the header tip; `None` (birth 0) while nothing is decided. What protects a decided
+/// height is that at least two filter peers in different network groups agreed on its filter
+/// headers (the network's minimum chain work is 0 on main today, so it adds nothing yet). The
+/// header tip alone is not used: a single peer can show it.
 pub fn known_height(s: &Status) -> Option<u32> {
     let tip = s.tip.as_ref()?.height;
     s.decided.map(|d| d.min(tip))

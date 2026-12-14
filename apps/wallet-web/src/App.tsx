@@ -1,13 +1,12 @@
 import { EmptyState, ErrorMessage, Loading } from "@ltr/ui-kit";
 import { useEffect } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
-import { HOLD_PATH } from "./backup";
+import { HOLD_PATH, useBackupHold } from "./backup";
 import { Layout, usePageTitle } from "./layout";
 import { errorText } from "./pages/common";
 import { ConnectPage } from "./pages/Connect";
 import { ContactsPage } from "./pages/Contacts";
 import { CreatePage } from "./pages/Create";
-import { FinishBackupPage, useBackupHold } from "./pages/FinishBackup";
 import { HistoryPage } from "./pages/History";
 import { MessagesPage } from "./pages/Messages";
 import { OverviewPage } from "./pages/Overview";
@@ -58,7 +57,7 @@ function SignedIn() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   // From `createwallet` until the words are checked, every route is held on the flow (backup.ts): a link, back,
-  // a typed address or a reload lands on it again.
+  // a typed address or a reload lands on it again (after a reload, from the password that shows the words again).
   const hold = useBackupHold(info.data);
   useEffect(() => {
     if (hold !== null && pathname !== HOLD_PATH) void navigate(HOLD_PATH);
@@ -85,7 +84,7 @@ function SignedIn() {
   return (
     <Layout nav={loaded && !setup && hold === null} held={hold !== null}>
       {creating ? (
-        hold === "check" ? <FinishBackupPage /> : <CreatePage />
+        <CreatePage />
       ) : (
       <Routes>
         <Route path="/restore" element={loaded && !isRestoring() ? <Navigate to="/" replace state={restoredState()} /> : <RestorePage />} />

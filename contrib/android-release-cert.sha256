@@ -4,3 +4,4 @@
 # this comment, 64 lowercase hex digits without colons, as
 #   keytool -list -v -keystore lataris-release.jks -alias lataris | sed -n 's/.*SHA256: //p' | tr -d : | tr A-F a-f
 # prints it, and commits it before the release's tag.
+9c0f6f0ab4bbbc24ab127e59ff1e0d4482548748a0740a1a8fd4939b74fa30ad

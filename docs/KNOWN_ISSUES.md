@@ -35,6 +35,7 @@ defence or a guarantee), **low** (missing convenience, measurement or documentat
 ## Peer-to-peer
 | Issue | Severity | Source |
 |---|---|---|
+| A light client (the Android app) synchronises only while it reaches at least two nodes that serve block filters from different networks: the cross-check that keeps one server from hiding a spend from the wallet (docs/LIGHT.md). A node serves filters only when started with `--blockfilterindex`, which is off by default and which the desktop app's node does not set, so those nodes are the seeds and whatever listening nodes others run with it: with fewer than two of them reachable in different networks a light client waits for peers and shows no balance (the coins are not affected). | medium | docs/LIGHT.md, contrib/deploy/README.md ("A seed") |
 | Only pinned peers are authenticated. An attacker in the path from the start can run the v2 handshake with each side, or force v1 by cutting the first attempt; ordinary connections are encrypted but anonymous: neither side proves who it is | medium | [P2P-16], `docs/THREAT_MODEL.md` |
 | The v1 transport is plaintext and still the fallback; its sunset is a proposal | medium | ADR 0018 (proposed) |
 | Eclipse resistance is partial: address groups are /16 and /32 prefixes unless the operator loads an AS map, and none ships with the node | medium | [P2P-28], `docs/THREAT_MODEL.md` |

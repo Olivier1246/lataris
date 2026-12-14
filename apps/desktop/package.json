@@ -4,7 +4,7 @@
   "license": "MIT",
   "homepage": "https://lataris.com",
   "repository": { "type": "git", "url": "git+https://github.com/lataris-network/lataris.git", "directory": "apps/desktop" },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lataris desktop app (Tauri 2): runs latarisd and ltr-walletd and shows the web wallet",
   "type": "module",
   "scripts": {

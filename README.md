@@ -112,10 +112,10 @@ Releases are on [GitHub Releases](https://github.com/lataris-network/lataris/rel
 | **Android** | Android 8 and newer ([docs/ANDROID.md](docs/ANDROID.md)) |
 | **Browser** | [wallet.lataris.com](https://wallet.lataris.com), with nothing to install |
 
-Lataris runs a public Testnet today, with its own [explorer](https://explorer.lataris.com) and
-[faucet](https://faucet.lataris.com); its coins have no value. The main network starts on 2026-12-15 at
-00:00 UTC from a genesis block fixed in the code; [docs/LAUNCH.md](docs/LAUNCH.md) and
-[docs/GENESIS.md](docs/GENESIS.md) show how to check it.
+The main network is live. It started on 2026-12-14 at 15:14:30 UTC from a genesis block fixed in the code, and
+its blocks are in the [explorer](https://explorer.lataris.com); [docs/LAUNCH.md](docs/LAUNCH.md) and
+[docs/GENESIS.md](docs/GENESIS.md) show how to check the genesis. A public Testnet runs beside it, with its own
+[explorer](https://testnet-explorer.lataris.com) and [faucet](https://faucet.lataris.com); its coins have no value.
 
 Every release is built reproducibly in a pinned image. Its `SHA256SUMS` lists every file and is signed with the
 maintainers' SSH keys in [`contrib/release-signers`](contrib/release-signers). How to verify a download, or

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The APK signing rules (docs/ANDROID.md, "Release signing"; security review C, L5), with fake Android tools:
 # - build-apk.sh refuses to build without the release key (keystore.properties) unless --debug-sign or --smoke;
-# - check-apk.sh fails an APK signed with the Android debug key unless --debug-signed or --smoke.
+# - check-apk.sh fails an APK signed with the Android debug key unless --debug-signed or --smoke;
+# - sign-release.sh writes nothing unless the signature's certificate is the committed one and the APK passes.
 # Runs in a second, without the SDK:  apps/mobile/scripts/signing_test.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -68,6 +69,64 @@ grep -q "== native libraries" <<<"$out" || fail "check-apk stopped before the na
 out="$(FAKE_PERMS="android.permission.INTERNET android.permission.CAMERA" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" &&
   fail "check-apk passed a dangerous permission"
 grep -q "unexpected permission android.permission.CAMERA" <<<"$out" || fail "check-apk did not name the dangerous permission: $out"
+
+# sign-release.sh (the release machine's signing): a signature whose certificate is not the one
+# contrib/android-release-cert.sha256 names writes nothing to --out; the right certificate goes on to the APK
+# checks; a password file others can read is refused before anything is signed. Fake tools: zipalign and
+# apksigner copy the APK, apksigner verify prints the digest in $FAKE_DIGEST, keytool opens anything.
+sdk3="$tmp/sdk3" jdk3="$tmp/jdk3"
+mkdir -p "$sdk3/build-tools/99.0.0" "$jdk3/bin" "$tmp/unsigned"
+cat >"$sdk3/build-tools/99.0.0/zipalign" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = -c ] && exit 0
+cp "${@: -2:1}" "${@: -1}"
+EOF
+cat >"$sdk3/build-tools/99.0.0/apksigner" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  sign)
+    while [ $# -gt 1 ]; do
+      [ "$1" = --out ] && out="$2"
+      shift
+    done
+    cp "$1" "$out"
+    ;;
+  verify)
+    echo "Signer #1 certificate DN: CN=Lataris"
+    echo "Signer #1 certificate SHA-256 digest: $FAKE_DIGEST"
+    ;;
+esac
+EOF
+cat >"$sdk3/build-tools/99.0.0/aapt2" <<'EOF'
+#!/usr/bin/env bash
+echo "FAKE-AAPT2-REACHED" >&2
+exit 3
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' >"$jdk3/bin/keytool"
+chmod +x "$sdk3/build-tools/99.0.0/"* "$jdk3/bin/keytool"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/../../../Cargo.toml" | head -1)"
+touch "$tmp/unsigned/lataris-$version-arm64-unsigned.apk" "$tmp/unsigned/lataris-$version-x86_64-unsigned.apk"
+(umask 077; touch "$tmp/release.jks"; echo "not a real password" >"$tmp/pass")
+committed="$(grep -v '^#' "$here/../../../contrib/android-release-cert.sha256" | tr -d ' \t\r' | grep . || true)"
+other="$(printf '%064d' 0)"
+sign() {
+  FAKE_DIGEST="$1" ANDROID_HOME="$sdk3" JAVA_HOME="$jdk3" "$here/sign-release.sh" --unsigned "$tmp/unsigned" \
+    --out "$2" --keystore "$tmp/release.jks" --store-pass-file "$3" 2>&1
+}
+if [ -z "$committed" ]; then
+  out="$(sign "$other" "$tmp/signed0" "$tmp/pass")" && fail "sign-release signed without a committed certificate"
+  grep -q "holds no certificate digest" <<<"$out" || fail "sign-release did not say the certificate is missing: $out"
+else
+  out="$(sign "$other" "$tmp/signed1" "$tmp/pass")" && fail "sign-release passed another certificate"
+  grep -q "are not the one contrib/android-release-cert.sha256 names" <<<"$out" || fail "sign-release did not name the certificate: $out"
+  [ -z "$(ls -A "$tmp/signed1" 2>/dev/null)" ] || fail "sign-release wrote files for another certificate"
+  out="$(sign "$committed" "$tmp/signed2" "$tmp/pass")" && fail "sign-release passed an APK check-apk.sh fails"
+  grep -q "FAKE-AAPT2-REACHED" <<<"$out" || fail "sign-release did not run check-apk.sh on the signed APK: $out"
+  [ -z "$(ls -A "$tmp/signed2" 2>/dev/null)" ] || fail "sign-release wrote files although check-apk.sh failed"
+fi
+cp "$tmp/pass" "$tmp/pass-open" && chmod 644 "$tmp/pass-open"
+out="$(sign "$other" "$tmp/signed3" "$tmp/pass-open")" && fail "sign-release took a password file others can read"
+grep -q "readable by others" <<<"$out" || fail "sign-release did not refuse the open password file: $out"
 
 # Fake pnpm: records that the build started and with which signing switch.
 bin="$tmp/bin"

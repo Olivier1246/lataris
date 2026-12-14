@@ -1714,7 +1714,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "ltr-chain"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ltr-consensus",
  "ltr-crypto",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-consensus"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ltr-crypto",
  "ltr-primitives",
@@ -1737,7 +1737,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "hex",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-explorer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "clap",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-faucet"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "clap",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-json"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "ltr-consensus",
@@ -1823,7 +1823,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-mempool"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ltr-chain",
  "ltr-consensus",
@@ -1833,7 +1833,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-node"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ltr-chain",
  "ltr-consensus",
@@ -1850,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-p2p"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
@@ -1874,7 +1874,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-primitives"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bech32",
  "ltr-crypto",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-randomx"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
  "ltr-consensus",
@@ -1895,7 +1895,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-rpc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64",
@@ -1922,7 +1922,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "redb",
  "thiserror",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-wallet"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "base64",
@@ -1956,7 +1956,7 @@ dependencies = [
 
 [[package]]
 name = "ltr-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows-sys",
  "zeroize",

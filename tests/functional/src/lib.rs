@@ -29,6 +29,21 @@ pub struct RpcError {
     pub message: String,
 }
 
+/// Whether a daemon's log says the port it was given is taken, in the words of the system it ran on: Linux and
+/// macOS say "Address already in use" (EADDRINUSE); Windows says "Only one usage of each socket address ... is
+/// normally permitted" (WSAEADDRINUSE, os error 10048), or refuses a port of a reserved range with os error
+/// 10013 (WSAEACCES).
+fn port_taken(log: &str) -> bool {
+    [
+        "Address already in use",
+        "Only one usage of each socket address",
+        "os error 10048",
+        "os error 10013",
+    ]
+    .iter()
+    .any(|words| log.contains(words))
+}
+
 /// A free loopback TCP port (racy by nature; good enough for tests).
 pub fn free_port() -> u16 {
     match TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()) {
@@ -79,17 +94,12 @@ impl Daemon {
 
     fn spawn(&mut self, extra_args: &[&str]) {
         // `free_port` is racy: another test may take the port between choosing and binding it.
-        // Then the daemon exits at startup with "Address already in use"; choose again.
+        // Then the daemon exits at startup because the port is taken ([`port_taken`]); choose again.
         for _ in 0..5 {
             let before = self.log_text().len();
             match self.try_spawn(extra_args) {
                 Ok(()) => return,
-                Err(_)
-                    if self
-                        .log_text()
-                        .get(before..)
-                        .is_some_and(|l| l.contains("Address already in use")) =>
-                {
+                Err(_) if self.log_text().get(before..).is_some_and(port_taken) => {
                     self.rpc_port = free_port();
                     self.p2p_port = free_port();
                 }
@@ -482,5 +492,27 @@ impl RawPeer {
             }
             false
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::port_taken;
+
+    /// The lines latarisd wrote when a port was taken, on Linux and on Windows (the second and third are from a
+    /// Windows runner, where the Linux words never appear), and one that is another fault.
+    #[test]
+    fn a_taken_port_is_recognised_in_each_systems_words() {
+        for line in [
+            "ERROR latarisd: latarisd failed error=cannot listen on 127.0.0.1:40001: Address already in use (os error 98)",
+            "ERROR latarisd: latarisd failed error=cannot start p2p on 127.0.0.1:63982: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)",
+            "ERROR latarisd: latarisd failed error=cannot listen on 127.0.0.1:63983: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)",
+            "ERROR latarisd: latarisd failed error=cannot listen on 127.0.0.1:50000: An attempt was made to access a socket in a way forbidden by its access permissions. (os error 10013)",
+        ] {
+            assert!(port_taken(line), "{line}");
+        }
+        assert!(!port_taken(
+            "ERROR latarisd: latarisd failed error=cannot open the data directory: Permission denied (os error 13)"
+        ));
     }
 }

@@ -77,3 +77,13 @@ jobs:
             target/repro-release/side*.log
             target/repro-release/work*/logs/
           if-no-files-found: warn
+      # The release's own files, from the first of the two builds, once the comparison found the second identical:
+      # a maintainer can sign these instead of building again (docs/RELEASE.md, "Making one").
+      - name: keep the release the two builds agree on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lataris-release
+          path: target/repro-release/dist1/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

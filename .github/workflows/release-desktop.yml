@@ -243,7 +243,10 @@ jobs:
         run: |
           set -eu
           cd "$RUNNER_TEMP/macos"
-          find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS.macos
+          # Written outside this directory, then moved in: a list made here would be there when find runs, and
+          # would name itself.
+          find . -type f -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >"$RUNNER_TEMP/SHA256SUMS.macos"
+          mv "$RUNNER_TEMP/SHA256SUMS.macos" SHA256SUMS.macos
           tee -a "$GITHUB_STEP_SUMMARY" <SHA256SUMS.macos
           [ "$(wc -l <SHA256SUMS.macos)" = 4 ] || { echo "expected 4 files (dmg and app for two architectures)" >&2; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

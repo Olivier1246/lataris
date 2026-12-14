@@ -14,7 +14,7 @@
 # connections, and whether the kernel killed it, and exits 0 only if it stayed alive under the limit.
 #
 # --network main: main's seed settings (site.main.env) and main's proof-of-work memory. Main's blocks need real
-# RandomX-LTR work and a time after 2026-12-15, so a rehearsal cannot mine main's chain; the chain-serving load
+# RandomX-LTR work and a time after main's genesis, so a rehearsal cannot mine main's chain; the chain-serving load
 # (the part that grows with the chain) runs on regtest as above, and what main adds, the proof-of-work engine's
 # memory, is not left out but taken from the limit: the node keeps the caches of the chain's current and next
 # key (256 MiB each, crates/ltr-randomx) and may hold one more for a moment at an epoch change, 768 MiB in all,

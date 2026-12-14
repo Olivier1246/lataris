@@ -156,7 +156,7 @@ never runs the AppImage.
 `verify-bundle.mjs` passed on both. Every ELF file in them was built against Debian 12's glibc 2.36, so none
 can need a newer one.
 
-| | `Lataris_0.1.0_amd64.deb` | `Lataris_0.1.0_amd64.AppImage` |
+| | `Lataris_0.1.1_amd64.deb` | `Lataris_0.1.1_amd64.AppImage` |
 |---|---|---|
 | Size | 22,486,768 bytes | 115,395,064 bytes (runtime 944,632; squashfs, zstd, 1 MiB blocks, 613 entries) |
 | SHA-256 | `111bcba324bd684b36818b3bea72ffd7e6575be8f7a98052d54988894029bfa2` | `9a29fd84af8f89f32c7f7040f77e5355c27dfb6e65bcc4877db9d5c0a9ad6b8d` |

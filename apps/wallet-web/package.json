@@ -4,7 +4,7 @@
   "license": "MIT",
   "homepage": "https://lataris.com",
   "repository": { "type": "git", "url": "git+https://github.com/lataris-network/lataris.git", "directory": "apps/wallet-web" },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "scripts": {
     "dev": "vite",

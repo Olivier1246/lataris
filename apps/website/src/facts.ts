@@ -401,8 +401,8 @@ export const TESTNET = {
 /** docs/DESKTOP.md, the installers' table: the Linux installers a release holds, and the newest glibc each
  * needs (the .deb's own programs; the AppImage's bundled libraries). */
 export const DESKTOP_INSTALLERS = {
-  deb: { file: "Lataris_0.1.0_amd64.deb", glibc: "2.34" },
-  appImage: { file: "Lataris_0.1.0_amd64.AppImage", glibc: "2.35" },
+  deb: { file: "Lataris_0.1.1_amd64.deb", glibc: "2.34" },
+  appImage: { file: "Lataris_0.1.1_amd64.AppImage", glibc: "2.35" },
 } as const;
 
 /** The versions the download block states, as numbers: each language writes the sentence around them

@@ -1,8 +1,8 @@
 # Lataris pool protocol v2, and the reference pool `ltr-pool`
 
-Status: **draft**, like the rest of Lataris before launch. Version 2 of the protocol is
+Status: **draft**. Version 2 of the protocol is
 what `bins/ltr-pool` (the pool) and `ltr-miner --pool` (a miner) implement today; it may still change
-before mainnet. Mining in general (solo and pool) is in `docs/MINING.md`.
+with a later version. Mining in general (solo and pool) is in `docs/MINING.md`.
 
 **Version 2** carries the RandomX-LTR keys ([POW-2], ADR 0022): every `notify` names the key the job is
 hashed under (`seed_hash`) and, once its block exists, the next epoch's (`next_seed_hash`), so a miner

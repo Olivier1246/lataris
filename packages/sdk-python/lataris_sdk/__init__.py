@@ -50,6 +50,6 @@ from .rpc import (
 )
 from .uri import PaymentRequest, check_text, format_payment_uri, is_payment_uri, parse_payment_uri
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [name for name in dir() if not name.startswith("_")]

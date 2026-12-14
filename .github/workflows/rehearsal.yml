@@ -109,7 +109,7 @@ jobs:
 
   # The main network's rehearsal (contrib/deploy/README.md, "Staging"): staging.sh --main up starts main's roles on
   # main's real parameters (no faucet, no maker), and the smoke test's main steps check them against the published
-  # genesis. No block is mined: main's blocks need real proof of work and a time after 2026-12-15, and no override
+  # genesis. No block is mined: main's blocks need real proof of work on main's real chain, and no override
   # exists in any build. The seed memory test then runs with main's seed settings and 768 MiB of its proof-of-work
   # caches taken out of the 4 GB limit (seed-memory.sh --network main). The rehearsal publishes Caddy on 127.0.0.1
   # ports 80 and 443, free on a runner (its own job, so never beside the regtest one).

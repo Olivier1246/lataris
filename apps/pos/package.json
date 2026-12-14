@@ -4,7 +4,7 @@
   "license": "MIT",
   "homepage": "https://lataris.com",
   "repository": { "type": "git", "url": "git+https://github.com/lataris-network/lataris.git", "directory": "apps/pos" },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lataris point of sale: a counter app on @ltr/sdk, with a small local server that holds the wallet credentials and passes on only createinvoice and getinvoice",
   "type": "module",
   "scripts": {

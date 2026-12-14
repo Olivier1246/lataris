@@ -36,6 +36,12 @@ bytes"). `release.sh --sign` signs `SHA256SUMS` and `latest.json` on the host af
 enters the container. A maintainer whose key lives on an offline machine signs there instead (below,
 "Signing").
 
+For a `v*` tag the `repro` workflow (`.github/workflows/repro.yml`) runs `repro_release.sh` on the tagged commit
+and, when the two builds are identical in every file, keeps the first build's files as the artifact
+`lataris-release`. A maintainer without a machine for the build downloads that artifact (`gh run download`),
+checks it against the run's `report.txt`, and signs it (below, "Signing"): the same bytes anyone gets from
+`release.sh --in-image` on the tag.
+
 ## What a release holds
 `release.sh` writes to `dist/` (`--dist DIR` for another place):
 
@@ -203,6 +209,20 @@ signature carries the key, and Gradle's output is not byte for byte stable. What
 bytes the workflow built. Put the artifact's files into the release directory beside what `release.sh` wrote,
 before signing. The release key's certificate SHA-256 (`apksigner verify --print-certs`) is in the run's
 summary and in `contrib/android-release-cert.sha256`: an APK from another key cannot update this one.
+
+**Where the key is.** The sign and check jobs run only while the repository variable
+`ANDROID_SIGN_IN_ENVIRONMENT` is `true`. The project does not set it: the Android release key stays on the
+release machine, beside the release signing keys, and is never uploaded. The workflow then ends green after
+**build**, and a maintainer signs its artifact `lataris-android-unsigned` there:
+```sh
+gh run download <run> --repo lataris-network/lataris --name lataris-android-unsigned --dir unsigned
+apps/mobile/scripts/sign-release.sh --unsigned unsigned --out dist \
+  --keystore <dir>/lataris-release.jks --store-pass-file <dir>/store-password
+```
+`sign-release.sh` runs the sign and check jobs' own steps (`zipalign -P 16`, `apksigner`, the certificate
+compared with `contrib/android-release-cert.sha256`, `check-apk.sh` in release mode) and writes the two APKs and
+`SHA256SUMS.android` into the release directory only when every one passed. The passwords are read from files
+that only their owner can read, never from the command line.
 While that file holds no certificate (no release keystore yet), the workflow ends green: its build job writes a
 notice and builds nothing, and the sign and check jobs do not run, so the tag's release has no Android files.
 A filled file with a missing secret or another certificate still fails the run. The website's Download page offers
@@ -448,6 +468,8 @@ deleted, also when a step fails. Code that ran earlier in the job could still as
 unlocked, but cannot take the key.
 
 ## The Android signing secrets
+They are needed only when the workflow signs (the repository variable `ANDROID_SIGN_IN_ENVIRONMENT` set to
+`true`; above, "Android"); the project signs on the release machine and sets none of them.
 `release-android.yml` runs in the same `release` Environment as the desktop workflow, with the same
 protections (required reviewers, no administrator bypass, deployment tags `v*`; above). Its four secrets go
 into that Environment too, never into the repository's own secrets: `ANDROID_KEYSTORE_BASE64`,

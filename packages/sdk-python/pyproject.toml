@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lataris-sdk"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lataris addresses, payment links, exact amounts and JSON-RPC clients for the node and the wallet service"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -1,6 +1,6 @@
 [package]
 name = "lataris-mobile"
-version = "0.1.0"
+version = "0.1.1"
 description = "Lataris Android app: the light client and the wallet service run in the app and show the web wallet"
 edition = "2024"
 rust-version = "1.100"

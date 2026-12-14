@@ -41,6 +41,13 @@
 # then publishes a release without Android files. A filled file and a missing secret, or a wrong certificate,
 # still fail the run: that is a release meant to have APKs.
 #
+# Where the key is. The sign and check jobs run only when the repository variable ANDROID_SIGN_IN_ENVIRONMENT is
+# "true" (Settings, Secrets and variables, Actions, Variables): the project then keeps the keystore in the
+# Environment. Without it the release key never leaves the release machine: the run ends green after the build
+# job, whose artifact lataris-android-unsigned a maintainer signs there with apps/mobile/scripts/sign-release.sh
+# (the same zipalign, apksigner, certificate comparison and check-apk.sh as the jobs below, and the same
+# SHA256SUMS.android; docs/ANDROID.md, "Release signing"). The build job's summary says which of the two applies.
+#
 # The artifact lataris-android holds lataris-<version>-arm64.apk and lataris-<version>-x86_64.apk with
 # SHA256SUMS.android over them. A maintainer downloads it into the release directory beside what
 # scripts/release.sh wrote, signs SHA256SUMS.android offline (docs/RELEASE.md, "Signing"), and
@@ -199,12 +206,24 @@ jobs:
           name: lataris-android-unsigned
           path: ${{ runner.temp }}/unsigned/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+      - name: where these APKs are signed
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          SIGN_HERE: ${{ vars.ANDROID_SIGN_IN_ENVIRONMENT == 'true' }}
+        run: |
+          if [ "$SIGN_HERE" = true ]; then
+            note="The sign job signs these APKs with the keystore of the release Environment."
+          else
+            note="These APKs are unsigned: the release key is on the release machine, where apps/mobile/scripts/sign-release.sh signs the artifact lataris-android-unsigned (docs/ANDROID.md, \"Release signing\")."
+          fi
+          echo "::notice::$note"
+          echo "$note" >> "$GITHUB_STEP_SUMMARY"
 
   sign:
     name: zipalign and apksigner with the release key, nothing else
     needs: build
-    if: needs.build.outputs.enabled == 'true'
+    if: needs.build.outputs.enabled == 'true' && vars.ANDROID_SIGN_IN_ENVIRONMENT == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -323,7 +342,7 @@ jobs:
   check:
     name: APK checks on the signed APKs (check-apk.sh, release mode), then the artifact lataris-android
     needs: [build, sign]
-    if: needs.build.outputs.enabled == 'true'
+    if: needs.build.outputs.enabled == 'true' && vars.ANDROID_SIGN_IN_ENVIRONMENT == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:

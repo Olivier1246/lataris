@@ -815,7 +815,7 @@ Two rehearsals. `staging.sh up` rehearses the testnet's code paths on regtest (b
 height 0, the web wallet's page and its service's tip name main and that genesis, the pool answers, the status page
 lists every service up and none for a faucet, and no faucet or maker site exists. **No block is mined on main's
 rehearsal, and no override makes it possible**: main's blocks must carry real RandomX-LTR work and a time after the
-genesis (2026-12-15, accepted from 2026-12-14T22:00:01Z), and a switch that eased either would have to live in the
+genesis (2026-12-14T15:14:30Z), and a switch that eased either would have to live in the
 node's consensus code, which no build may carry. What needs a chain (a claim, a payment, a pool share, the wallet's
 history, the demo maker's quote) runs on the regtest rehearsal, the same kit code with another network name. The
 rehearsal's nodes never look up the real seeds (`noseeds`, rendered when `ACME_CA=internal`).

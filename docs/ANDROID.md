@@ -63,9 +63,8 @@ The app has no listener at all: the page's calls reach the service as function c
 | Separate wallets | Each network has its own wallet, light client files, count of wrong passwords and biometric file (below). Switching never mixes or deletes them: the wallet of the network left stays on the phone, and switching back finds it as it was. A network with no wallet yet shows the create-or-restore screen. Biometric unlock is per network: it is turned on for the wallet of the network it was turned on in. |
 | The emulator smoke build | Pinned to named regtest peers, so it offers no choice (`status()` answers an empty `choices`; Settings shows no network section). |
 
-**Main cannot be smoke-tested yet.** The emulator smoke test runs regtest nodes of this repository, and there is no main
-network to connect to before launch (2026-12-15); main's seeds answer only once the seed servers run a main node. Until
-then main is covered by the unit tests: the light client's (`crates/ltr-light/tests/main_network.rs`: seeds, launch block,
+**Main is not smoke-tested on the emulator.** The emulator smoke test runs regtest nodes of this repository, so that
+it needs no outside network; main has run since 2026-12-14. In the repository main is covered by the unit tests: the light client's (`crates/ltr-light/tests/main_network.rs`: seeds, launch block,
 key schedule, no checkpoint, no work floor, files that never open as another network's) and the app's
 (`network::tests`, `node::tests`, `swaps::tests`, and the switch in `tests`: both networks started, stopped and started
 again over one folder). The smoke test still runs on regtest, and the app on testnet through the same code.
@@ -218,10 +217,20 @@ started again on the same files) until the page unlocks the wallet. It needs `bi
 ### Release signing (the owner's step)
 
 The release APKs are built by the `release-android` workflow (`.github/workflows/release-android.yml`, docs/RELEASE.md,
-"Android") and signed with a keystore held in the GitHub Environment `release`. The build runs in a job with no secret
-(every build dependency runs there, unsigned APKs out); a second job, in the Environment, runs only `zipalign` and
-`apksigner` from Google's build-tools archive (SHA-256 pinned) with the key, then deletes it (review F, M2). Making and
-keeping the key is done once:
+"Android") in a job with no secret (every build dependency runs there, unsigned APKs out), and signed with the
+project's Android release key in one of two places:
+
+- **On the release machine** (what the project does). The key stays beside the release signing keys and is never
+  uploaded. A maintainer downloads the workflow's artifact `lataris-android-unsigned` and runs
+  `apps/mobile/scripts/sign-release.sh --unsigned <dir> --out <release dir> --keystore lataris-release.jks
+  --store-pass-file <file>`: `zipalign`, `apksigner`, the certificate compared with
+  `contrib/android-release-cert.sha256`, `check-apk.sh` in release mode, then `SHA256SUMS.android`. Steps 1 to 3
+  below, then step 5; step 4 is not needed.
+- **In the GitHub Environment `release`**, when the repository variable `ANDROID_SIGN_IN_ENVIRONMENT` is `true`: a
+  second job, in the Environment, runs only `zipalign` and `apksigner` from Google's build-tools archive (SHA-256
+  pinned) with the key, then deletes it (review F, M2). All five steps below.
+
+Making and keeping the key is done once:
 
 1. **Make the key** on your own machine (not on a build machine), and choose two long passwords:
    `keytool -genkeypair -v -keystore lataris-release.jks -alias lataris -keyalg EC -groupname secp256r1 -validity 10000`
@@ -256,9 +265,10 @@ keeping the key is done once:
    key password). Use passwords without backslashes or line breaks.
    The signing job stops before it writes the key if any of the four is missing, and checks that the keystore opens
    with the alias and store password.
-5. **Release**: push the `v<version>` tag; the Environment's reviewers approve the signing job; once its APKs pass
-   `check-apk.sh` in release mode, the run writes the artifact `lataris-android` (`lataris-<version>-arm64.apk`,
-   `lataris-<version>-x86_64.apk`, `SHA256SUMS.android`).
+5. **Release**: push the `v<version>` tag. Signing on the release machine: download `lataris-android-unsigned` and
+   run `sign-release.sh` (above), which writes `lataris-<version>-arm64.apk`, `lataris-<version>-x86_64.apk` and
+   `SHA256SUMS.android`. Signing in the Environment: its reviewers approve the signing job; once its APKs pass
+   `check-apk.sh` in release mode, the run writes the same three files as the artifact `lataris-android`.
    Add them to the release directory, sign `SHA256SUMS.android` with the release keys, and `scripts/publish_release.sh`
    puts them on the release (docs/RELEASE.md, "Signing"). The website's download page links to
    `releases/download/v<version>/lataris-<version>-arm64.apk`.

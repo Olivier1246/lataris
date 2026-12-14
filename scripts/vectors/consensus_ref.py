@@ -113,8 +113,8 @@ def mtp(times):
 
 # SPEC §6.1, [GEN-1]: main's genesis is the launch block, with its own time and message; the test networks
 # (devnet and regtest) share theirs.
-MAIN_GENESIS_TIME = 1_797_292_800  # 2026-12-15T00:00:00Z, the launch
-MAIN_MESSAGE = b"Lataris genesis 2026-12-15: post-quantum sound money, every coin mined"
+MAIN_GENESIS_TIME = 1_797_261_270  # 2026-12-14T15:14:30Z, the launch
+MAIN_MESSAGE = b"Lataris genesis 2026-12-14: Bitcoin block 980153 100d9058aeed6072aea824c0514ba8d"
 TEST_GENESIS_TIME = 1_796_428_800  # 2026-12-05T00:00:00Z
 TEST_MESSAGE = b"Lataris genesis 2026-12-06: post-quantum sound money, ML-DSA-65 + SHA-256"
 GENESIS = {  # name: (time, message)

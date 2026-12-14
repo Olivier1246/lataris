@@ -374,10 +374,10 @@ export const SWAP = { quoteSeconds: 60 } as const;
  * the launch ceremony it is provisional (params.rs `MAIN_GENESIS_PROVISIONAL`): the pages then show no start time,
  * message or hash, since the ceremony replaces them. The ceremony rewrites these lines. */
 export const MAIN_GENESIS = {
-  hash: "83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06",
-  time: 1_797_292_800,
-  message: "Lataris genesis 2026-12-15: post-quantum sound money, every coin mined",
-  provisional: true,
+  hash: "75f5b57a0d93c2923dcaae0871db05f7d66de283978a38fb13a77ddd51df3278",
+  time: 1_797_261_270,
+  message: "Lataris genesis 2026-12-14: Bitcoin block 980153 100d9058aeed6072aea824c0514ba8d",
+  provisional: false,
   /** The command that prints it on a running node of main (the default network). */
   command: "lataris-cli getblockhash 0",
 } as const;

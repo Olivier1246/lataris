@@ -9,18 +9,18 @@ use ltr_primitives::{
 
 use crate::pow::{U256, target_from_compact};
 
-/// Main's genesis timestamp: 2026-12-15T00:00:00Z, the launch. Block 1 must be later ([BLK-7]) and at
+/// Main's genesis timestamp: 2026-12-14T15:14:30Z, the launch. Block 1 must be later ([BLK-7]) and at
 /// most two hours ahead of a node's clock ([BLK-8]), so main's chain cannot start before then.
-pub const MAIN_GENESIS_TIME: u64 = 1_797_292_800;
+pub const MAIN_GENESIS_TIME: u64 = 1_797_261_270;
 /// Main's genesis coinbase's data-carrier message: the launch headline (docs/GENESIS.md).
 pub const MAIN_GENESIS_MESSAGE: &[u8] =
-    b"Lataris genesis 2026-12-15: post-quantum sound money, every coin mined";
+    b"Lataris genesis 2026-12-14: Bitcoin block 980153 100d9058aeed6072aea824c0514ba8d";
 /// Whether main's genesis above is provisional: true until the launch ceremony
 /// (`scripts/genesis_ceremony.sh --launch`, docs/GENESIS.md) sets the launch time and a message
 /// quoting the latest Bitcoin block, and sets this false. A message known in advance lets blocks
 /// after genesis be mined in advance (review F, M1), so a provisional genesis is not the launch:
 /// the website shows main's start time only once this is false.
-pub const MAIN_GENESIS_PROVISIONAL: bool = true;
+pub const MAIN_GENESIS_PROVISIONAL: bool = false;
 /// The test networks' (devnet and regtest) genesis timestamp: 2026-12-05T00:00:00Z.
 pub const TEST_GENESIS_TIME: u64 = 1_796_428_800;
 /// The test networks' (devnet and regtest) genesis coinbase's data-carrier message.
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn genesis_message_fits() {
-        assert_eq!(MAIN_GENESIS_MESSAGE.len(), 70);
+        assert_eq!(MAIN_GENESIS_MESSAGE.len(), 80);
         assert_eq!(TEST_GENESIS_MESSAGE.len(), 73);
         for n in Network::ALL {
             assert!(genesis_coinbase(n).is_coinbase());
@@ -514,7 +514,7 @@ mod tests {
         // coinbase's only output (the pinned hash below fixes the message's bytes); devnet and
         // regtest keep the test networks' genesis.
         let main = params(Network::Main);
-        assert_eq!(MAIN_GENESIS_TIME, 1_797_292_800);
+        assert_eq!(MAIN_GENESIS_TIME, 1_797_261_270);
         assert_eq!(main.genesis.header.time, MAIN_GENESIS_TIME);
         assert_eq!(genesis_message(Network::Main), MAIN_GENESIS_MESSAGE);
         let carrier = &main.genesis.txs[0].outputs[0];
@@ -539,7 +539,7 @@ mod tests {
         let expect = [
             (
                 Network::Main,
-                "83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06",
+                "75f5b57a0d93c2923dcaae0871db05f7d66de283978a38fb13a77ddd51df3278",
             ),
             (
                 Network::Devnet,

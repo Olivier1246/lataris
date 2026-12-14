@@ -127,7 +127,7 @@ esac
 
 declare -A M=()
 while IFS= read -r line; do
-  [[ "$line" =~ ^([A-Z_]+)=(.*)$ ]] && M[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
+  [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] && M[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]}"
 done < "$rendered/machine.env"
 docker_mode=0
 if [ "${M[TARGET]}" = docker ]; then
@@ -360,7 +360,7 @@ fi
 # --- Users, programs. ------------------------------------------------------------------------------
 words="/root/lataris$sfx-faucet-recovery.json"
 say "system users"
-install -m 0644 "$rendered/etc/sysusers.d/lataris$sfx.conf" "/etc/sysusers.d/lataris$sfx.conf"
+install -D -m 0644 "$rendered/etc/sysusers.d/lataris$sfx.conf" "/etc/sysusers.d/lataris$sfx.conf"   # -D: a minimal image has no /etc/sysusers.d
 systemd-sysusers
 
 if [ "$skip_release" != 1 ]; then

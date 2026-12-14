@@ -422,9 +422,9 @@ and nonce 0: genesis is not mined (it is exempt from proof of work, and its id i
 [POW-2]). Its only transaction is a coinbase with `lock_time = 0`, witness `[network name]` (one item: the ASCII
 bytes `main`, `devnet` or `regtest`, which makes every network's genesis hash, and so its sighash domain,
 distinct), and one output: value 0, data carrier with the network's genesis message.
-- **Main, the launch block:** `time = 1797292800` (2026-12-15T00:00:00Z, the launch), the 70-byte message
-  `"Lataris genesis 2026-12-15: post-quantum sound money, every coin mined"`; hash
-  `83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06`. Block 1 must be later than genesis
+- **Main, the launch block:** `time = 1797261270` (2026-12-14T15:14:30Z, the launch), the 80-byte message
+  `"Lataris genesis 2026-12-14: Bitcoin block 980153 100d9058aeed6072aea824c0514ba8d"`; hash
+  `75f5b57a0d93c2923dcaae0871db05f7d66de283978a38fb13a77ddd51df3278`. Block 1 must be later than genesis
   ([BLK-7]) and at most 7,200 s ahead of a node's clock ([BLK-8]), so no node accepts a main block while its
   clock is more than 7,199 s before the genesis time.
 - **The test networks (devnet and regtest):** `time = 1796428800` (2026-12-05T00:00:00Z), the 73-byte message

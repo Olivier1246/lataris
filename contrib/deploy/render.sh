@@ -410,7 +410,10 @@ xf() {
         -e 's#/root/lataris-faucet-recovery#/root/lataris-testnet-faucet-recovery#g'
         -e 's#\blataris-(node|explorer|walletd|faucet|miner|pool-payouts|pool|snapshot|region-refresh|region|take-faucet-words|backup-secrets|restore|maker|bitcoind)\b#lataris-testnet-\1#g'
         -e 's#^(User|Group|StateDirectory)=lataris$#\1=lataris-testnet#' -e 's#^u lataris #u lataris-testnet #'
-        -e 's#root:lataris([^-A-Za-z0-9_]|$)#root:lataris-testnet\1#g')
+        -e 's#root:lataris([^-A-Za-z0-9_]|$)#root:lataris-testnet\1#g'
+        # A value that went through xf before it was put into a template passes here a second time with the
+        # file: the name is given once.
+        -e 's#lataris-testnet-testnet#lataris-testnet#g')
   fi
   sed -E "${e[@]}"
 }

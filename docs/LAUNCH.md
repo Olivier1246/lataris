@@ -21,9 +21,9 @@ decided rather than drifted into. Each principle names how anyone can check it.
 ## The launch block
 Main's genesis block is fixed in code (`crates/ltr-consensus/src/params.rs`) and in SPEC §6.1 ([GEN-1]) by the
 genesis ceremony (`docs/GENESIS.md`), on launch day: its time is the launch, and its message, the headline
-`Lataris genesis <date>: Bitcoin block <height> <digits>`, quotes the latest Bitcoin block at that moment. Until
-the ceremony the code holds a provisional placeholder (`MAIN_GENESIS_PROVISIONAL`), and the website gives no start
-time. Its other parts are fixed:
+`Lataris genesis <date>: Bitcoin block <height> <digits>`, quotes the latest Bitcoin block at that moment. The
+ceremony was held on 2026-12-14 (Bitcoin block 980153; `contrib/genesis/main-result.json`), so
+`MAIN_GENESIS_PROVISIONAL` is false. Its other parts are fixed:
 
 | | |
 |---|---|

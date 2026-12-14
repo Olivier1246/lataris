@@ -16,7 +16,7 @@ export interface Net {
 }
 
 export const NETS: readonly Net[] = [
-  { name: "main", params: MAIN, hrp: "lt", p2pPort: 47333, rpcPort: 47332, minedOnDemand: false, genesisTime: 1_797_292_800 },
+  { name: "main", params: MAIN, hrp: "lt", p2pPort: 47333, rpcPort: 47332, minedOnDemand: false, genesisTime: 1_797_261_270 },
   { name: "devnet", params: DEVNET, hrp: "tlt", p2pPort: 47433, rpcPort: 47432, minedOnDemand: false, genesisTime: 1_796_428_800 },
   { name: "regtest", params: REGTEST, hrp: "rlt", p2pPort: 47533, rpcPort: 47532, minedOnDemand: true, genesisTime: 1_796_428_800 },
 ];

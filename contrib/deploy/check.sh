@@ -1754,6 +1754,21 @@ for root, _, files in os.walk(sys.argv[1]):
 assert not bad, "\n".join(bad[:10])
 print("ok")
 PY
+check "an instance: no name given twice in any file (a value rewritten before it went into a template)" bash -c "
+  ! grep -rn 'lataris-testnet-testnet' '$work/inst'"
+# provision.sh reads machine.env by its own pattern: a key it cannot read is a setting it never sees.
+check "provision.sh reads every key render.sh writes to machine.env (digits in a key included)" python3 -I - "$kit/provision.sh" "$work/inst" "$work/along" <<'PY'
+import glob, re, sys
+m = re.search(r'^  \[\[ "\$line" =~ (\S+) \]\] && M\[', open(sys.argv[1]).read(), re.M)
+assert m, "the pattern that reads machine.env was not found in provision.sh"
+pat = re.compile(m.group(1))
+files = [f for d in sys.argv[2:] for f in glob.glob(d + "/*/machine.env")]
+assert files, "no machine.env was rendered"
+bad = ["%s: %s" % (f, l) for f in files for l in open(f).read().splitlines() if l and not pat.match(l)]
+assert not bad, "\n".join(bad[:10])
+assert any(l.startswith("MAKER_BITCOIND_SHA256=") for f in files for l in open(f)), "no maker machine among them"
+print("ok")
+PY
 check "an instance: its units and users never meet main's (the same machine, two networks)" python3 -I - "$work/inst" "$work/along" <<'PY'
 import os, re, sys
 inst, main = sys.argv[1:]

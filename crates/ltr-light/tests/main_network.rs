@@ -18,7 +18,7 @@ use ltr_light::{Light, LightConfig, powcheck::Verification};
 use ltr_primitives::Network;
 
 /// The launch block's hash (docs/GENESIS.md).
-const MAIN_GENESIS: &str = "83826e4be87df7c921cbb1a81dbcb989f5c25a694f6474a6a21669232f77de06";
+const MAIN_GENESIS: &str = "75f5b57a0d93c2923dcaae0871db05f7d66de283978a38fb13a77ddd51df3278";
 
 #[test]
 fn main_connects_through_the_three_dns_seeds_on_its_own_port() {

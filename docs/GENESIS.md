@@ -4,11 +4,13 @@ How the main network's genesis block, the launch block, gets its message and tim
 `docs/LAUNCH.md`, "The launch block"), and how anyone can check it. The tool is `scripts/genesis_ceremony.sh`,
 which wraps `crates/ltr-consensus/examples/mine_genesis.rs`.
 
-**Status: provisional.** The code carries a placeholder for main's genesis, the block SPEC §6.1 states (its result
-file is `contrib/genesis/main-result.json`), marked `MAIN_GENESIS_PROVISIONAL = true` in
-`crates/ltr-consensus/src/params.rs`. Main's real genesis is made on launch day by the ceremony below, the first
-step of the launch (`docs/LAUNCH.md`, "Launch checklist"), which sets the flag false. Until then the website shows
-no start time, message or hash for main. Devnet and regtest keep the test networks' genesis (2026-12-05, the
+**Status: final.** Main's genesis is the block SPEC §6.1 states, made by the ceremony below on 2026-12-14: hash
+`75f5b57a0d93c2923dcaae0871db05f7d66de283978a38fb13a77ddd51df3278`, time 1797261270 (2026-12-14T15:14:30Z), message
+`Lataris genesis 2026-12-14: Bitcoin block 980153 100d9058aeed6072aea824c0514ba8d`. Its result file is
+`contrib/genesis/main-result.json`, and `MAIN_GENESIS_PROVISIONAL` is `false` in
+`crates/ltr-consensus/src/params.rs`. Anyone can check it: `scripts/genesis_ceremony.sh --verify
+contrib/genesis/main-result.json`. Before the ceremony the code carried a placeholder, and the website showed no
+start time, message or hash for main. Devnet and regtest keep the test networks' genesis (2026-12-05, the
 73-byte message `Lataris genesis 2026-12-06: post-quantum sound money, ML-DSA-65 + SHA-256`), so the testnet's
 chain and every regtest fixture stay as they are.
 

@@ -157,7 +157,7 @@ export const STATUS = {
   genesisCeremony: {
     status: "done",
     doc: "docs/GENESIS.md",
-    quote: "Main's real genesis is made on launch day by the ceremony below, the first step of the launch",
+    quote: "Main's genesis is the block SPEC §6.1 states, made by the ceremony below on 2026-12-14",
   },
   programsDefaultMain: {
     // The pages say that the programs start on main: the command lines on Run a node, Mining and Wallets add no

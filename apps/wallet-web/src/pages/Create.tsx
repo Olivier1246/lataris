@@ -1,14 +1,15 @@
 import { Field, Icon, Panel, useAnnounce } from "@ltr/ui-kit";
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { createWalletWith, wallet } from "../api";
+import { created, creationFailed, type CreateStep, getFlow, noteWallet, setFlow, startCreating, useCreateFlow, wordsChecked } from "../backup";
 import { usePageTitle } from "../layout";
+import { SecretScreen, useSecretScreen } from "../screen";
+import { useSession } from "../session";
 import { useLoaded } from "../wallet";
 import { checkNewPassword, errorText, NewPassword, Steps } from "./common";
 import { t } from "../i18n/t";
-
-type Step = "password" | "words" | "verify" | "done";
 
 /** Three different positions (0-based), sorted, chosen at random. */
 function pick3(): number[] {
@@ -20,20 +21,40 @@ function pick3(): number[] {
   return out.sort((a, b) => a - b);
 }
 
+/** The network the session is on. */
+function useNetwork(): string | null {
+  const { state } = useSession();
+  return state.status === "ready" ? state.network : null;
+}
+
+/**
+ * Create a wallet: password, the recovery words, their check, ready. From `createwallet` until the words are
+ * checked the shell holds every route on this page (App.tsx, backup.ts): nothing in it leads away, and a reload or
+ * a restart comes back to the check of the words.
+ */
 export function CreatePage() {
   const loaded = useLoaded() !== undefined;
-  const [started, setStarted] = useState(false);
-  const [step, setStep] = useState<Step>("password");
-  const [words, setWords] = useState<string[]>([]);
+  const network = useNetwork();
+  const flow = useCreateFlow();
+  const step: CreateStep = flow?.step ?? "password";
+  const words = flow?.words ?? [];
   // A recovery passphrase was set: the words alone will not restore this wallet.
-  const [withPassphrase, setWithPassphrase] = useState(false);
+  const withPassphrase = flow?.passphrase ?? false;
   const heading = useRef<HTMLHeadingElement>(null);
-  const go = (s: Step) => {
-    setStep(s);
+  const go = (s: CreateStep) => {
+    const f = getFlow();
+    if (f) setFlow({ ...f, step: s });
     // Each step replaces the content: move focus to its heading.
     requestAnimationFrame(() => heading.current?.focus());
   };
-  const titles: Record<Step, string> = {
+  // Leaving the finished flow forgets it.
+  useEffect(
+    () => () => {
+      if (getFlow()?.step === "done") setFlow(null);
+    },
+    [],
+  );
+  const titles: Record<CreateStep, string> = {
     password: t("create.create_a_wallet"),
     words: t("create.write_down_your_recovery_words"),
     verify: t("create.check_your_recovery_words"),
@@ -41,7 +62,7 @@ export function CreatePage() {
   };
   usePageTitle(titles[step]);
   // A wallet that exists already (and was not just made here) is not created twice.
-  if (loaded && !started) return <Navigate to="/" replace />;
+  if (loaded && !flow) return <Navigate to="/" replace />;
   return (
     <div className="stack create">
       <div className="page-head flow-head">
@@ -56,26 +77,25 @@ export function CreatePage() {
       </div>
       <div className="flow">
       <Panel className="flow-plate stack-s">
-      {step === "password" && (
-        <PasswordStep
-          onStart={() => setStarted(true)}
-          onCreated={(m, passphrase) => {
-            setWords(m.split(" "));
-            setWithPassphrase(passphrase);
-            go("words");
-          }}
-        />
+      {step === "password" && <PasswordStep network={network} onCreated={() => go("words")} />}
+      {/* The words and their check are secret screens (no screenshot in the app). */}
+      {step === "words" && (
+        <SecretScreen>
+          <WordsStep words={words} passphrase={withPassphrase} onNext={() => go("verify")} />
+        </SecretScreen>
       )}
-      {step === "words" && <WordsStep words={words} passphrase={withPassphrase} onNext={() => go("verify")} />}
       {step === "verify" && (
-        <VerifyStep
-          words={words}
-          onBack={() => go("words")}
-          onDone={() => {
-            setWords([]);
-            go("done");
-          }}
-        />
+        <SecretScreen>
+          <VerifyStep
+            words={words}
+            onBack={() => go("words")}
+            onDone={() => {
+              // Checked: the words leave this page's memory, and the wallet may be used.
+              wordsChecked(network);
+              requestAnimationFrame(() => heading.current?.focus());
+            }}
+          />
+        </SecretScreen>
       )}
       {step === "done" && (
         <>
@@ -101,33 +121,42 @@ export function CreatePage() {
   );
 }
 
-function PasswordStep({ onStart, onCreated }: { onStart: () => void; onCreated: (mnemonic: string, passphrase: boolean) => void }) {
+function PasswordStep({ network, onCreated }: { network: string | null; onCreated: () => void }) {
   const client = useQueryClient();
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
   // Advanced: a recovery passphrase, typed twice. Empty (the default) is no passphrase.
   const [phrase, setPhrase] = useState("");
   const [phraseAgain, setPhraseAgain] = useState("");
+  // A recovery passphrase is secret: no screenshot in the app while its fields are open or hold one.
+  const [advanced, setAdvanced] = useState(false);
+  useSecretScreen(advanced || phrase !== "" || phraseAgain !== "");
   const [tried, setTried] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const busy = useCreateFlow()?.creating === true;
   const [error, setError] = useState<string | null>(null);
   const errors = checkNewPassword(pw, again);
   const phraseError = phrase !== phraseAgain ? t("create.the_two_passphrases_are_different") : null;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (errors.password || errors.confirm || phraseError) return;
-    setBusy(true);
+    if (errors.password || errors.confirm || phraseError || busy) return;
     setError(null);
-    onStart();
+    startCreating(network);
     try {
       const r = phrase ? await createWalletWith(pw, phrase) : await wallet.create(pw);
-      onCreated(r.mnemonic, phrase !== "");
+      created(r.mnemonic, phrase !== "");
+      onCreated();
       void client.invalidateQueries({ queryKey: ["info"] });
+      // Which wallet the marker is for (best effort: without it, it holds for any wallet loaded on this network).
+      if (network !== null) {
+        void wallet
+          .recoveryCard()
+          .then((card) => noteWallet(network, card))
+          .catch(() => {});
+      }
     } catch (err) {
+      creationFailed();
       setError(errorText(err));
-    } finally {
-      setBusy(false);
     }
   };
   return (
@@ -139,7 +168,7 @@ function PasswordStep({ onStart, onCreated }: { onStart: () => void; onCreated: 
         onConfirm={setAgain}
         errors={tried ? errors : {}}
       />
-      <details className="advanced">
+      <details className="advanced" onToggle={(e) => setAdvanced(e.currentTarget.open)}>
         <summary>
           <Icon name="disclosure" size={18} />
           {t("create.advanced_recovery_passphrase")}

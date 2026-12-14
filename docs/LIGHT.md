@@ -184,7 +184,8 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   again whenever the wallet may have widened its window. When a re-check finds a payment in a block
   already passed, `rescan_from` reports it and `ltr_wallet::sync` rolls back to just below it.
   `caught_up` holds when every header has its filter checked, the tip is less than a day old, and
-  at least two filter peers are connected with no conflict.
+  at least two filter peers are connected with no conflict. `tip_height` waits (up to a minute) for
+  a first decided height, which needs two filter peers; the wallet's background sync calls it.
 - **Mempool:** the client's own broadcasts not yet seen in a block, while a peer they were not
   sent to has shown it holds them, or for 10 minutes after sending (a light client hears of no
   refusal). Incoming payments are seen from their first confirmation: the client does not watch
@@ -194,7 +195,10 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   or the relay policy minimum, 1 unit/vB, on a `LightNode::new` without one, since there is no
   mempool to estimate from; a payment that waits too long is sped up with `bumpfee`
   (replace-by-fee); `mempool_entry` is `None` (a light client never sees the coins a transaction
-  spends, so never its fee: `cpfp` needs a node); `best_block_hash` and `header` come from the
+  spends, so never its fee: `cpfp` needs a node); `known_height`, a new wallet's birth height, is
+  the last decided height (never above the header tip) or none, answered at once, so `createwallet`
+  never waits for the network: with nothing decided yet the wallet is born at 0 and only scans
+  more (the header tip alone is not used, since one peer can show it); `best_block_hash` and `header` come from the
   header chain (the last 50,000 blocks by hash); `follow_events` sends `block` whenever the tip or
   the scanned height moves.
 - **Confirmations:** `LightNode::payment_state(height)` (`PaymentState::of`) counts a payment from

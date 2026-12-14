@@ -8,11 +8,12 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    // The wallet's screens (balance, addresses, the recovery words and their quiz) are never in a
-    // screenshot, a screen recording or the recent-apps picture. Always on, for the whole app: the
-    // web wallet is not changed to say which screen is which. Only the emulator smoke build turns it
-    // off, so the test can take screenshots: the native library says so, from the Cargo feature it was
-    // compiled with (`smoke`), never from the build's environment.
+    // The window starts with FLAG_SECURE (no screenshot, screen recording or recent-apps picture), and
+    // keeps it until the page says no secret is on screen (ScreenPlugin): every page load turns it on
+    // again, and a screen that shows or takes secret material (the recovery words, their check, a
+    // restore, a recovery passphrase) turns it on before it is drawn. Only the emulator smoke build
+    // never sets it, so the test can take screenshots: the native library says so, from the Cargo
+    // feature it was compiled with (`smoke`), never from the build's environment.
     if (!NativeBuild.allowsScreenshots()) {
       window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     }

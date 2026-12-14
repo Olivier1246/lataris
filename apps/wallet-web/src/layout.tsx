@@ -78,6 +78,24 @@ function LockStatus() {
   );
 }
 
+/** The lockup: a link to the overview, except while the shell holds the routes. */
+export function Brand({ linked }: { linked: boolean }) {
+  const inner = (
+    <>
+      <Logo />
+      <VisuallyHidden>{t("layout.lataris")}</VisuallyHidden>
+      <span className="brand-sub">{t("layout.wallet")}</span>
+    </>
+  );
+  return linked ? (
+    <Link to="/" className="brand">
+      {inner}
+    </Link>
+  ) : (
+    <span className="brand">{inner}</span>
+  );
+}
+
 type Group = { to: string; label: string; pages: [string, string][]; also?: string[] };
 
 /**
@@ -121,7 +139,11 @@ function groupOf(pathname: string, groups: Group[]) {
   );
 }
 
-export function Layout({ children, nav = true }: { children: ReactNode; nav?: boolean }) {
+/**
+ * The shell. `held`: a new wallet's recovery words are not checked yet (backup.ts), and nothing in the shell leads
+ * away from that: the lockup is not a link and the lock control is not shown; the language menu stays.
+ */
+export function Layout({ children, nav = true, held = false }: { children: ReactNode; nav?: boolean; held?: boolean }) {
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
@@ -150,11 +172,7 @@ export function Layout({ children, nav = true }: { children: ReactNode; nav?: bo
       <header className="topbar app-rail">
         <div className="topbar-inner">
           {/* The lockup draws the name; it is written once more for assistive technology only. */}
-          <Link to="/" className="brand">
-            <Logo />
-            <VisuallyHidden>{t("layout.lataris")}</VisuallyHidden>
-            <span className="brand-sub">{t("layout.wallet")}</span>
-          </Link>
+          <Brand linked={!held} />
           <NetworkMark network={network} />
           {nav && (
             <nav className="nav" aria-label={t("layout.main")} data-groups={groups.length}>
@@ -165,7 +183,7 @@ export function Layout({ children, nav = true }: { children: ReactNode; nav?: bo
               ))}
             </nav>
           )}
-          <LockStatus />
+          {!held && <LockStatus />}
           <div className="header-language">
             <WalletLanguageMenu compact />
           </div>

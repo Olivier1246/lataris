@@ -216,6 +216,13 @@ impl NodeApi for LightNode {
         None
     }
 
+    /// The last decided height, without waiting for one ([`crate::source::known_height`]):
+    /// [`ChainSource::tip_height`] would wait up to a minute for the scan, which cannot start
+    /// with fewer than two filter peers.
+    fn known_height(&self) -> Option<u32> {
+        self.inner.source.known_height()
+    }
+
     /// The wallet service's rate for `target` within its bounds ([`crate::fees`]), or the relay
     /// floor on a node made without one.
     fn fee_rate(&self, target: u32) -> Option<u64> {

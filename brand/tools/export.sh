@@ -14,6 +14,9 @@
 # public/ folder of each app that has a manifest (apps/ui-kit/src/pwa-config.ts: ICON_FILES, PWA_APPS),
 # each app its own tone's (PWA_APP_TONES; make_marks.py APP_TONE says the same for the favicons).
 # `export.sh --pwa` renders and copies only those icons, leaving every other export as it is.
+# The Android app's launcher icons (apps/mobile; android_icons below says how each is built): the adaptive
+# icon's foreground and monochrome layers and its background, the legacy square and round icons for every
+# density, and src-tauri/icons/icon.png. `export.sh --android` renders only those.
 # Playwright's Chromium (the one the web apps' end-to-end tests use) draws the app icon and the card:
 # ImageMagick's own SVG renderer draws the keyhole's round bow as a polygon at large sizes. ImageMagick
 # draws the small favicons (on a transparent ground, at each size, so the plate's edges land on whole
@@ -27,7 +30,9 @@ PW="$ROOT/apps/wallet-web/node_modules/.bin/playwright"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$OUT" "$ICONS"
 PWA_ONLY=0
+ANDROID_ONLY=0
 [ "${1:-}" = "--pwa" ] && PWA_ONLY=1
+[ "${1:-}" = "--android" ] && ANDROID_ONLY=1
 # The files each app with a web app manifest keeps in public/ (pwa-config.ts says the same).
 PWA_ICON_FILES="icon-192.png icon-512.png icon-maskable-192.png icon-maskable-512.png icon-monochrome-512.png apple-touch-icon.png"
 # Each app's tile tone: the wallet, the website and the faucet wear the brand's (the ink tile).
@@ -70,6 +75,99 @@ pwa_icons() {
   done
 }
 
+# The Android app's launcher icons. Every file comes from logo/lataris-app-icon.svg and
+# logo/lataris-app-icon-maskable.svg / -monochrome.svg, and the colours are read from them.
+#  - ic_launcher.png, ic_launcher_round.png (48 to 192 px, mdpi to xxxhdpi): the app icon, full-bleed, and the
+#    same through a circle. Android 8 and newer, which is every phone the app runs on, draws the adaptive icon
+#    instead; these are the icons a launcher without adaptive icons would draw.
+#  - the adaptive icon (res/mipmap-anydpi-v26/ic_launcher.xml and ic_launcher_round.xml): a background that is
+#    the ground colour of the maskable icon (res/drawable/ic_launcher_background.xml), a foreground that is
+#    its plate with the keyhole cut through, in its colour, on a clear layer, and the monochrome layer of
+#    Android 13's themed icons (the same alpha). Layers are 108 dp square: 108, 162, 216, 324 and 432 px.
+#    A launcher masks the stack (circle, squircle, rounded square, teardrop) and never cuts the middle circle
+#    of 66 dp. The maskable icon's plate is cut for the web's safe circle, 80 % of the tile; Android's is
+#    66/108, so the same mark at the same place is scaled by their ratio, 0.764: the plate is 43 % of the
+#    layer and its far corners sit 29.8 % of it, 32.2 dp, from the centre, inside the 33 dp circle.
+#  - apps/mobile/src-tauri/icons/icon.png (512 px, what tauri.conf.json names): the app icon.
+RES="$ROOT/apps/mobile/src-tauri/gen/android/app/src/main/res"
+MOBILE_ICONS="$ROOT/apps/mobile/src-tauri/icons"
+ANDROID_DENSITIES="mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432" # name:launcher px:layer px
+ANDROID_SAFE_DP=66; ANDROID_LAYER_DP=108; WEB_SAFE=0.8
+
+# These files are written without ImageMagick's time stamp and date text, so a render of an unchanged mark
+# gives the same bytes and git shows no change.
+PLAIN=(-strip -define png:exclude-chunk=time)
+
+# The first #rrggbb fill on a <tag> of a one-line SVG.
+svg_fill() { sed -n "s/.*<$2 [^>]*fill=\"\(#[0-9A-Fa-f]\{6\}\)\".*/\1/p" "$1" | head -1; }
+
+android_icons() {
+  local maskable="$B/logo/lataris-app-icon-maskable.svg" mono="$B/logo/lataris-app-icon-monochrome.svg"
+  local ground plate monofill scale entry name px layer d
+  ground="$(svg_fill "$maskable" rect)"; plate="$(svg_fill "$maskable" path)"; monofill="$(svg_fill "$mono" path)"
+  if [ -z "$ground" ] || [ -z "$plate" ] || [ -z "$monofill" ]; then
+    echo "export.sh: no ground, plate or monochrome colour in $maskable and $mono" >&2; exit 1
+  fi
+  scale="$(awk -v s="$ANDROID_SAFE_DP" -v l="$ANDROID_LAYER_DP" -v w="$WEB_SAFE" 'BEGIN { printf "%.4f", (s / l) / w }')"
+  # The mark's alpha, in black on white: the monochrome SVG (its alpha is the mark) turned black and scaled
+  # about the tile's centre by $scale. Its darkness becomes the alpha of a layer, as the monochrome web icon's.
+  sed -e 's#fill="\#[0-9A-Fa-f]*"#fill="\#000000"#' \
+      -e "s#<path #<g transform=\"translate(256 256) scale($scale) translate(-256 -256)\"><path #" \
+      -e 's#</svg>#</g></svg>#' "$mono" > "$TMP/android-mark.svg"
+
+  mkdir -p "$RES/mipmap-anydpi-v26" "$RES/drawable" "$MOBILE_ICONS"
+  for entry in $ANDROID_DENSITIES; do
+    IFS=: read -r name px layer <<<"$entry"
+    d="$RES/mipmap-$name"; mkdir -p "$d"
+    # The legacy icons: the app icon, and the same inside a circle (a mask drawn at 8 times the size and
+    # averaged down, so its edge is smooth).
+    render "$B/logo/lataris-app-icon.svg" "$px" "$TMP/tile-$px.png"
+    convert "$TMP/tile-$px.png" "${PLAIN[@]}" "PNG32:$d/ic_launcher.png"
+    convert -size "$((px * 8))x$((px * 8))" xc:black -fill white -draw "circle $((px * 4)),$((px * 4)) $((px * 4)),0" \
+      -filter box -resize "${px}x${px}" "$TMP/round-$px.png"
+    convert "$TMP/tile-$px.png" "$TMP/round-$px.png" -alpha off -compose CopyOpacity -composite "${PLAIN[@]}" "PNG32:$d/ic_launcher_round.png"
+    # The adaptive layers: one render of the mark's alpha, filled with the mark's colour (foreground) and
+    # with the monochrome icon's (monochrome layer).
+    render "$TMP/android-mark.svg" "$layer" "$TMP/android-mark-$layer.png"
+    convert "$TMP/android-mark-$layer.png" -colorspace Gray -negate "$TMP/android-alpha-$layer.png"
+    convert -size "${layer}x${layer}" "xc:$plate" "$TMP/android-alpha-$layer.png" -alpha off -compose CopyOpacity -composite "${PLAIN[@]}" "PNG32:$d/ic_launcher_foreground.png"
+    convert -size "${layer}x${layer}" "xc:$monofill" "$TMP/android-alpha-$layer.png" -alpha off -compose CopyOpacity -composite "${PLAIN[@]}" "PNG32:$d/ic_launcher_monochrome.png"
+  done
+
+  cat > "$RES/drawable/ic_launcher_background.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by brand/tools/export.sh (its android mode) from the ground colour of brand/logo/lataris-app-icon-maskable.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="$ground"
+        android:pathData="M0,0h108v108h-108z" />
+</vector>
+XML
+  for name in ic_launcher ic_launcher_round; do
+    cat > "$RES/mipmap-anydpi-v26/$name.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by brand/tools/export.sh (its android mode). The layers are 108 dp; the mark stays inside the middle 66 dp circle. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+</adaptive-icon>
+XML
+  done
+  render "$B/logo/lataris-app-icon.svg" 512 "$TMP/tile-512.png"
+  convert "$TMP/tile-512.png" "${PLAIN[@]}" "PNG32:$MOBILE_ICONS/icon.png"
+}
+
+if [ "$ANDROID_ONLY" = 1 ]; then
+  android_icons
+  ls -lR "$RES" "$MOBILE_ICONS"
+  exit 0
+fi
+
 if [ "$PWA_ONLY" = 1 ]; then
   pwa_icons
   ls -l "$OUT"
@@ -94,6 +192,7 @@ convert "$TMP/fav-16.png" "$TMP/fav-32.png" "$TMP/fav-48.png" "$OUT/favicon.ico"
 
 # apple-touch-icon.png, icon-192.png and icon-512.png come with each tone's set.
 pwa_icons
+android_icons
 "$PW" screenshot --wait-for-timeout=300 --viewport-size=1200,630 "file://$B/tools/og-card.html" "$OUT/og-card.png" > /dev/null
 # The website's link-preview card (its pages' og:image, apps/website/src/seo.ts).
 cp "$OUT/og-card.png" "$ROOT/apps/website/public/og-card.png"

@@ -17,6 +17,7 @@ pub mod network;
 pub mod node;
 pub mod phone;
 pub mod pow;
+pub mod screen;
 pub mod swaps;
 
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ use bridge::{ApiReply, ApiRequest, Bridge};
 use ltr_light::Light;
 use ltr_primitives::Network;
 use phone::PhoneDevice;
+use screen::Screen;
 use serde::Serialize;
 use tauri::Manager;
 
@@ -292,8 +294,9 @@ impl App {
     }
 }
 
-/// Whether screenshots of the app may be taken: only in the emulator smoke build, by its Cargo feature
-/// (security review C, L5). `MainActivity` sets `FLAG_SECURE` unless this says yes.
+/// Whether the window never carries `FLAG_SECURE`: only in the emulator smoke build, by its Cargo feature
+/// (security review C, L5). Elsewhere `MainActivity` sets it at start and `ScreenPlugin` keeps it while a
+/// secret is on screen ([`screen`]).
 pub const fn allows_screenshots() -> bool {
     cfg!(feature = "smoke")
 }
@@ -401,6 +404,37 @@ async fn biometric_unlock(
     Ok(bio.unlock(&*phone, bridge, secs, &texts).await)
 }
 
+/// Keep (`secure` true) or lift the screen protection (`window.__LATARIS_SCREEN__.secure`, `shim.js`): a
+/// boolean only. The page lifts it only when no secret is on screen ([`screen`]).
+#[tauri::command]
+async fn screen_secure(screen: tauri::State<'_, Screen>, secure: bool) -> Result<(), String> {
+    screen.set(secure).await
+}
+
+/// The screen protection as app state: the Kotlin plugin `ScreenPlugin` on Android (none if it cannot
+/// be loaded, so the flag the activity set at start stays on), none elsewhere.
+fn screen_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("screen")
+        .setup(|app, api| {
+            #[cfg(target_os = "android")]
+            let screen = match api.register_android_plugin("org.lataris.wallet", "ScreenPlugin") {
+                Ok(handle) => Screen::plugin(handle),
+                Err(e) => {
+                    log::error!("the screen protection cannot be changed, so it stays on: {e}");
+                    Screen::none()
+                }
+            };
+            #[cfg(not(target_os = "android"))]
+            let screen = {
+                let _ = api;
+                Screen::none()
+            };
+            app.manage(screen);
+            Ok(())
+        })
+        .build()
+}
+
 /// The phone's biometric side as app state: the Kotlin plugin on Android (no sensor if it cannot be
 /// loaded, so biometric unlock is not offered), none elsewhere.
 fn biometric_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
@@ -438,6 +472,7 @@ pub fn run() {
     let shim = include_str!("shim.js");
     let built = tauri::Builder::default()
         .plugin(biometric_plugin())
+        .plugin(screen_plugin())
         .invoke_handler(tauri::generate_handler![
             api,
             biometric_status,
@@ -445,7 +480,8 @@ pub fn run() {
             biometric_disable,
             biometric_unlock,
             network_status,
-            network_choose
+            network_choose,
+            screen_secure
         ])
         .setup(move |app| {
             let files = app.path().app_data_dir()?;
@@ -463,7 +499,19 @@ pub fn run() {
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
             )
-            .initialization_script(shim);
+            .initialization_script(shim)
+            // Every page load (a reload, a page that crashed and came back) starts protected, before the page
+            // can say anything.
+            .on_page_load(|window, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = app.state::<Screen>().set(true).await {
+                            log::warn!("{e}");
+                        }
+                    });
+                }
+            });
             // The smoke build's test driver talks to the page over the WebView's debugging port.
             #[cfg(feature = "smoke")]
             let window = window.devtools(true);

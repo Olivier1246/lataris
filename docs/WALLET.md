@@ -272,7 +272,7 @@ Results give every amount twice: `"amount": "1.50000000"` and `"amount_units": 1
 | Method | Params | Result |
 |---|---|---|
 | `getwalletinfo` | | `loaded`, `network`, `kind` (hd/watchonly), `locked`, `unlocked_for`, `synced_height`, `birth_height`, `keypool`, `next_index`, `txcount`, `gap_exceeded`, `restore_scanning` (a wallet restored from its words that has not finished its first scan: it hands out no address yet; see "After a restore"), `rescanning` (a rescan has not reached the node's tip yet: no address is handed out; see "The address window"), `pre_restore_receive_end` (in a restored wallet, receive indexes below it are from before the restore; `null` otherwise), `encrypted_db`, `db_locked` (encrypted and locked: the other numbers are zero, not the wallet's; see "Encrypted wallet database"), `keys_left` (unused keys per chain), `warnings` (a watch-only wallet with fewer than 100 unused keys on a chain: where to export more from), `node_height` (the node's tip at the last sync), `sync_error`, `balances` |
-| `createwallet` | `password`, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false) | new: `mnemonic` (shown once), `birth_height` = node tip; restore: `restored: true`, scans from 0, and hands out no address until that scan reaches the node's tip with the node out of its initial block download, then none from before the restore (see "After a restore") |
+| `createwallet` | `password`, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false) | new: `mnemonic` (shown once), `birth_height` = the node's tip as known without waiting (on the light client the last scanned height, 0 while there is none); restore: `restored: true`, scans from 0, and hands out no address until that scan reaches the node's tip with the node out of its initial block download, then none from before the restore (see "After a restore") |
 | `createwatchonly` | `keys` (a bundle from `exportwatchkeys` or `export-watch`), `birth_height`? | number of keys |
 | `createmultisig` | `threshold`, `cosigners` (each cosigner's `exportmultisigkeys` bundle, in the order every cosigner uses), `password`?, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false; a cosigner's wallet only) | `threshold`, `cosigners`, `own_slot`: with `mnemonic` (and `password`), this cosigner's wallet, which signs its share; without, a coordinator that watches and builds (SPEC [WAL-7]) |
 | `importwatchkeys` | `keys` (a bundle) | `added`, `keys_left`: adds a later export to a watch-only wallet; keys it has are skipped |
@@ -1043,8 +1043,14 @@ by the service for this link (`websignin`), good for **one** sign-in within 10 m
 cookie, so it cannot reach the JSON-RPC API at `POST /`. The page sends it once to `POST /api/session`, then
 removes it from the address bar. Until it is used, anyone who has it can sign in as you.
 
-Pages: create (password, the 24 words shown once, three of them checked), restore (words, optional
-passphrase), unlock and lock, overview (balances, sync progress), receive (QR code of a `lataris:`
+Pages: create (password, the 24 words shown once, three of them checked: from the moment `createwallet` is sent
+until the three words match, every route shows the flow, the lockup is not a link and the lock control is hidden, and
+back or a typed address comes back to it; a reload or a restart before the check comes back to a check of three words
+against the paper copy, `checkrecoverywords` with the password, since the page never sees the words again, and nothing
+else opens until it passes: a marker in this browser's storage for the site, one per network, naming the wallet by its
+creation time, removed when the words match; clearing the site's storage removes it, and then only the wallet health
+card says the words were never checked), restore (words, optional
+passphrase; a restored wallet has nothing to check), unlock and lock, overview (balances, sync progress), receive (QR code of a `lataris:`
 payment link with an optional amount, label and message, labelled addresses), payment requests (make one
 with an amount, a label, a note and an expiry; its QR code, link and address in full; its status, live, with
 the confirmation meter once paid; "after it expired" when every payment came late), send (an address, a contact, or a pasted payment link, which fills the

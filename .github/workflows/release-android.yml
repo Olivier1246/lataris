@@ -21,6 +21,9 @@
 # The secrets are the Environment's, never the repository's, so no other workflow or branch can read them. No
 # cache of target/, of Gradle or of the SDK is restored: what gets signed is built from scratch, from the tag's
 # own files. The tag must point at a commit on main, and name the version the workspace and the app declare. The
+# build job alone also runs for main when a maintainer starts it by hand (never on a push): it builds the
+# version main declares, unsigned, to replace the Android files of that release (docs/RELEASE.md, "Android").
+# The sign and check jobs take a v* tag only. The
 # tag's own copy of this file runs: the release Environment's reviewers remain the gate for a tag pushed with a
 # changed workflow.
 #
@@ -93,9 +96,15 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       enabled: ${{ steps.gate.outputs.enabled }}
     steps:
-      - name: a v* tag only
+      # A v* tag, or main started by hand. The second rebuilds the APKs of the version main declares, for a
+      # maintainer who replaces a release's Android files (docs/RELEASE.md, "Android"). No other ref.
+      - name: a v* tag, or main by hand
         run: |
-          case "$GITHUB_REF" in refs/tags/v*) ;; *) echo "not a v* tag: $GITHUB_REF" >&2; exit 1 ;; esac
+          case "$GITHUB_REF" in
+            refs/tags/v*) ;;
+            refs/heads/main) [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { echo "main is built only by hand" >&2; exit 1; } ;;
+            *) echo "not a v* tag, and not main: $GITHUB_REF" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -119,16 +128,16 @@ jobs:
             echo "::notice::$note"
             echo "$note" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: the tag names the version the workspace and the app declare
+      - name: the tag names the version the workspace and the app declare (on main, that version is built)
         if: steps.gate.outputs.enabled == 'true'
         id: version
         run: |
           set -eu
-          version="${GITHUB_REF_NAME#v}"
           workspace="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; *) version="$workspace" ;; esac
           app="$(sed -n 's/^  "version": "\(.*\)",/\1/p' apps/mobile/src-tauri/tauri.conf.json | head -1)"
           [ "$version" = "$workspace" ] && [ "$version" = "$app" ] ||
-            { echo "tag $GITHUB_REF_NAME, Cargo.toml $workspace, apps/mobile tauri.conf.json $app: they must agree" >&2; exit 1; }
+            { echo "$GITHUB_REF_NAME, Cargo.toml $workspace, apps/mobile tauri.conf.json $app: they must agree" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Tauri's Linux build dependencies (the app's host build)
         if: steps.gate.outputs.enabled == 'true'

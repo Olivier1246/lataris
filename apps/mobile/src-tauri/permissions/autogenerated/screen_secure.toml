@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-secure"
+description = "Enables the screen_secure command without any pre-configured scope."
+commands.allow = ["screen_secure"]
+
+[[permission]]
+identifier = "deny-screen-secure"
+description = "Denies the screen_secure command without any pre-configured scope."
+commands.deny = ["screen_secure"]

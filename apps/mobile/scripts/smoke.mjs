@@ -10,7 +10,8 @@
 //
 //   create a wallet (words, quiz) -> coins mined to it on regtest -> seen at 1 confirmation -> confirmed at 3
 //   -> mature -> sent back to the other wallet, which receives them -> the app in the background gives its RandomX
-//   cache back and checks the next block's header after it returns -> restart -> screenshots -> uninstall.
+//   cache back and checks the next block's header after it returns -> restart -> screenshots -> the release build:
+//   FLAG_SECURE off on an ordinary screen, on while recovery words are typed -> uninstall.
 //
 // It stops everything it started, by PID, when it ends or fails. Exit 0 only if every check passed.
 
@@ -343,6 +344,41 @@ function screenshot(name) {
   fs.copyFileSync(path.join(tmp, png), file);
   log("screenshot", file, fs.statSync(file).size, "bytes");
   return file;
+}
+
+/** The app's window flags (`dumpsys window`), and whether they carry FLAG_SECURE. */
+function windowFlags() {
+  const windows = shell("dumpsys window windows");
+  const mine = windows.split(/\n(?=\s*Window #)/).find((w) => w.includes(`${PKG}/${PKG}.MainActivity`));
+  const flags = mine?.match(/\bfl=([^\n]*)/)?.[1] ?? "";
+  return { flags, secure: /\bSECURE\b/.test(flags) };
+}
+
+/**
+ * Where on the screen the first element whose text or description matches `re` is (uiautomator's view of the page,
+ * which FLAG_SECURE does not hide), or null. For the release build, which has no debugging port. An element below the
+ * screen is scrolled up to first.
+ */
+function onScreen(re) {
+  const xml = tryShell("uiautomator dump /sdcard/lataris-ui.xml >/dev/null 2>&1; cat /sdcard/lataris-ui.xml", 60_000);
+  if (!xml) return null;
+  const height = Number(shell("wm size").match(/(\d+)x(\d+)\s*$/m)?.[2] ?? 2400);
+  for (const m of xml.matchAll(/<node [^>]*>/g)) {
+    const node = m[0];
+    const label = `${node.match(/ text="([^"]*)"/)?.[1] ?? ""} ${node.match(/ content-desc="([^"]*)"/)?.[1] ?? ""}`;
+    if (!re.test(label)) continue;
+    const b = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (!b) continue;
+    const [x1, y1, x2, y2] = b.slice(1).map(Number);
+    if (x2 <= x1 || y2 <= y1) continue;
+    const at = { x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2) };
+    if (at.y > height * 0.85) {
+      shell(`input swipe ${at.x} ${Math.round(height * 0.7)} ${at.x} ${Math.round(height * 0.3)} 300`);
+      return null;
+    }
+    return at;
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------------------- driving the page (CDP)
@@ -691,19 +727,48 @@ async function finish() {
   check("the wallet survives a restart", info.loaded === true, JSON.stringify(info).slice(0, 160));
   screenshot("14-after-restart");
 
-  // The release build (no smoke override) keeps FLAG_SECURE: no screenshot of it can be taken.
+  // The release build (no smoke override): FLAG_SECURE per screen (docs/ANDROID.md, "Security"). It has no debugging
+  // port, so its screen is read and tapped through uiautomator. On the first screen (Welcome: no wallet, nothing
+  // secret) the page lifts the protection; on the restore screen, where recovery words are typed, it is on again
+  // before the screen is drawn: the screen's text is only there once the app has confirmed the flag.
   if (fs.existsSync(RELEASE_APK)) {
     adb("uninstall", PKG);
     await settle();
     adb("install", "-r", RELEASE_APK);
     await startApp();
-    await sleep(6000);
-    const windows = shell("dumpsys window windows");
-    const mine = windows.split(/\n(?=\s*Window #)/).find((w) => w.includes(`${PKG}/${PKG}.MainActivity`));
-    const flags = mine?.match(/\bfl=([^\n]*)/)?.[1] ?? "";
-    log("release window flags:", flags.slice(0, 200));
-    check("the release build's window has FLAG_SECURE", /SECURE/.test(flags), flags.slice(0, 120));
-    screenshot("15-release-build-secure-window");
+    const restoreLink = await until("the release build's first screen (Welcome)", () => onScreen(/Restore from recovery words/i), {
+      timeout: 120_000,
+      every: 2000,
+    });
+    const lifted = await until("FLAG_SECURE lifted on the first screen", () => (windowFlags().secure ? null : true), {
+      timeout: 60_000,
+      every: 1000,
+    }).catch(() => false);
+    check("the release build allows screenshots of an ordinary screen (Welcome: FLAG_SECURE off)", lifted === true,
+      windowFlags().flags.slice(0, 120));
+    screenshot("15-release-build-welcome");
+    shell(`input tap ${restoreLink.x} ${restoreLink.y}`);
+    await until("the restore screen", () => onScreen(/Restore the wallet/i), { timeout: 60_000, every: 1000 });
+    const onRestore = windowFlags();
+    log("release window flags on the restore screen:", onRestore.flags.slice(0, 200));
+    check("the release build's window has FLAG_SECURE while recovery words are typed (Restore)", onRestore.secure,
+      onRestore.flags.slice(0, 120));
+    screenshot("16-release-build-restore-secure");
+    // Leaving the secret screen lifts it again (Android's back goes back in the page's history).
+    shell("input keyevent KEYCODE_BACK");
+    const back = await until("the first screen again", () => onScreen(/Restore from recovery words/i), {
+      timeout: 30_000,
+      every: 1000,
+    }).catch(() => null);
+    if (back === null) {
+      notChecked("leaving the restore screen lifts FLAG_SECURE", "back did not return to the first screen");
+    } else {
+      const again = await until("FLAG_SECURE lifted again", () => (windowFlags().secure ? null : true), {
+        timeout: 30_000,
+        every: 1000,
+      }).catch(() => false);
+      check("leaving the restore screen lifts FLAG_SECURE", again === true, windowFlags().flags.slice(0, 120));
+    }
   }
 
   // Uninstall.

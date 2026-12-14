@@ -55,6 +55,21 @@
     choose: (network) => invoke("network_choose", { network }),
   });
 
+  // Screenshots (docs/ANDROID.md, "Security"): the window carries FLAG_SECURE until the page says no secret is on
+  // screen (wallet-web's screen.ts, the one caller). `secure(on)` keeps the protection unless `on` is exactly false.
+  // The calls go one after another, in the order made, so the last one made is the one in force; the first, made
+  // here at every page load, turns the protection on.
+  let screen = Promise.resolve()
+    .then(() => invoke("screen_secure", { secure: true }))
+    .catch(() => {});
+  window.__LATARIS_SCREEN__ = Object.freeze({
+    secure: (on) => {
+      const next = screen.then(() => invoke("screen_secure", { secure: on !== false }));
+      screen = next.catch(() => {});
+      return next;
+    },
+  });
+
   // wallet-web signs in when the address carries `#token=<64 hex>`: that is how the app starts it.
   // The value is never used (the app signs in itself).
   if (!/token=[0-9a-f]{64}/i.test(window.location.hash)) {

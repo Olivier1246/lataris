@@ -219,6 +219,14 @@ gh run download <run> --repo lataris-network/lataris --name lataris-android-unsi
 apps/mobile/scripts/sign-release.sh --unsigned unsigned --out dist \
   --keystore <dir>/lataris-release.jks --store-pass-file <dir>/store-password
 ```
+**Replacing a release's Android files.** The Android app can be corrected without a new version: start the
+workflow by hand on `main` (`gh workflow run release-android.yml --ref main`). Only the build job accepts that,
+and only when started by hand; it builds the version `main` declares and uploads `lataris-android-unsigned`.
+Sign it on the release machine as above, sign the new `SHA256SUMS.android` with both release keys, replace the
+two APKs, `SHA256SUMS.android` and its signatures in the published release, and say in the release notes which
+commit the APKs were built from. The app keeps its version and version code, so it installs over the copy it
+replaces. Nothing else of a published release is ever replaced.
+
 `sign-release.sh` runs the sign and check jobs' own steps (`zipalign -P 16`, `apksigner`, the certificate
 compared with `contrib/android-release-cert.sha256`, `check-apk.sh` in release mode) and writes the two APKs and
 `SHA256SUMS.android` into the release directory only when every one passed. The passwords are read from files

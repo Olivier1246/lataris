@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use ltr_primitives::{Block, BlockHash, Encode, OutputLock, Transaction, Txid};
 use ltr_wallet::ChainSource;
 
+use crate::Status;
 use crate::driver::Light;
 use crate::error::LightError;
 
@@ -28,6 +29,16 @@ const REFRESH: Duration = Duration::from_secs(2);
 const REMEMBERED: usize = 64;
 /// A tip within this of now counts as caught up ([OPS-1]).
 const MAX_TIP_AGE: u64 = 24 * 60 * 60;
+
+/// The height a new wallet is born at, read from `s` without waiting: the last decided height,
+/// never above the header tip; `None` (birth 0) while nothing is decided. A decided height is on a
+/// header chain with the network's minimum work, and its filter headers were cross-checked across
+/// filter peers in different network groups, so the network's chain has it. The header tip alone
+/// is not used: a single peer can show it.
+pub fn known_height(s: &Status) -> Option<u32> {
+    let tip = s.tip.as_ref()?.height;
+    s.decided.map(|d| d.min(tip))
+}
 
 #[derive(Default)]
 struct State {
@@ -68,6 +79,11 @@ impl LightSource {
     /// The client.
     pub fn light(&self) -> &Arc<Light> {
         &self.light
+    }
+
+    /// [`known_height`] of the client's status now: never waits.
+    pub fn known_height(&self) -> Option<u32> {
+        known_height(&self.light.status())
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -226,5 +242,63 @@ impl ChainSource for LightSource {
                 && now.saturating_sub(t.time) <= MAX_TIP_AGE
         }) && s.conflict.is_none()
             && s.filter_peers >= self.light.config().min_filter_peers)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::headers::Tip;
+    use ltr_consensus::pow::U256;
+
+    fn status(tip: Option<u32>, decided: Option<u32>) -> Status {
+        Status {
+            tip: tip.map(|height| Tip {
+                height,
+                hash: BlockHash::default(),
+                work: U256::from(1u8),
+                time: 0,
+            }),
+            decided,
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn a_new_wallet_s_height_is_none_while_nothing_is_known() {
+        assert_eq!(known_height(&status(None, None)), None);
+    }
+
+    #[test]
+    fn a_header_tip_alone_gives_no_height() {
+        // One filter peer: headers arrive, nothing is decided.
+        assert_eq!(known_height(&status(Some(1_000), None)), None);
+    }
+
+    #[test]
+    fn a_new_wallet_s_height_is_the_decided_one() {
+        assert_eq!(known_height(&status(Some(1_000), Some(990))), Some(990));
+        assert_eq!(known_height(&status(Some(1_000), Some(1_000))), Some(1_000));
+    }
+
+    #[test]
+    fn a_new_wallet_s_height_is_never_above_the_header_tip() {
+        assert_eq!(known_height(&status(Some(10), Some(12))), Some(10));
+        assert_eq!(known_height(&status(None, Some(12))), None);
+    }
+
+    #[test]
+    fn the_height_is_read_without_waiting_for_a_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = crate::LightConfig::new(ltr_primitives::Network::Regtest, dir.path());
+        cfg.dns_seeds.clear();
+        cfg.fixed_seeds.clear();
+        let light = Arc::new(Light::start(cfg).unwrap());
+        // A minute's wait, as in the app: the read must not take it.
+        let src = LightSource::new(Arc::clone(&light), Arc::new(|| None));
+        let t = Instant::now();
+        assert_eq!(src.known_height(), None);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
     }
 }

@@ -74,6 +74,28 @@ fn mempool(n: &ltr_functional_tests::Daemon) -> Vec<String> {
         .collect()
 }
 
+/// Creating a wallet never waits for the network: with no peer, so nothing scanned, `createwallet`
+/// answers in the time the key derivation takes, born at 0. Its birth used to be the light
+/// client's `tip_height`, which waits up to a minute for a first scanned height.
+#[test]
+fn creating_a_wallet_does_not_wait_for_a_scanned_height() {
+    let dir = tempfile::tempdir().unwrap();
+    let offline = light(&dir.path().join("light"), &[]);
+    let (svc, node) = service(&dir.path().join("svc"), &offline);
+    assert_eq!(node.known_height(), None);
+    let t = Instant::now();
+    let created = rpc(&svc, "createwallet", &json!([PW]));
+    assert!(
+        // Far below the light client's minute (debug builds derive the key slowly).
+        t.elapsed() < Duration::from_secs(30),
+        "createwallet took {:?}",
+        t.elapsed()
+    );
+    assert_eq!(created["birth_height"], json!(0), "{created}");
+    assert!(created["mnemonic"].is_string());
+    svc.stop();
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // one end-to-end scenario, step by step in order
 fn the_wallet_service_runs_on_the_light_client() {

@@ -82,7 +82,7 @@ apps): `network.json` (the network chosen, above) and, for each network `<networ
 | | |
 |---|---|
 | Backup | `android:allowBackup="false"`, and `backup_rules.xml` / `data_extraction_rules.xml` exclude every domain from cloud backup and device-to-device transfer. The recovery words are the backup. |
-| Screenshots | `FLAG_SECURE` is **always on**, for the whole app (`MainActivity.kt`): no screenshot, screen recording or recent-apps picture of any screen. (A per-screen switch needs the web wallet to tell the app which screen it shows; always-on is simpler and also hides the balance.) Only the emulator smoke build turns it off: the activity asks the native library (`NativeBuild.allowsScreenshots`), which says yes only when compiled with the Cargo feature `smoke`, the feature whose marker `check-apk.sh` refuses in a release. No environment variable of the build decides it. |
+| Screenshots | Allowed on ordinary screens, blocked while a screen shows or takes secret material: `FLAG_SECURE` (no screenshot, screen recording or recent-apps picture) is on **from the app's start** (`MainActivity.kt`), **again at every page load** (the app on `PageLoadEvent::Started`, and the window script's first call), and stays on until the page positively says that no secret is on screen. The page says so from one place, `apps/wallet-web/src/screen.tsx`: the shell's `ScreenReporter` lifts the flag only while no secret view is mounted, through `window.__LATARIS_SCREEN__.secure(false)` (`shim.js`, calls in order), the command `screen_secure` (a boolean only, the app's own window only: `capabilities/main.json`) and the Kotlin plugin `ScreenPlugin`, which changes the flag on the UI thread. A secret view turns it on the moment it mounts and is drawn only once the app has confirmed it. A lift that fails, a page that fails (the shell unmounting) or a reload leaves or puts it on; a restore that fails cannot be helped from the page, and the secret is then shown anyway rather than lost. The secret screens: **Create a wallet**, the recovery words (`Create.tsx`, `WordsStep`), their check (`VerifyStep`) and the recovery passphrase fields while open or filled (`PasswordStep`); the check of a new wallet's words after a reload or a restart (`FinishBackup.tsx`); **Restore** (`Restore.tsx`: the words and the passphrase are typed); **Settings**, checking the paper copy while its word fields are shown (`Settings.tsx`, `CheckWords`). The app shows no other secret material: the page never shows the words after creation, and no private key is exported from it. A masked password field alone is not secret (Unlock, Settings' password change). Only the emulator smoke build never sets the flag: the activity and the plugin ask the native library (`NativeBuild.allowsScreenshots`), which says yes only when compiled with the Cargo feature `smoke`, the feature whose marker `check-apk.sh` refuses in a release. No environment variable of the build decides it. |
 | Wrong passwords | Counted as on the desktop ([WALLET.md](WALLET.md), "Password attempts"), and kept in the app's private storage (`wallet/<network>.attempts`), so a force-stop does not start the count or its wait again. |
 | Permissions | `INTERNET` (the light client's peer-to-peer connections, and the HTTPS requests under "Swaps"), and `USE_BIOMETRIC` with, for Android 8 and 8.1, `USE_FINGERPRINT` (biometric unlock; both normal permissions, from androidx.biometric's manifest, granted at install and never asked for). No dangerous permission: no storage, no camera in this pass, no location. `check-apk.sh` refuses any other. |
 | Cleartext | Not allowed for HTTP(S). The WebView makes no request of its own; the Rust side's HTTP requests (the fee rate, and for swaps the Bitcoin and Ethereum servers and the makers; "Swaps" below) go through `ltr-swap`'s client: HTTPS with rustls and the Mozilla roots, no redirect followed. The one exception is the desktop's: a maker the user adds by hand may be plain `http://` on a loopback address. (The peer-to-peer protocol is raw TCP, which this setting does not govern; peers' traffic is the encrypted v2 transport when the peer offers it.) |
@@ -199,6 +199,11 @@ signed with the debug key unless it is told it checks a test build (`--debug-sig
 is never a release (and cannot be updated by a release-signed one). `apps/mobile/scripts/signing_test.sh` checks both
 rules with fake Android tools.
 
+The launcher icon is the brand's app icon (`brand/logo/`): an adaptive icon with a monochrome layer for Android 13's
+themed icons, and the square and round icons for every density. `brand/tools/export.sh --android` renders them from
+the brand's SVGs (run it through `scripts/heavy.sh`), and `apps/mobile/scripts/icons_test.sh` checks the files and that
+the plate stays inside the 66 dp safe circle.
+
 ### Swap end to end (on the host)
 
 ```sh
@@ -298,7 +303,7 @@ node binaries in `target/debug`, and an AVD it creates itself):
    light client cross-checks filter headers across at least two peers ([LIGHT.md](LIGHT.md)), so "one peer" is two
    regtest nodes. The override exists only with the `smoke` feature (`node.rs`, `Target::for_build`); `check-apk.sh`
    fails a release APK that contains the marker string `LATARIS-SMOKE-OVERRIDE`. The same feature turns on the
-   WebView debugging port the test drives the page with, and turns `FLAG_SECURE` off (`allows_screenshots`);
+   WebView debugging port the test drives the page with, and keeps `FLAG_SECURE` off (`allows_screenshots`);
    `LATARIS_SMOKE=1` adds only the local-network permission, which `check-apk.sh` refuses in a release;
 4. the flow: no listening socket (`/proc/net/tcp`) -> the app logs that it installed the RandomX-LTR engine, and in which
    mode -> the biometric plugin answers through the app's command (the AVD
@@ -306,7 +311,9 @@ node binaries in `target/debug`, and an AVD it creates itself):
    and Settings has no biometric section) -> create a wallet (words, quiz) -> coins mined to it -> seen at 1
    confirmation -> confirmed at 3 -> spendable -> sent back to the other wallet, which receives them -> the app leaves the screen (screen off): its RandomX cache is given back, and back on the screen
    the next block's header is checked with a new one (on this image a framework restart makes it "not checked", below) -> restart of the
-   app (the wallet is still there) -> the release build's window carries `FLAG_SECURE` -> uninstall.
+   app (the wallet is still there) -> the release build (no debugging port: read and tapped through uiautomator):
+   `FLAG_SECURE` off on its first screen (Welcome), on once the restore screen, where recovery words are typed, is
+   drawn, and off again after back -> uninstall.
 
 Screenshots come from the emulator console (`adb emu screenrecord screenshot`), not `adb screencap`: on the android-37.0
 image (r7) the guest's buffer mapper aborts on a CPU read of the screen (`hasReadColorBufferDma`). The same abort takes
@@ -427,7 +434,8 @@ and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed
 ## Open points
 
 - **Release key**: until the owner makes it and adds the four secrets ("Release signing"), the release workflow refuses to build and only debug-signed test builds exist (`--debug-sign`). Google Play needs an `.aab` and an account.
-- **Per-screen `FLAG_SECURE`**: not built (see "Security").
+- **Per-screen `FLAG_SECURE`**: built (see "Security"); the release build's switch is checked by the emulator test, which
+  has not run it yet (it first runs on the next release tag).
 - **RandomX on a phone**: measured on the x86_64 emulator only; an arm64 phone's JIT (secure mode under its SELinux
   policy) and timings are estimates (see "Proof of work"). Giving the cache back in the background is tested on the host
   only: the emulator image restarts its framework whenever the app leaves the screen. A WebView renderer killed for memory ends the app
@@ -440,7 +448,9 @@ and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed
 - **Background**: the light client runs while the app's process lives; Android may freeze it in the background. The wallet
   catches up on return (headers and filters are fetched from where it stopped). There is no foreground service and no
   notification of an incoming payment when the app is closed.
-- **First sync**: a new wallet scans filters from genesis (`scan_start` 0); a birth height would shorten a restore.
+- **First sync**: a new wallet scans filters from genesis (`scan_start` 0); a birth height would shorten a restore. Creating
+  a wallet never waits for the network: its birth height is the light client's last scanned height, or 0 while nothing is
+  scanned yet (fewer than two filter peers), which only makes the wallet scan more.
 - **Session**: the bridge signs in again when walletd's 12-hour session ends; the page never shows its "paste a login link"
   screen in the app.
 - **Camera / QR scanning** (the wallet's scan page) needs the `CAMERA` permission and a runtime request: not in this pass.

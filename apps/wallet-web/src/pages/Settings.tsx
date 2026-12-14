@@ -6,6 +6,7 @@ import { type ContactLabel, type LabelImport, wallet } from "../api";
 import { usePageTitle } from "../layout";
 import { registerPaymentLinks, type Registration } from "../protocol";
 import { MIN_GAP, parseGap, scanProgress, suggestedGap } from "../rescan";
+import { SecretScreen } from "../screen";
 import { useSession } from "../session";
 import { displayLabel } from "../text";
 import { useWalletInfo } from "../wallet";
@@ -118,7 +119,9 @@ function CheckWords() {
       </div>
     );
   }
+  // Recovery words are typed here: a secret screen (no screenshot in the app).
   return (
+    <SecretScreen>
     <form className="form" onSubmit={(e) => void submit(e)} noValidate>
       {positions.map((pos, i) => (
         <Field key={pos} id={`${id}-w${pos}`} label={t("settings.word_pos", { pos })}>
@@ -145,6 +148,7 @@ function CheckWords() {
         </button>
       </div>
     </form>
+    </SecretScreen>
   );
 }
 

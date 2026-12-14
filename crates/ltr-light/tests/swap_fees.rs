@@ -39,7 +39,7 @@ fn swap_chain(
         poll: Duration::from_secs(60),
     };
     let svc = Arc::new(Service::open(cfg, node).unwrap());
-    // Made here rather than by `createwallet`, which waits for the light client's first scan.
+    // Made here rather than by `createwallet`: a fixed seed and birth 0.
     let words = ltr_wallet::Mnemonic::from_entropy(&[5; 32]);
     svc.install(
         Wallet::create(dir, Network::Regtest, "a password", &words, "", 0, options).unwrap(),

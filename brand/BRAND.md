@@ -89,4 +89,5 @@ There are no internal ticket numbers and no command lines in everyday screens.
 ## Exports
 `exports/` holds the favicons, the app icons and the link-preview card, rendered from `logo/` and
 `tools/og-card.html` by `tools/export.sh`; the desktop app's icons in `apps/desktop/src-tauri/icons/` come
-from the same run. The retired identity's images are removed.
+from the same run, and `tools/export.sh --android` renders the Android app's launcher icons (the adaptive icon's
+layers, and the square and round icons for each density) into `apps/mobile/`. The retired identity's images are removed.

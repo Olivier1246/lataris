@@ -1345,6 +1345,15 @@ def first(job, pattern):
 for name, job in jobs.items():
     if "refs/tags/v*) ;;" not in job:
         problems.append("job %s does not stop on anything but a v* tag" % name)
+    # Only the build, which holds no secret, also runs for main, and only when started by hand (a maintainer
+    # replacing a release's Android files); the jobs that sign and pass the signed APKs take a v* tag alone.
+    refs = sorted(set(re.findall(r"refs/[a-z]+/[A-Za-z0-9*._-]+", job)))
+    if name == "build":
+        if refs != ["refs/heads/main", "refs/tags/v*"] or not re.search(
+                r'refs/heads/main\) \[ "\$GITHUB_EVENT_NAME" = workflow_dispatch \] \|\| \{[^\n]*exit 1; \} ;;', job):
+            problems.append("the build job takes more than a v* tag and main started by hand: %s" % refs)
+    elif refs != ["refs/tags/v*"]:
+        problems.append("job %s takes more than a v* tag: %s" % (name, refs))
     for cache in re.findall(r"actions/cache@.*?\n((?:        .*\n)+)", job):
         if re.search(r"^\s+(apps/mobile/src-tauri/target|target|~/android-sdk|~/.gradle/\S*)\s*$", cache, re.M):
             problems.append("job %s restores a cached build output, SDK or Gradle cache" % name)
@@ -1437,7 +1446,7 @@ if not bt or not zipname or bt.group(1) != zipname.group(1) or not re.search(r"^
     problems.append("the sign job's build-tools archive is not ANDROID_BUILD_TOOLS's, with a SHA-256")
 if problems:
     sys.exit("\n".join(problems))
-print("v* tags on main only; built without secrets; signed in the release Environment by zipalign and apksigner alone, the key deleted, the certificate checked; checked in release mode; the toolchain as check.yml's")
+print("v* tags on main (the build also main itself, started by hand); built without secrets; signed in the release Environment by zipalign and apksigner alone, the key deleted, the certificate checked; checked in release mode; the toolchain as check.yml's")
 PY
   docker run --rm -v "$repo:/repo:ro" -w /repo "$actionlint_img" -no-color .github/workflows/release-android.yml
 }

@@ -26,6 +26,14 @@ pub trait NodeApi: ChainSource + Send + Sync {
     /// A mempool transaction's fee (units), virtual size, and whether it has unconfirmed
     /// parents; `None` if the node does not hold it.
     fn mempool_entry(&self, txid: &Txid) -> Option<(u64, u64, bool)>;
+    /// The chain's height as far as the node knows it now, answered at once: a new wallet's birth
+    /// height (`createwallet`). It is never above the network chain's real height (a wallet born
+    /// above it would skip blocks that may pay it); a lower answer, or `None` (birth 0), only makes
+    /// the wallet scan more. The default is [`ChainSource::tip_height`], for a node that answers it
+    /// at once; the light client answers without waiting for its scan.
+    fn known_height(&self) -> Option<u32> {
+        self.tip_height().ok()
+    }
     /// The fee-rate estimate for confirmation within `target` blocks (units/vB).
     fn fee_rate(&self, target: u32) -> Option<u64>;
     /// The hash of the active tip.

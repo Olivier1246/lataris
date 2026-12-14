@@ -852,11 +852,13 @@ fn create_wallet(svc: &dyn Host, p: &Params<'_>) -> R {
         Some(words) => (Mnemonic::parse(words).map_err(|e| wallet_err(&e))?, true),
         None => (Mnemonic::generate().map_err(|e| wallet_err(&e))?, false),
     };
-    // A restore scans from genesis; a new wallet can have received nothing before now.
+    // A restore scans from genesis; a new wallet can have received nothing before now. Its birth
+    // is the height the node knows without waiting (never above the real chain), else 0: creating
+    // a wallet never waits for the network.
     let birth = match (restored, p.opt_u64(3, "birth_height")?) {
         (_, Some(h)) => u32::try_from(h).map_err(|_| RpcError::params("birth_height too large"))?,
         (true, None) => 0,
-        (false, None) => ltr_wallet::ChainSource::tip_height(svc.node()).unwrap_or(0),
+        (false, None) => svc.node().known_height().unwrap_or(0),
     };
     // A restored wallet hands out no address until its scan is done, then none from before the
     // restore ([WAL-8]): invoices are not in the words.

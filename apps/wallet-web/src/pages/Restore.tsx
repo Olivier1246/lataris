@@ -3,7 +3,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 import { wallet } from "../api";
+import { restoring } from "../backup";
 import { usePageTitle } from "../layout";
+import { SecretScreen } from "../screen";
+import { useSession } from "../session";
 import { checkNewPassword, errorText, NewPassword } from "./common";
 import { t } from "../i18n/t";
 
@@ -21,6 +24,7 @@ export function RestorePage() {
   usePageTitle(t("restore.restore_a_wallet"));
   const client = useQueryClient();
   const navigate = useNavigate();
+  const { state } = useSession();
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [pw, setPw] = useState("");
@@ -40,6 +44,8 @@ export function RestorePage() {
     setError(null);
     restoreInFlight = true;
     try {
+      // A wallet restored from its words has nothing to check (backup.ts).
+      restoring(state.status === "ready" ? state.network : null);
       await wallet.restore(pw, list.join(" "), passphrase);
       restoredHere = true;
       // Leave this page before the wallet shows as loaded (which retires the route).
@@ -52,7 +58,9 @@ export function RestorePage() {
       setBusy(false);
     }
   };
+  // Recovery words and a recovery passphrase are typed here: a secret screen (no screenshot in the app).
   return (
+    <SecretScreen>
     <div className="stack restore">
       <div className="page-head">
         <h1>{t("restore.restore_a_wallet")}</h1>
@@ -122,5 +130,6 @@ export function RestorePage() {
       </Panel>
       </div>
     </div>
+    </SecretScreen>
   );
 }

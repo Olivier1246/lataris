@@ -105,7 +105,10 @@ test("create: the recovery passphrase is advanced, collapsed, typed twice, and t
   await accessible(page);
   await page.getByLabel("I have written down all 24 words, in order, and the passphrase.").check();
   await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Check your recovery words" })).toBeVisible();
   const inputs = page.getByLabel(/^Word \d+$/);
+  // The wallet names the three positions: the fields are there once it has answered.
+  await expect(inputs).toHaveCount(3);
   const positions: number[] = [];
   for (const label of await page.locator("label[for^='word-']").allTextContents()) {
     positions.push(Number(label.replace("Word ", "")) - 1);

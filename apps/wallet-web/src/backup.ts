@@ -78,6 +78,12 @@ export function creationFailed() {
   setFlow(null);
 }
 
+/** The session ended (signed out, or it ran out): the words and the password leave this page's memory. The next
+ * sign-in finds the wallet's own record and asks for the password again before the words are shown. */
+export function sessionEnded() {
+  setFlow(null);
+}
+
 /** The words matched: they and the password leave this page's memory, and the wallet may be used. */
 export function wordsChecked() {
   if (flow === null) return;

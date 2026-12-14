@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { backupHold, type CreateFlow, created, creationFailed, getFlow, setFlow, startCreating, wordsChecked, wordsUnchecked } from "./backup";
+import { backupHold, type CreateFlow, created, creationFailed, getFlow, sessionEnded, setFlow, startCreating, wordsChecked, wordsUnchecked } from "./backup";
 import { App } from "./App";
 import { en } from "./i18n/en";
 
@@ -71,6 +71,13 @@ describe("the creation flow", () => {
     created(WORDS, true, PW);
     expect(getFlow()).toMatchObject({ step: "words", passphrase: true, resumed: true });
     wordsChecked();
+    expect(getFlow()).toBeNull();
+  });
+
+  it("is dropped, words and password, when the session ends", () => {
+    startCreating();
+    created(WORDS, false, PW);
+    sessionEnded();
     expect(getFlow()).toBeNull();
   });
 

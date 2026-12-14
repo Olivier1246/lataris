@@ -588,6 +588,8 @@ async function main() {
   await ev("document.querySelector('.check input[type=checkbox]').click()");
   await click(/^Continue$/i);
   await waitText(/Check your recovery words|word/i);
+  // The wallet names the three positions: the fields are there once it has answered.
+  await until("the quiz's fields", () => ev("document.querySelectorAll('input[id^=word-]').length === 3"), { timeout: 60_000 }).catch(() => {});
   const asked = await ev("[...document.querySelectorAll('input[id^=word-]')].map((e) => Number(e.id.slice(5)))");
   check("the quiz asks for 3 words", asked.length === 3, JSON.stringify(asked));
   screenshot("04-quiz");

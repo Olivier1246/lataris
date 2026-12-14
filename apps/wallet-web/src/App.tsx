@@ -1,7 +1,7 @@
 import { EmptyState, ErrorMessage, Loading } from "@ltr/ui-kit";
 import { useEffect } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
-import { HOLD_PATH, useBackupHold } from "./backup";
+import { HOLD_PATH, sessionEnded, useBackupHold } from "./backup";
 import { Layout, usePageTitle } from "./layout";
 import { errorText } from "./pages/common";
 import { ConnectPage } from "./pages/Connect";
@@ -120,6 +120,11 @@ function SignedIn() {
 
 function Shell() {
   const { state } = useSession();
+  // A session that ended takes an unfinished creation's words and password out of the page's memory (backup.ts).
+  const signedOut = state.status === "signed-out";
+  useEffect(() => {
+    if (signedOut) sessionEnded();
+  }, [signedOut]);
   if (state.status === "checking") {
     return (
       <Layout nav={false}>

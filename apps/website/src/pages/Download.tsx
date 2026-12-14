@@ -7,6 +7,7 @@ import { WEB_WALLET_URL } from "../links";
 import { type Detected, useVisitorOs } from "../os";
 import {
   ANDROID_MINIMUM,
+  ANDROID_RELEASED,
   ANDROID_SUMS_FILE,
   ANDROID_SUMS_URL,
   type FileId,
@@ -112,7 +113,9 @@ const checkCommands = (x: I18n): { os: Os; label: string; command: string }[] =>
     command: `shasum -a 256 Lataris_${VERSION}_*.dmg\ngrep .dmg ${SHA256SUMS_FILE}`,
   },
   { os: "linux", label: x.t("download.check.linux"), command: `sha256sum -c --ignore-missing ${SHA256SUMS_FILE}` },
-  { os: "android", label: x.t("download.check.android"), command: `sha256sum -c --ignore-missing ${ANDROID_SUMS_FILE}` },
+  ...(ANDROID_RELEASED
+    ? [{ os: "android" as const, label: x.t("download.check.android"), command: `sha256sum -c --ignore-missing ${ANDROID_SUMS_FILE}` }]
+    : []),
 ];
 
 function Check({ visitor }: { visitor: Detected | undefined }) {
@@ -125,7 +128,7 @@ function Check({ visitor }: { visitor: Detected | undefined }) {
         <div className="section-main">
           <p>{x.rich("download.check.p1", { file: SHA256SUMS_FILE, url: SHA256SUMS_URL })}</p>
           <p>{x.t("download.check.p2")}</p>
-          <p>{x.rich("download.check.android.note", { file: ANDROID_SUMS_FILE, url: ANDROID_SUMS_URL })}</p>
+          {ANDROID_RELEASED && <p>{x.rich("download.check.android.note", { file: ANDROID_SUMS_FILE, url: ANDROID_SUMS_URL })}</p>}
         </div>
         <div className="section-side commands">
           {checkCommands(x).map((c) => (
@@ -164,7 +167,7 @@ function FirstRun({ visitor }: { visitor: Detected | undefined }) {
           <p>{x.t("download.first.intro")}</p>
         </div>
         <div className="section-wide">
-          <div className="firstrun">
+          <div className={ANDROID_RELEASED ? "firstrun" : "firstrun firstrun-three"}>
             <div className={cls("windows")} data-os="windows">
               <h3>
                 Windows
@@ -199,19 +202,21 @@ function FirstRun({ visitor }: { visitor: Detected | undefined }) {
               <Block>{`sudo apt install ./${file("linuxDeb").name}`}</Block>
               <Block>{`chmod +x ${file("linuxAppImage").name}`}</Block>
             </div>
-            <div className={cls("android")} data-os="android">
-              <h3>
-                Android
-                {here("android")}
-              </h3>
-              <p>{x.t("download.first.android.intro")}</p>
-              <ol className="firstrun-steps">
-                <li>{x.t("download.first.android.1")}</li>
-                <li>{x.rich("download.first.android.2")}</li>
-                <li>{x.rich("download.first.android.3")}</li>
-                <li>{x.rich("download.first.android.4")}</li>
-              </ol>
-            </div>
+            {ANDROID_RELEASED && (
+              <div className={cls("android")} data-os="android">
+                <h3>
+                  Android
+                  {here("android")}
+                </h3>
+                <p>{x.t("download.first.android.intro")}</p>
+                <ol className="firstrun-steps">
+                  <li>{x.t("download.first.android.1")}</li>
+                  <li>{x.rich("download.first.android.2")}</li>
+                  <li>{x.rich("download.first.android.3")}</li>
+                  <li>{x.rich("download.first.android.4")}</li>
+                </ol>
+              </div>
+            )}
           </div>
           <p className="after-run">{x.rich("download.first.after")}</p>
           <p className="after-run">{x.rich("download.first.testnet", { amount: TESTNET.faucet.amountLtr })}</p>
@@ -222,14 +227,16 @@ function FirstRun({ visitor }: { visitor: Detected | undefined }) {
 }
 
 /**
- * The Download page: the four systems (Windows, macOS, Linux, Android) as a row of box doors, the visitor's
- * own marked and its first file the one key tag; a visitor on another kind of phone or tablet is pointed to
- * the wallet in the browser instead (Android's door offers it too). Then how to check a download and what to
- * do when the system stops the app at its first run. Every link goes to a file of the release the desktop
- * app's own version names.
+ * The Download page: the systems (Windows, macOS, Linux and, once the release has its APKs, Android: ANDROID_RELEASED
+ * in release.ts) as a row of box doors, the visitor's own marked and its first file the one key tag; a visitor on
+ * another kind of phone or tablet is pointed to the wallet in the browser instead (Android's door offers it too, and
+ * while there is no Android door an Android visitor is pointed there like any other phone). Then how to check a
+ * download and what to do when the system stops the app at its first run. Every link goes to a file of the release
+ * the desktop app's own version names.
  */
 export function DownloadPage() {
-  const visitor = useVisitorOs();
+  const detected = useVisitorOs();
+  const visitor: Detected | undefined = !ANDROID_RELEASED && detected === "android" ? "phone" : detected;
   const x = useI18n();
   return (
     <Page
@@ -248,7 +255,7 @@ export function DownloadPage() {
         </div>
       )}
 
-      <div className="lockers">
+      <div className={ANDROID_RELEASED ? "lockers" : "lockers lockers-three"}>
         <Locker
           id="windows"
           os="windows"
@@ -281,16 +288,18 @@ export function DownloadPage() {
           ]}
           more={{ id: "linuxPrograms", label: x.t("download.linux.programs") }}
         />
-        <Locker
-          id="android"
-          os="android"
-          title="Android"
-          here={visitor === "android"}
-          req={x.t("download.android.req", { version: ANDROID_MINIMUM })}
-          files={[{ id: "androidArm64", label: x.t("download.android.apk") }]}
-          more={{ id: "androidX86_64", label: x.t("download.android.x86") }}
-          alternative={x.rich("download.android.browser")}
-        />
+        {ANDROID_RELEASED && (
+          <Locker
+            id="android"
+            os="android"
+            title="Android"
+            here={visitor === "android"}
+            req={x.t("download.android.req", { version: ANDROID_MINIMUM })}
+            files={[{ id: "androidArm64", label: x.t("download.android.apk") }]}
+            more={{ id: "androidX86_64", label: x.t("download.android.x86") }}
+            alternative={x.rich("download.android.browser")}
+          />
+        )}
       </div>
 
       <Check visitor={visitor} />

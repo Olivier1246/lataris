@@ -27,17 +27,38 @@ pub fn dns_seeds(network: Network) -> Vec<String> {
 }
 
 /// The fixed seeds of `network`: node addresses compiled in, tried when a minute has passed
-/// without an outbound connection (DNS failed, blocked or skipped). Empty on every network until
-/// the seed servers have stable addresses: DNS seeds can move without a new release, compiled-in
-/// addresses cannot.
+/// without an outbound connection (DNS failed, blocked or skipped). Main and the testnet (devnet)
+/// list the seed server's own address on the network's P2P port; regtest is local and has none.
+/// DNS seeds can move without a new release, compiled-in addresses cannot: run
+/// `contrib/deploy/fixed-seeds.sh` again before a release if a seed server's address changed.
 ///
-/// The operator fills them from the seed servers' addresses once the DNS names point at them:
-/// `contrib/deploy/fixed-seeds.sh --network main` (or `--network testnet`) prints the match arm to
-/// paste here, and the test below holds each entry to what a seed is: a public address on the
-/// network's P2P port.
+/// `contrib/deploy/fixed-seeds.sh --network main` (or `--network testnet`) prints the match arm of
+/// `fixed_seed_entries` to paste there, and the tests below hold each entry to what a seed is: an
+/// address that parses, public, on the network's P2P port. An entry that does not parse is left
+/// out here, and the test fails on it.
 pub fn fixed_seeds(network: Network) -> Vec<SocketAddr> {
+    fixed_seed_entries(network)
+        .iter()
+        .filter_map(|s| s.parse().ok())
+        .collect()
+}
+
+/// The compiled-in seed addresses of `network` as written (`"ip:port"`, `"[ip6]:port"`), exactly as
+/// `fixed-seeds.sh` prints them (not reformatted, so a paste stays one).
+#[rustfmt::skip]
+fn fixed_seed_entries(network: Network) -> &'static [&'static str] {
     match network {
-        Network::Main | Network::Devnet | Network::Regtest => Vec::new(),
+        Network::Main => &[ // 2026-12-14, from seed1.lataris.com seed2.lataris.com seed3.lataris.com
+            "169.58.90.29:47333",   // seed1.lataris.com
+            // seed2.lataris.com: 169.58.90.29, listed above
+            // seed3.lataris.com: 169.58.90.29, listed above
+        ],
+        Network::Devnet => &[ // 2026-12-14, from seed1.lataris.com seed2.lataris.com seed3.lataris.com
+            "169.58.90.29:47433",   // seed1.lataris.com
+            // seed2.lataris.com: 169.58.90.29, listed above
+            // seed3.lataris.com: 169.58.90.29, listed above
+        ],
+        Network::Regtest => &[],
     }
 }
 
@@ -91,7 +112,7 @@ mod tests {
         // covers: [P2P-23]
         // The same three names on main and the testnet: each seed server runs a node of both
         // networks, and a node dials an answer on its own network's P2P port (47333 on main, 47433
-        // on the testnet). Regtest is local and has none; no network has fixed seeds yet.
+        // on the testnet). Regtest is local and has none; main and the testnet have fixed seeds.
         let three = [
             "seed1.lataris.com",
             "seed2.lataris.com",
@@ -100,9 +121,7 @@ mod tests {
         assert_eq!(dns_seeds(Network::Main), three);
         assert_eq!(dns_seeds(Network::Devnet), three);
         assert_eq!(dns_seeds(Network::Regtest), Vec::<String>::new());
-        for n in [Network::Main, Network::Devnet, Network::Regtest] {
-            assert_eq!(fixed_seeds(n), Vec::<SocketAddr>::new());
-        }
+        assert_eq!(fixed_seeds(Network::Regtest), Vec::<SocketAddr>::new());
         // Bare names: the network's default P2P port applies ([P2P-23] 1), and no seed is an IP
         // literal or names a port that could differ from the network's.
         for s in dns_seeds(Network::Main) {
@@ -112,6 +131,20 @@ mod tests {
             );
             assert!(s.ends_with(".lataris.com"), "{s}");
         }
+    }
+
+    #[test]
+    fn main_and_the_testnet_have_fixed_seeds_and_every_entry_parses() {
+        // A typo in an entry must not silently drop it: every written entry becomes an address.
+        for n in [Network::Main, Network::Devnet] {
+            assert_ne!(fixed_seed_entries(n).len(), 0, "{n:?} has a fixed seed");
+            assert_eq!(
+                fixed_seeds(n).len(),
+                fixed_seed_entries(n).len(),
+                "{n:?}: an entry does not parse"
+            );
+        }
+        assert_eq!(fixed_seed_entries(Network::Regtest).len(), 0);
     }
 
     #[test]

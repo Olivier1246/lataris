@@ -44,7 +44,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "route.testnet.h1": "测试网",
   "route.testnet.title": "测试网",
   "route.testnet.label": "测试网",
-  "route.testnet.description": "测试网是一个独立的公共网络，币没有价值：介绍其种子节点、区块浏览器、钱包、水龙头和矿池，如何加入，以及如何运行其服务。",
+  "route.testnet.description": "测试网是一个独立的公共网络，币没有价值：介绍其种子节点、区块浏览器、钱包和水龙头，如何加入，以及如何运行其服务。",
   "route.developers.h1": "开发者",
   "route.developers.title": "开发者",
   "route.developers.label": "开发者",

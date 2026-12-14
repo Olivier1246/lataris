@@ -135,7 +135,8 @@ cut off from honest peers from the start is not shown a cheap chain.
 
 The client runs on main as on the testnet; only the network's parameters differ (`LightConfig::new(Network::Main, dir)`):
 the DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com`, dialled on main's own P2P port (47333)
-with main's magic, so a node of another network is never a peer; no fixed seeds; the launch block as the first header
+with main's magic, so a node of another network is never a peer; the seed server's own address on port 47333 as the fixed
+seed; the launch block as the first header
 (hash `83826e4b…de06`, [GENESIS.md](GENESIS.md)); and main's RandomX key schedule ([POW-2]: a key every 4,096 blocks,
 announced 128 ahead, against the testnet's 2,048 and 64), which the header walk (`SeedTracker`) and the proof-of-work
 check follow. **At launch main has no light checkpoint** (`Params::light_checkpoint` is `None`) **and a minimum chain

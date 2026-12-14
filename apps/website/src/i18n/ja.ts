@@ -44,7 +44,7 @@ export const ja: Readonly<Record<string, string>> = {
   "route.testnet.h1": "テストネット",
   "route.testnet.title": "テストネット",
   "route.testnet.label": "テストネット",
-  "route.testnet.description": "テストネット：価値のないコインを持つ独立した公開ネットワーク。そのシード、エクスプローラー、ウォレット、フォーセット、プール、参加方法、各サービスの運用方法。",
+  "route.testnet.description": "テストネット：価値のないコインを持つ独立した公開ネットワーク。そのシード、エクスプローラー、ウォレット、フォーセット、参加方法、各サービスの運用方法。",
   "route.developers.h1": "開発者",
   "route.developers.title": "開発者",
   "route.developers.label": "開発者",

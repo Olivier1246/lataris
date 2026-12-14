@@ -44,7 +44,7 @@ command -v envsubst >/dev/null || die "envsubst is needed (Debian: apt install g
 known_keys=" ACME_CA ACME_EMAIL ADMIN_SOURCES ALERT_DISK_PERCENT ALERT_EMAIL_FROM ALERT_EMAIL_TO
   ALERT_FAUCET_MIN_PAYOUTS ALERT_MIN_PEERS ALERT_NO_BLOCK_MINUTES ALERT_SMTP_HOST ALERT_SMTP_USER
   BACKUP_AGE_RECIPIENT BACKUP_KEEP DOCKER_CADDY_IP DOCKER_PROJECT DOCKER_SECRETS_DIR DOCKER_SUBNET DOMAIN
-  EXPLORER_HOST EXTRA_ADDNODE EXTRA_CADDY FAUCET_ALIAS_HOST FAUCET_AMOUNT FAUCET_HOST FAUCET_HOURLY_BUDGET
+  EDGE_PROXY_CLIENT_HEADER EDGE_PROXY_SOURCES EXPLORER_HOST EXTRA_ADDNODE EXTRA_CADDY FAUCET_ALIAS_HOST FAUCET_AMOUNT FAUCET_HOST FAUCET_HOURLY_BUDGET
   FAUCET_POW_BITS INSTANCE MACHINES MAKER_BITCOIND_SHA256 MAKER_BITCOIND_URL MAKER_ETH_RPC MAKER_HOST
   MAKER_RATE_SATS_PER_LTR MAKER_SWAPLOCK_ADDRESS MAKER_SWAPLOCK_CODE_HASH MAKER_SWAPLOCK_FROM_BLOCK
   MINER_THREADS MONITOR_SOURCES NETWORK OPERATOR_CONTACT OPERATOR_NAME POOL_ADDRESS POOL_FEE_BPS
@@ -153,6 +153,88 @@ monitoring=$(( ${#mon4[@]} + ${#mon6[@]} ))
 # SSH only from these when set; from anywhere (rate-limited) when empty.
 sources ADMIN_SOURCES; adm4=("${src4[@]}"); adm6=("${src6[@]}")
 
+# --- A reverse proxy in front of the web sites (optional; README, "Behind a reverse proxy (optional)"). ----------
+# EDGE_PROXY_SOURCES: the networks the proxy connects from (IPv4 and IPv6, address/length, comma-separated).
+# EDGE_PROXY_CLIENT_HEADER: the request header in which it states the visitor's address (X-Forwarded-For when
+# empty). Both empty, as shipped: nothing of this is rendered, and every file is what it was without them. Set:
+# Caddy believes that header from those networks only (from anywhere else the connection's own address counts)
+# and hands each service that counts visitors one X-Forwarded-For, the address it resolved; the firewall does not
+# limit those networks' new connections to 80 and 443 per source. Native only.
+# bits ADDRESS: the address as 32 or 128 characters 0 and 1; fails when ADDRESS is not a plainly written IPv4
+# (no leading zeros) or IPv6 address (no zone, no embedded IPv4).
+bits() {
+  local a="$1" out="" g n i b left right
+  local -a gs=() ls=() rs=()
+  if [[ "$a" =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]; then
+    for i in 1 2 3 4; do
+      n="${BASH_REMATCH[$i]}"; [ "$n" -le 255 ] || return 1
+      for ((b = 7; b >= 0; b--)); do out+=$(( (n >> b) & 1 )); done
+    done
+  elif [[ "$a" =~ ^[0-9a-fA-F:]+$ && "$a" == *:* ]]; then
+    case "$a" in *::*::* | *:::*) return 1 ;; esac
+    if [[ ( "$a" == :* && "$a" != ::* ) || ( "$a" == *: && "$a" != *:: ) ]]; then return 1; fi
+    if [[ "$a" == *::* ]]; then
+      left="${a%%::*}"; right="${a#*::}"
+      [ -z "$left" ] || IFS=: read -r -a ls <<< "$left"
+      [ -z "$right" ] || IFS=: read -r -a rs <<< "$right"
+      n=$(( 8 - ${#ls[@]} - ${#rs[@]} )); [ "$n" -ge 1 ] || return 1
+      gs=("${ls[@]}"); for ((i = 0; i < n; i++)); do gs+=(0); done; gs+=("${rs[@]}")
+    else
+      IFS=: read -r -a gs <<< "$a"; [ ${#gs[@]} -eq 8 ] || return 1
+    fi
+    for g in "${gs[@]}"; do
+      [[ "$g" =~ ^[0-9a-fA-F]{1,4}$ ]] || return 1
+      n=$((16#$g)); for ((b = 15; b >= 0; b--)); do out+=$(( (n >> b) & 1 )); done
+    done
+  else
+    return 1
+  fi
+  printf '%s' "$out"
+}
+edge4=(); edge6=()
+IFS=',' read -r -a items <<< "$(get EDGE_PROXY_SOURCES)"
+for a in "${items[@]}"; do
+  [ -n "$a" ] || die "EDGE_PROXY_SOURCES has an empty item"
+  len=""; [[ "$a" != */* ]] || len="${a##*/}"
+  b="$(bits "${a%/*}")" || die "EDGE_PROXY_SOURCES: $a is not an IPv4 or IPv6 network (address/length)"
+  if [ -z "$len" ]; then len=${#b}
+  elif ! [[ "$len" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$len" -gt ${#b} ]; then die "EDGE_PROXY_SOURCES: $a: the length is 0 to ${#b}"; fi
+  # A proxy's networks are small; a wide one (a slip, or 0.0.0.0/0) would let most of the internet state any address.
+  min=8; [ ${#b} = 32 ] || min=16
+  [ "$len" -ge "$min" ] || die "EDGE_PROXY_SOURCES: $a is wider than /$min: anyone in it could state any visitor's address"
+  [[ "${b:len}" =~ ^0*$ ]] || die "EDGE_PROXY_SOURCES: $a has bits set past /$len: write the network's first address"
+  if [ ${#b} = 32 ]; then edge4+=("$a"); else edge6+=("$a"); fi
+done
+edge_header="$(get EDGE_PROXY_CLIENT_HEADER)"
+if [ $(( ${#edge4[@]} + ${#edge6[@]} )) -eq 0 ]; then
+  [ -z "$edge_header" ] || die "EDGE_PROXY_CLIENT_HEADER is set but EDGE_PROXY_SOURCES is empty: set both, or neither"
+else
+  edge_header="${edge_header:-X-Forwarded-For}"
+  [[ "$edge_header" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,63}$ ]] || die "EDGE_PROXY_CLIENT_HEADER=$edge_header is not a header name (letters, digits, -)"
+  [ "$target" = native ] || die "EDGE_PROXY_SOURCES: a reverse proxy in front is for the native units only: the Docker variant does not support it (leave it empty)"
+fi
+# One server, both networks: main's Caddyfile (which holds the trust) and main's firewall serve the testnet's sites
+# too, and the testnet's file renders its sites' part. The two files must agree: checked when the other network's
+# file is beside this one under its usual name (site.env, site.testnet.env).
+# file_value FILE KEY: KEY's value in another settings file (its last line, quotes taken off).
+file_value() {
+  local v; v="$(grep -E "^$2=" "$1" | tail -n 1 | tr -d '\r')" || true
+  v="${v#*=}"; if [[ "$v" =~ ^\"(.*)\"$ ]]; then v="${BASH_REMATCH[1]}"; fi
+  printf '%s' "$v"
+}
+sib=""
+if [ "$(get INSTANCE)" = testnet ]; then sib="$(dirname "$env_file")/site.env"
+elif [ "$(get TESTNET_ALONGSIDE)" = yes ]; then sib="$(dirname "$env_file")/site.testnet.env"; fi
+if [ -n "$sib" ] && [ -f "$sib" ] && ! [ "$sib" -ef "$env_file" ] &&
+   { { [ "$(get INSTANCE)" = testnet ] && [ "$(file_value "$sib" NETWORK)" = main ] && [ "$(file_value "$sib" TESTNET_ALONGSIDE)" = yes ]; } ||
+     { [ "$(get TESTNET_ALONGSIDE)" = yes ] && [ "$(file_value "$sib" INSTANCE)" = testnet ]; }; }; then
+  sib_sources="$(file_value "$sib" EDGE_PROXY_SOURCES)" sib_header="$(file_value "$sib" EDGE_PROXY_CLIENT_HEADER)"
+  [ -z "$sib_sources" ] || sib_header="${sib_header:-X-Forwarded-For}"
+  if [ "$sib_sources" != "$(get EDGE_PROXY_SOURCES)" ] || [ "$sib_header" != "$edge_header" ]; then
+    die "EDGE_PROXY_SOURCES and EDGE_PROXY_CLIENT_HEADER differ between $env_file and $sib: both networks' sites are behind main's Caddy and firewall on these machines, so set the same two lines in both files"
+  fi
+fi
+
 # --- Machines and roles. -------------------------------------------------------------------------
 all_roles=(seed1 seed2 seed3 explorer faucet pool website status maker)
 declare -A role_machine=() machine_roles=()
@@ -244,6 +326,40 @@ else
   NFT_SSH_RULES+=$'\t\ttcp dport '"$SSH_PORT"' ct state new jump limit_new'
 fi
 export NFT_MONITOR4 NFT_MONITOR6 NFT_ADMIN4 NFT_ADMIN6 NFT_SSH_RULES
+# A reverse proxy in front (above): Caddy's trust, the line each site's reverse_proxy to a service that counts visitors
+# gets, the firewall's sets and rules. Empty without one: those template lines are then left out whole (render).
+CADDY_TRUST_NOTE="# Caddy is the edge: it trusts no proxy in front of it, so a client's own X-Forwarded-For is replaced
+# by the client's address before it reaches the explorer and the faucet, which count their limits by
+# it. It writes no access log (no \`log\` directive): only errors reach the journal."
+CADDY_EDGE_SERVERS="" EDGE_FORWARDED_FOR="" NFT_EDGE_SETS="" NFT_EDGE_RULES=""
+if [ $(( ${#edge4[@]} + ${#edge6[@]} )) -gt 0 ]; then
+  CADDY_TRUST_NOTE="# A reverse proxy is in front of the sites (EDGE_PROXY_SOURCES). From its networks alone Caddy believes the
+# visitor's address it states in $edge_header (read from the right: the last address not of those networks);
+# from anywhere else the connection's own address counts, whatever headers the request carries. Every
+# reverse_proxy to a service that counts visitors (the explorer, the wallet service, the faucet, the maker) sets
+# X-Forwarded-For to that one address. It writes no access log (no \`log\` directive): only errors reach the journal."
+  CADDY_EDGE_SERVERS=$'\t\t# The reverse proxy in front (EDGE_PROXY_SOURCES, EDGE_PROXY_CLIENT_HEADER): the only peers whose word on\n'
+  CADDY_EDGE_SERVERS+=$'\t\t# the visitor\'s address Caddy takes ({client_ip}); the remote_ip matcher still sees the peer itself.\n'
+  CADDY_EDGE_SERVERS+=$'\t\ttrusted_proxies static '"${edge4[*]}${edge4[*]:+${edge6[*]:+ }}${edge6[*]}"$'\n'
+  CADDY_EDGE_SERVERS+=$'\t\tclient_ip_headers '"$edge_header"$'\n\t\ttrusted_proxies_strict'
+  EDGE_FORWARDED_FOR='header_up X-Forwarded-For {client_ip}'
+  # edge_set NAME TYPE ADDRESS…: an nftables set of the proxy's networks (overlapping ones merged).
+  edge_set() {
+    local name="$1" type="$2"; shift 2
+    printf '\tset %s {\n\t\ttype %s\n' "$name" "$type"
+    [ $# -eq 0 ] || printf '\t\tflags interval\n\t\tauto-merge\n\t\telements = { %s }\n' "$(joined "$@")"
+    printf '\t}'
+  }
+  NFT_EDGE_SETS=$'\t# The networks of the reverse proxy in front of the web sites (EDGE_PROXY_SOURCES).\n'
+  NFT_EDGE_SETS+="$(edge_set edge4 ipv4_addr "${edge4[@]}")"$'\n'"$(edge_set edge6 ipv6_addr "${edge6[@]}")"
+  NFT_EDGE_RULES=$'\t\t# Except from the reverse proxy in front (EDGE_PROXY_SOURCES): its few addresses carry every visitor\'s\n'
+  NFT_EDGE_RULES+=$'\t\t# connections, so they are not limited per source. Only 80 and 443, nothing else.\n'
+  NFT_EDGE_RULES+=$'\t\tip saddr @edge4 tcp dport { 80, 443 } ct state new accept\n'
+  NFT_EDGE_RULES+=$'\t\tip6 saddr @edge6 tcp dport { 80, 443 } ct state new accept\n'
+  NFT_EDGE_RULES+=$'\t\tip saddr @edge4 udp dport 443 ct state new accept\n'
+  NFT_EDGE_RULES+=$'\t\tip6 saddr @edge6 udp dport 443 ct state new accept'
+fi
+export CADDY_TRUST_NOTE CADDY_EDGE_SERVERS EDGE_FORWARDED_FOR NFT_EDGE_SETS NFT_EDGE_RULES
 
 # The variables templates may use (envsubst replaces these and nothing else).
 VARS=(MACHINE MACHINE_ROLES MACHINE_HOST DOMAIN NETWORK WEBSITE_HOST WWW_HOST EXPLORER_HOST WALLET_HOST
@@ -259,16 +375,21 @@ VARS=(MACHINE MACHINE_ROLES MACHINE_HOST DOMAIN NETWORK WEBSITE_HOST WWW_HOST EX
       NFT_ROLE_RULES NFT_FORWARD_POLICY FAUCET_ALIASES SEED_REDIR MAKER_PORT MAKER_UPSTREAM MAKER_HOST MAKER_CONFIG_ETH
       MAKER_NAME MAKER_RATE MAKER_LISTEN MAKER_DATA MAKER_PASSPHRASE_FILE MAKER_BITCOIND_RPC MAKER_BITCOIND_CRED
       MAKER_NODE MAKER_NODE_CRED
-      NFT_FORWARD_NOTE NODE_P2P_SETTINGS NODE_ADDNODE PROBE_TARGETS PROM_REMOTE_JOBS AM_OPERATOR_CONFIG)
+      NFT_FORWARD_NOTE NODE_P2P_SETTINGS NODE_ADDNODE PROBE_TARGETS PROM_REMOTE_JOBS AM_OPERATOR_CONFIG
+      CADDY_TRUST_NOTE CADDY_EDGE_SERVERS EDGE_FORWARDED_FOR NFT_EDGE_SETS NFT_EDGE_RULES)
 # shellcheck disable=SC2016 # envsubst's list of names: "${NAME}" literally
 shell_format="$(printf '${%s} ' "${VARS[@]}")"
+# Optional lines: a template line that is nothing but one of these (and indentation) is left out whole when the
+# variable is empty, so a part that is not used renders no trace, not even an empty line.
+optional_lines=(CADDY_EDGE_SERVERS EDGE_FORWARDED_FOR NFT_EDGE_SETS NFT_EDGE_RULES)
 
 # render TEMPLATE DEST: fill in TEMPLATE, refusing a ${NAME} the list above does not know.
 render() {
-  local src="$templates/$1" dest="$2"
+  local src="$templates/$1" dest="$2" v drop=(-e '')
   [ -f "$src" ] || die "no template $src"
   mkdir -p "$(dirname "$dest")"
-  envsubst "$shell_format" < "$src" > "$dest"
+  for v in "${optional_lines[@]}"; do [ -n "${!v}" ] || drop+=(-e "/^[[:space:]]*\\\${$v}\$/d"); done
+  sed "${drop[@]}" "$src" | envsubst "$shell_format" > "$dest"
   # The network's own names (below, xf): a testnet instance's comments and paths name its own units and directories.
   xf < "$dest" > "$dest.xf" && mv "$dest.xf" "$dest"
   if grep -nE '\$\{[A-Z_][A-Z0-9_]*\}' "$dest" >&2; then die "$1: a variable above is not in render.sh's list"; fi

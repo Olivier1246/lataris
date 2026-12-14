@@ -877,8 +877,8 @@ checked before allocation ([SER-4]).
   `--dnsseed <host[:port]>` (repeatable) replaces the network's DNS seeds; `--noseeds` turns both lists off.
   Main and the devnet (the public testnet) have the same three DNS seeds, `seed1.lataris.com`,
   `seed2.lataris.com` and `seed3.lataris.com`: each seed server runs a node of both networks, and a node
-  dials an answer on its own network's default port. Neither has fixed seeds yet; a release adds them from
-  the seed servers' addresses (`contrib/deploy/fixed-seeds.sh --network main|testnet`). Regtest has none.
+  dials an answer on its own network's default port. Each has the seed server's own address as a fixed seed, on its own network's port, from
+  `contrib/deploy/fixed-seeds.sh --network main|testnet`; a release carries the current ones. Regtest has none.
 - **[P2P-24]** Rebroadcast of a node's own transactions. A transaction submitted through the node's RPC
   (`sendrawtransaction`, which wallets use) joins the node's **unbroadcast set**. At random intervals of **5 to
   15 minutes** the node announces every transaction in the set again to each transaction-relaying peer. A

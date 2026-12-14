@@ -179,8 +179,8 @@ AppImage has no dependency list. At build time `verify-bundle.mjs` checks that t
 for nothing beyond that list (above). A release of another commit gives other hashes; its `SHA256SUMS` lists them.
 - **Signatures.** Neither file is signed on its own (no Debian repository signature, no AppImage
   signature). Both are listed in the release's `SHA256SUMS`, which maintainers sign with SSH keys
-  (`release.sh --sign`; check with `release.sh --verify`, docs/RELEASE.md). Until `contrib/release-signers`
-  lists the maintainers' keys, no release is signed.
+  (`release.sh --sign`; check with `release.sh --verify`, docs/RELEASE.md). A release counts as signed
+  once two maintainers have signed it with the keys `contrib/release-signers` lists.
 - **Linux x86-64 only** in this pipeline. macOS and Windows installers are built by the release workflow
   (`.github/workflows/release-desktop.yml`) on those systems' runners, outside this pipeline and its reproducibility check (see "Building on macOS
   and Windows").

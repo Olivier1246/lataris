@@ -1421,6 +1421,12 @@ details[open] > summary {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+/* Three doors (no Android release): three columns, not four with one empty. */
+@media (min-width: 80rem) {
+  .lockers.lockers-three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .lockers > .section.locker {
   margin-top: 0;
   display: flex;
@@ -1530,6 +1536,11 @@ details[open] > summary {
 @media (min-width: 80rem) {
   .firstrun {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 80rem) {
+  .firstrun.firstrun-three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 .firstrun-os {

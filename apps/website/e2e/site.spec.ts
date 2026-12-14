@@ -7,7 +7,7 @@ import { DESKTOP_REQUIREMENTS, HASH_RATES, MAIN_GENESIS, TESTNET, WORST_CASE } f
 import { formatCoins, formatDate, formatNumber } from "@ltr/ui-kit";
 import { MAIN, totalSupply } from "../src/monetary";
 import { net } from "../src/networks";
-import { COMMUNITY_URL, WEB_WALLET_URL } from "../src/links";
+import { COMMUNITY_URL, TESTNET_SERVICES, WEB_WALLET_URL } from "../src/links";
 import { downloadUrl } from "../src/release";
 import { VISITORS, visitAs } from "./visitor";
 
@@ -316,11 +316,14 @@ test("the testnet page: the warning first, the public services, the parameters a
   const warnBox = await warning.boundingBox();
   const joinBox = await join.boundingBox();
   expect(warnBox && joinBox && warnBox.y < joinBox.y).toBe(true);
-  // The public services: the seeds, the explorer and the wallet of the testnet (hosts of their own), the faucet and the pool.
+  // The public services: the seeds, the explorer and the wallet of the testnet (hosts of their own), the faucet and,
+  // while one runs (TESTNET_POOL_RUNS in src/links.ts), the pool.
   const services = main.locator('dl[aria-label="The testnet’s public services"]');
-  for (const s of ["seed1.lataris.com", "testnet-explorer.lataris.com", "testnet-wallet.lataris.com", "faucet.lataris.com", "pool.lataris.com"]) {
+  for (const s of ["seed1.lataris.com", "testnet-explorer.lataris.com", "testnet-wallet.lataris.com", "faucet.lataris.com"]) {
     await expect(services).toContainText(s);
   }
+  if (TESTNET_SERVICES.pool) await expect(services).toContainText(TESTNET_SERVICES.pool.host);
+  else await expect(main).not.toContainText("pool.lataris.com");
   await expect(services.getByRole("link", { name: "testnet-explorer.lataris.com" })).toHaveAttribute("href", "https://testnet-explorer.lataris.com/");
   await expect(services.getByRole("link", { name: "testnet-wallet.lataris.com" })).toHaveAttribute("href", "https://testnet-wallet.lataris.com");
   await expect(services.getByRole("link", { name: "faucet.lataris.com" })).toHaveAttribute("href", "https://faucet.lataris.com/");

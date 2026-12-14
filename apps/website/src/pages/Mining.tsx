@@ -35,6 +35,11 @@ export function MiningPage() {
   const freeDays = Math.round(daysFor(MAIN.launchFreeBlocks));
   const launchDays = Math.round(daysFor(MAIN.launchUntil));
   const maturityHours = hoursFor(MAIN.coinbaseMaturity);
+  // The testnet's pool, while one runs (TESTNET_POOL_RUNS in links.ts): its command line, and its address below.
+  const pool = TESTNET_SERVICES.pool;
+  const poolCommand = pool
+    ? `\ntarget/release/ltr-miner --network testnet --pool ${pool.host}:${pool.port} --user ${x.t("mining.cli.your_address", { hrp: testHrp })} --worker rig1`
+    : "";
   return (
     <Page path="/mining" aside={<RatesDrawing rates={HASH_RATES} />} lede={x.t("mining.lede")}>
       <Section id="randomx" title={x.t("mining.randomx.title")}>
@@ -50,8 +55,7 @@ export function MiningPage() {
           <li>{x.rich("mining.software.desktop")}</li>
         </ul>
         <Block wide>{`target/release/ltr-miner --address ${address} --threads 6        # ${x.t("mining.cli.solo")}
-target/release/ltr-miner --bench 20                         # ${x.t("mining.cli.bench")}
-target/release/ltr-miner --network testnet --pool ${TESTNET_SERVICES.pool.host}:${TESTNET_SERVICES.pool.port} --user ${x.t("mining.cli.your_address", { hrp: testHrp })} --worker rig1`}</Block>
+target/release/ltr-miner --bench 20                         # ${x.t("mining.cli.bench")}${poolCommand}`}</Block>
       </Section>
 
       <Section id="hash-rates" title={x.t("mining.rates.title")}>
@@ -70,7 +74,7 @@ target/release/ltr-miner --network testnet --pool ${TESTNET_SERVICES.pool.host}:
 
       <Section id="pool" title={x.t("mining.pool.title")}>
         <p>{x.t("mining.pool.p1")}</p>
-        <p>{x.rich("mining.pool.p2", { host: TESTNET_SERVICES.pool.host, port: TESTNET_SERVICES.pool.port })}</p>
+        {pool && <p>{x.rich("mining.pool.p2", { host: pool.host, port: pool.port })}</p>}
         <ul>
           <li>{x.rich("mining.pool.pplns")}</li>
           <li>{x.rich("mining.pool.operator")}</li>

@@ -24,8 +24,8 @@ trying the software, not for keeping anything.
   resolve it adds nothing, and a new node needs a peer by hand (`--addnode`). The seeds take up to 200
   connections each; more capacity comes from relays anyone can run (contrib/deploy/README.md, "Run a
   listening node") and from the desktop app's opt-in "accept incoming connections". Fixed seeds, addresses
-  compiled into the node, are filled from the servers' addresses before the first public release
-  (`contrib/deploy/fixed-seeds.sh`).
+  compiled into the node, are the seed server's address on the network's P2P port, tried when a minute passes
+  without an outbound connection (`contrib/deploy/fixed-seeds.sh`).
   Main looks up the same three names and dials them on its own port, 47333 ([P2P-23]).
 - **Public faucet, explorer and web wallet.** The deploy kit (`contrib/deploy`, contrib/deploy/README.md) runs
   the explorer at testnet-explorer.lataris.com, the faucet at faucet.lataris.com (also testnet-faucet.lataris.com), the web

@@ -92,7 +92,7 @@ contrib/deploy/provision.sh --rendered out-main/seed1 --release R       # on the
 contrib/deploy/provision.sh --rendered out-testnet/seed1 --release R    # then the testnet beside it
 ```
 
-**Nothing on the server mines.** Some hosts forbid cryptocurrency mining on their servers (OVHcloud's terms do). With
+**Nothing on the server mines.** Some hosts forbid cryptocurrency mining on their servers. With
 `MINER_THREADS=0` the faucet's miner is off, and blocks are mined on your own computer, which runs a node of its own that
 finds the server by the seed names:
 ```sh
@@ -118,7 +118,8 @@ little for the rest: choose 12 GB if the seeds may draw such floods. Disk: both 
 at most 800,000 weight units, so they grow by at most about 1.2 GB a day on main (a block a minute) and 2.3 GB on the
 testnet (one every 30 seconds) if every block were full, and by a few MB a day with a new network's nearly empty
 blocks; each explorer's index follows its chain. The signet node's chain with its two indexes is a few GB (not measured
-here). The rest is small: Prometheus' 60 days, the journal's 1 GiB, four encrypted backups of each kind.
+here). The signet node's own memory and disk use were not measured in the rehearsal. The rest is small:
+Prometheus' 60 days, the journal's 1 GiB, four encrypted backups of each kind.
 `DiskAlmostFull` (`ALERT_DISK_PERCENT`) warns before the disk fills.
 
 **What one server gives up.**
@@ -205,6 +206,7 @@ Two files, one per network (`contrib/deploy/site.env` is main's, `contrib/deploy
 | `MAKER_RATE_SATS_PER_LTR` | testnet | the demo's fixed rate |
 | `OPERATOR_CONTACT`, `ADMIN_SOURCES`, `ALERT_EMAIL_*` | both, optional | a contact shown on the services; SSH only from these addresses; alert mail |
 | `DOMAIN`, `*_HOST`, `WALLET_HOST`, `FAUCET_ALIAS_HOST` | both | every host name; the defaults are the DNS table above |
+| `EDGE_PROXY_SOURCES`, `EDGE_PROXY_CLIENT_HEADER` | both, optional (the same in both on one server) | an HTTP reverse proxy in front of the web sites: its networks and the header with the visitor's address ("Behind a reverse proxy (optional)") |
 
 Main's file has `NETWORK=main`, no `FAUCET_HOST` and no maker settings; the testnet's has `NETWORK=devnet`. Edit both;
 `contrib/deploy/check.sh` renders the shipped files with stand-ins for the required values.
@@ -218,7 +220,7 @@ Fill them **before the release is built**: the servers exist (step 1) and the DN
 contrib/deploy/fixed-seeds.sh --network main --env contrib/deploy/site.env       # the match arm for Network::Main
 contrib/deploy/fixed-seeds.sh --network testnet --env contrib/deploy/site.testnet.env
 ```
-Paste both arms into `fixed_seeds` in `crates/ltr-p2p/src/seeds.rs` and commit; the release (step 6) ships them.
+Paste both arms into `fixed_seed_entries` in `crates/ltr-p2p/src/seeds.rs` and commit; the release (step 6) ships them.
 Compiled-in addresses cannot move without a release, so give the seeds addresses they keep (a reserved IP), and run
 this again, with a new release, if a seed moves. DNSSEC on the domain ("Accounts and DNS") protects the names.
 Check: `cargo test -p ltr-p2p seeds` passes (each entry is a public address on the network's P2P port); after step 7, a
@@ -364,6 +366,68 @@ after each step" above are the live ones; "Monitoring and alerts" says what Prom
 - **One network only**: render only that file. The Docker variant (below) is one network per server.
 - **Main alone before the testnet**: `TESTNET_ALONGSIDE=no` in `site.env` (the default); set it to `yes` and
   provision main again when the testnet joins.
+
+### Behind a reverse proxy (optional)
+The web sites may sit behind an HTTP reverse proxy (a filtering CDN): its addresses in the sites' DNS records, the
+server behind it. Native only: `render.sh` refuses the settings with `--target docker`.
+
+**Which names.** Behind the proxy: the HTTP-only names, that is the website and `www`, `status`, both explorers, both
+web wallets, `faucet` and `testnet-faucet`, and `testnet-maker`. Not behind it: the three seed names, which carry the
+P2P ports (47333, 47433) and are compiled into the release, and `pool` and `testnet-pool`, which carry the miners'
+TCP ports (47350, 47450). Their records keep the server's own address, so that address stays public: the proxy
+protects the web sites, not the server. What reaches the server directly still meets its firewall and Caddy as before.
+
+**The settings.** In both files (on one server main's Caddy and firewall serve both networks' sites, and the
+testnet's file renders its own sites' part; `render.sh` refuses two files beside each other that disagree):
+```sh
+EDGE_PROXY_SOURCES=<the proxy's IPv4 and IPv6 networks, as its operator publishes them, comma-separated>
+EDGE_PROXY_CLIENT_HEADER=<the header in which it states the visitor's address; empty: X-Forwarded-For>
+```
+Render both, then provision main and then the testnet (step 7). With them set:
+- **Caddy** trusts those networks, and no other address, for the visitor's address (`servers { trusted_proxies static
+  …; client_ip_headers …; trusted_proxies_strict }`: the header is read from the right, the last address not of the
+  proxy's networks). Every site that passes requests to a service that counts visitors (the explorer, the wallet
+  service, the faucet, the maker) hands it one `X-Forwarded-For`, that address, whatever the request carried; from
+  any other source it is the connection's own address, so a visitor who connects to the server directly cannot state
+  another. The services still believe the header from Caddy (loopback) only. Caddy writes no access log.
+- **The firewall** accepts new connections to 80 and 443 (TCP, and UDP 443) from those networks without the
+  per-source limit, which would otherwise throttle the proxy's few addresses. Every other source, and every other
+  port, keeps its limits.
+
+Use a header the proxy sets itself and never passes on from a visitor. The networks are trusted, not your account
+with the proxy: whatever the proxy lets anyone send to your server arrives from them. When the proxy publishes a new
+list, change the setting and provision again; until then its new addresses are limited per source and their visitors
+are counted as the proxy.
+
+**At the proxy:**
+- **Nothing rewrites pages or scripts**: no minifying, injected scripts or analytics, rewritten links or e-mail
+  addresses, or images changed in place. The browser wallet checks its own files against the release's signed hashes
+  and allows no script but its own; a rewritten file is refused.
+- **No browser challenges or bot checks** on the explorers, the wallets, the faucet, the maker and `status`: the
+  wallets, the miners and the status probe (it runs on the server and fetches the public names, as
+  `lataris-status-probe`) are not browsers, and the website's pages read `status.json` and `/api/stats` in the
+  background, where no challenge can be answered.
+- **HTTPS to the server, with its certificate verified** (Caddy's certificates are real ones for every name).
+- **Certificates keep renewing through the proxy.** Caddy obtains and renews its certificates itself, with ACME
+  HTTP-01 or TLS-ALPN-01 (its defaults; the kit sets no other). TLS-ALPN-01 cannot pass a proxy that ends TLS, so
+  renewals use HTTP-01: the certificate authority's requests for `/.well-known/acme-challenge/…` must reach Caddy,
+  neither answered, cached nor challenged by the proxy. Caddy answers them on port 80 and on 443 alike, and Let's
+  Encrypt (Caddy's first choice) follows a redirect from HTTP to HTTPS, so a proxy that redirects HTTP to HTTPS
+  itself is fine as long as it passes the HTTPS request on. Turn the proxy on after Caddy has its first certificates
+  (DNS straight to the server at the first provisioning), and watch the first renewal (`journalctl -u caddy | grep -i
+  certificate`).
+- **The CAA records** (step 2) allow only the kit's certificate authorities: add the ones that issue the proxy's own
+  certificates for your names, or it cannot get them.
+- **Caching follows the server's headers** (`Cache-Control`: `/assets/` immutable, pages and release files
+  `no-cache`, the APIs `no-store`), with no rule that caches everything; purge the proxy's cache at each release.
+- **The explorer's live events pass through uncached and unbuffered**: `/api/events` is a server-sent event stream
+  with a keep-alive every 15 seconds, so the proxy's idle timeout must be longer than that. Over HTTP/1.1 between
+  the proxy and the server, Caddy ends a stream after 60 seconds and the page reopens it ("Rate limits").
+- **Request bodies of up to 820 KB** on the web wallets' broadcast path (one transaction); the others take 64 KB at
+  most.
+
+HTTP/3 needs nothing: visitors' QUIC ends at the proxy, and UDP 443 on the server stays open, limited per source,
+for anyone who connects directly.
 
 ## What the operator provides
 Nothing below can be done from the repository; each item blocks the step named.
@@ -579,7 +643,8 @@ services keep about visitors. The visitor's address is looked up and dropped: no
 The explorer runs as its own user, `lataris-explorer`, with its index in `/var/lib/lataris-explorer`: it
 cannot read the node's data, settings or any other credential, and its RPC user has the role `read`. It
 counts its API rate limit per visitor (20 requests a second, bursts of 100): Caddy replaces any
-`X-Forwarded-For` a client sends with the client's address, and the explorer believes that header from
+`X-Forwarded-For` a client sends with the client's address (behind a reverse proxy, the address Caddy
+resolved: "Behind a reverse proxy (optional)"), and the explorer believes that header from
 Caddy only (`explorer.env`: `LTR_EXPLORER_REAL_IP_HEADER`, `LTR_EXPLORER_TRUSTED_PROXIES`). The website's
 pages may read `/api/stats` and `/api/region` (`LTR_EXPLORER_CORS_ORIGIN`). docs/EXPLORER.md has the rest.
 

@@ -44,7 +44,7 @@ export const tr: Readonly<Record<string, string>> = {
   "route.testnet.h1": "Test ağı",
   "route.testnet.title": "Test ağı",
   "route.testnet.label": "Test ağı",
-  "route.testnet.description": "Test ağı, değeri olmayan coinlere sahip ayrı bir herkese açık ağdır: seed’leri, gezgini, cüzdanı, faucet’i ve havuzu; nasıl katılacağınız ve hizmetlerini nasıl çalıştıracağınız.",
+  "route.testnet.description": "Test ağı, değeri olmayan coinlere sahip ayrı bir herkese açık ağdır: seed’leri, gezgini, cüzdanı ve faucet’i; nasıl katılacağınız ve hizmetlerini nasıl çalıştıracağınız.",
   "route.developers.h1": "Geliştiriciler",
   "route.developers.title": "Geliştiriciler",
   "route.developers.label": "Geliştiriciler",

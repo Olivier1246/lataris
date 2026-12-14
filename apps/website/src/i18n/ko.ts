@@ -44,7 +44,7 @@ export const ko: Readonly<Record<string, string>> = {
   "route.testnet.h1": "테스트넷",
   "route.testnet.title": "테스트넷",
   "route.testnet.label": "테스트넷",
-  "route.testnet.description": "테스트넷은 가치가 없는 코인을 사용하는 별도의 공개 네트워크입니다. 시드, 탐색기, 지갑, 파우셋, 풀, 참여 방법과 서비스를 운영하는 방법을 안내합니다.",
+  "route.testnet.description": "테스트넷은 가치가 없는 코인을 사용하는 별도의 공개 네트워크입니다. 시드, 탐색기, 지갑, 파우셋, 참여 방법과 서비스를 운영하는 방법을 안내합니다.",
   "route.developers.h1": "개발자",
   "route.developers.title": "개발자",
   "route.developers.label": "개발자",

@@ -44,7 +44,7 @@ export const de: Readonly<Record<string, string>> = {
   "route.testnet.h1": "Testnetz",
   "route.testnet.title": "Testnetz",
   "route.testnet.label": "Testnetz",
-  "route.testnet.description": "Testnetz, ein separates öffentliches Netzwerk mit Coins ohne Wert: seine Seeds, der Explorer, die Wallet, der Faucet und der Pool, wie Sie beitreten und wie Sie seine Dienste betreiben.",
+  "route.testnet.description": "Testnetz, ein separates öffentliches Netzwerk mit Coins ohne Wert: seine Seeds, der Explorer, die Wallet und der Faucet, wie Sie beitreten und wie Sie seine Dienste betreiben.",
   "route.developers.h1": "Entwickler",
   "route.developers.title": "Entwickler",
   "route.developers.label": "Entwickler",

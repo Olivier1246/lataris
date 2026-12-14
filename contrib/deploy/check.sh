@@ -10,7 +10,8 @@
 #   docker compose config (every machine, and the staging rehearsal), shellcheck, the status probe's tests;
 # and the kit's own guarantees:
 #   the firewall counts IPv6 sources per /64 and rate-limits QUIC (UDP 443) like TCP 443; ADMIN_SOURCES
-#   limits SSH; the sshd drop-in's settings win over later files; the authorized-key and session guards
+#   limits SSH; a reverse proxy in front (EDGE_PROXY_SOURCES) trusted by Caddy and spared the per-source limit on
+#   80/443 only when set, its values checked; the sshd drop-in's settings win over later files; the authorized-key and session guards
 #   (ssh-guard.sh) refuse what would lock the operator out; each service's RPC credential
 #   (rpc-credentials.sh: files, modes, the HMAC, the node's settings, keeping and rotating) and each unit
 #   using its own; the explorer's own user; the Docker variant's secrets (docker-secrets.sh: modes and
@@ -1825,6 +1826,111 @@ check "fixed-seeds.sh lists an address once when several seed names share it (on
   printf 'SEED1_HOST=localhost\nSEED2_HOST=localhost\nSEED3_HOST=localhost\n' > '$work/seeds.env'
   out=\"\$('$kit/fixed-seeds.sh' --network main --env '$work/seeds.env')\" || exit 1
   [ \"\$(grep -c '\"127.0.0.1:47333\"' <<< \"\$out\")\" = 1 ] && grep -q 'listed above' <<< \"\$out\""
+
+# --- A reverse proxy in front of the web sites (README, "Behind a reverse proxy (optional)"). --------------------------
+# Unset, as shipped: no trust in Caddy, no X-Forwarded-For line, no proxy set or rule in the firewall. Set (the one
+# server, both files alike): the Caddyfile with the testnet's sites validates, Caddy trusts exactly the ranges and reads
+# the header from the right, every reverse_proxy to the explorer, the faucet and the maker hands on {client_ip} as the one
+# X-Forwarded-For, and the firewall accepts the ranges on 80 and 443 only, before the per-source limit; bad values refused.
+edge_unset() {
+  local f
+  for f in "$work"/native/*/etc/caddy/Caddyfile "$work"/main-native/*/etc/caddy/Caddyfile "$work"/one-main/*/etc/caddy/Caddyfile \
+           "$work"/one-testnet/*/etc/caddy/conf.d/*.caddy "$work"/inst/*/etc/caddy/conf.d/*.caddy "$work"/docker/*/etc/caddy/Caddyfile; do
+    ! grep -nE 'trusted_proxies|client_ip_headers|client_ip|EDGE_PROXY' "$f" || { echo "$f: proxy trust without EDGE_PROXY_SOURCES"; return 1; }
+    grep -qF "# Caddy is the edge: it trusts no proxy in front of it" "$f" || [[ "$f" == *.caddy ]] || { echo "$f: the header lost its note"; return 1; }
+  done
+  for f in "$work"/native/*/etc/nftables.conf "$work"/main-native/*/etc/nftables.conf "$work"/one-main/*/etc/nftables.conf; do
+    ! grep -nE 'edge[46]' "$f" || { echo "$f: a proxy set without EDGE_PROXY_SOURCES"; return 1; }
+  done
+}
+check "reverse proxy unset: no trust in Caddy, no X-Forwarded-For line, the firewall's limits for every source" edge_unset
+mkdir -p "$work/edge" "$work/edge-mismatch"
+edge_lines='EDGE_PROXY_SOURCES=198.51.100.0/24,203.0.113.0/25,2001:db8::/32\nEDGE_PROXY_CLIENT_HEADER=True-Client-IP\n'
+{ cat "$work/one-main.env"; printf '%b' "$edge_lines"; } > "$work/edge/site.env"
+{ cat "$work/one-testnet.env"; printf '%b' "$edge_lines"; } > "$work/edge/site.testnet.env"
+check "render (one server behind a reverse proxy: main)" "$kit/render.sh" --env "$work/edge/site.env" --out "$work/edge/main"
+check "render (one server behind a reverse proxy: the testnet)" "$kit/render.sh" --env "$work/edge/site.testnet.env" --out "$work/edge/testnet"
+edge_set() {
+  local cf="$work/edge/main/seed1/etc/caddy/Caddyfile" tn="$work/edge/testnet/seed1/etc/caddy/conf.d/lataris-testnet.caddy"
+  local nf="$work/edge/main/seed1/etc/nftables.conf"
+  if ! { [ "$(grep -c 'trusted_proxies static' "$cf")" = 1 ] &&
+          grep -qx "$(printf '\t\ttrusted_proxies static 198.51.100.0/24 203.0.113.0/25 2001:db8::/32')" "$cf" &&
+          grep -qx "$(printf '\t\tclient_ip_headers True-Client-IP')" "$cf" && grep -qx "$(printf '\t\ttrusted_proxies_strict')" "$cf"; }; then
+    echo "Caddy does not trust exactly the ranges, by True-Client-IP, read from the right"; return 1
+  fi
+  ! grep -q 'trusted_proxies' "$tn" || { echo "the testnet's sites carry global options"; return 1; }
+  # Every reverse_proxy to a service that counts visitors (main: the explorer's and the web wallet's four; the testnet:
+  # those, the faucet's and the maker's) sets the one X-Forwarded-For; the others (pool page, metrics) do not need it.
+  python3 -I - "$cf" 47335 4 "$tn" 47435,47437,47455 6 <<'PY' || return 1
+import re, sys
+args = sys.argv[1:]
+for path, ports, want in zip(args[0::3], args[1::3], args[2::3]):
+    text = open(path).read()
+    blocks = re.findall(r"reverse_proxy 127\.0\.0\.1:(\d+) \{\n(.*?)\n\t*\}", text, re.S)
+    counted = [b for p, b in blocks if p in ports.split(",")]
+    if len(counted) != int(want):
+        sys.exit("%s: %d reverse_proxy blocks to the visitor-counting services, not %s" % (path, len(counted), want))
+    for body in counted:
+        if body.splitlines()[0].strip() != "header_up X-Forwarded-For {client_ip}":
+            sys.exit("%s: a reverse_proxy to a visitor-counting service without the one X-Forwarded-For" % path)
+    if text.count("header_up X-Forwarded-For {client_ip}") != int(want):
+        sys.exit("%s: X-Forwarded-For set elsewhere too" % path)
+print("ok")
+PY
+  if ! { grep -q 'elements = { 198.51.100.0/24, 203.0.113.0/25 }' "$nf" && grep -q 'elements = { 2001:db8::/32 }' "$nf"; }; then
+    echo "the ranges are not in the firewall's sets"; return 1
+  fi
+  # The proxy's accepts come before the per-source limit, cover 80 and 443 (TCP) and 443 (UDP) only, and are the only rules
+  # that name its sets.
+  python3 -I - "$nf" <<'PY' || return 1
+import sys
+lines = [l.strip() for l in open(sys.argv[1])]
+want = ["ip saddr @edge4 tcp dport { 80, 443 } ct state new accept", "ip6 saddr @edge6 tcp dport { 80, 443 } ct state new accept",
+        "ip saddr @edge4 udp dport 443 ct state new accept", "ip6 saddr @edge6 udp dport 443 ct state new accept"]
+uses = [l for l in lines if "@edge" in l]
+if uses != want:
+    sys.exit("the proxy's rules are not exactly the four on 80/443: %r" % uses)
+limit = lines.index("tcp dport { 80, 443 } ct state new jump limit_web")
+if max(lines.index(w) for w in want) > limit or "udp dport 443 ct state new jump limit_web" not in lines:
+    sys.exit("the proxy's accepts do not come before the per-source limit, or the limit is gone")
+print("ok")
+PY
+  firewall_rules "$nf" no
+}
+check "reverse proxy set: Caddy trusts exactly the ranges, each visitor-counting service gets {client_ip}, the firewall exempts the ranges on 80/443 only" \
+  edge_set
+check "nft -c edge/main/seed1 (reverse proxy set)" unshare -rn nft -c -f "$work/edge/main/seed1/etc/nftables.conf"
+check "render and nft -c: a reverse proxy with IPv4 ranges only" bash -c "
+  { cat '$work/one-main.env'; echo EDGE_PROXY_SOURCES=198.51.100.0/24; } > '$work/edge4.env'
+  '$kit/render.sh' --env '$work/edge4.env' --out '$work/edge4' >/dev/null && grep -qx \"\$(printf '\t\tclient_ip_headers X-Forwarded-For')\" '$work/edge4/seed1/etc/caddy/Caddyfile' &&
+  unshare -rn nft -c -f '$work/edge4/seed1/etc/nftables.conf'"
+check "caddy validate: one server behind a reverse proxy (main's sites with the testnet's in conf.d)" bash -c "
+  d='$work/confd-edge'; rm -rf \"\$d\"; mkdir -p \"\$d/conf.d\"
+  cp '$work/edge/testnet/seed1/etc/caddy/conf.d/lataris-testnet.caddy' \"\$d/conf.d/\"; chmod -R a+rX \"\$d\"
+  docker run --rm -e 'LTR_METRICS_HASH=$hash' -v '$work/edge/main/seed1/etc/caddy/Caddyfile:/etc/caddy/Caddyfile:ro' -v \"\$d/conf.d:/etc/caddy/conf.d:ro\" \
+    '$caddy_img' caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
+# edge_refused NAME EXTRA [ARGS…]: render.sh refuses the one-server main file with the lines EXTRA added, naming the setting.
+edge_refused() { local name="$1" extra="$2"; shift 2
+  check "render refuses $name" bash -c "{ cat '$work/one-main.env'; printf '%b' '$extra'; } > '$work/ref-edge.env'
+    ! '$kit/render.sh' --env '$work/ref-edge.env' --out '$work/x' $* 2> '$work/ref-edge.err' && grep -q EDGE_PROXY '$work/ref-edge.err'"; }
+edge_refused "a proxy header without ranges" 'EDGE_PROXY_CLIENT_HEADER=True-Client-IP\n'
+edge_refused "the whole IPv4 internet as the proxy" 'EDGE_PROXY_SOURCES=0.0.0.0/0\n'
+edge_refused "the whole IPv6 internet as the proxy" 'EDGE_PROXY_SOURCES=198.51.100.0/24,::/0\n'
+edge_refused "a proxy range with host bits" 'EDGE_PROXY_SOURCES=198.51.100.1/24\n'
+edge_refused "an IPv6 proxy range with host bits" 'EDGE_PROXY_SOURCES=2001:db8::1/32\n'
+edge_refused "a proxy range that is no network" 'EDGE_PROXY_SOURCES=198.51.100.0/24,proxy.example\n'
+edge_refused "an IPv4 octet over 255" 'EDGE_PROXY_SOURCES=198.51.300.0/24\n'
+edge_refused "an IPv6 range with two ::" 'EDGE_PROXY_SOURCES=2001::db8::/32\n'
+edge_refused "a length past the address" 'EDGE_PROXY_SOURCES=198.51.100.0/33\n'
+edge_refused "a proxy header that is no header name" 'EDGE_PROXY_SOURCES=198.51.100.0/24\nEDGE_PROXY_CLIENT_HEADER=X Real IP\n'
+check "render refuses a reverse proxy in the Docker variant" bash -c "{ cat '$work/site-docker.env'; echo EDGE_PROXY_SOURCES=198.51.100.0/24; } > '$work/ref-edge.env'
+  ! '$kit/render.sh' --env '$work/ref-edge.env' --out '$work/x' --target docker 2> '$work/ref-edge.err' && grep -q 'Docker variant does not support' '$work/ref-edge.err'"
+check "render refuses one server whose two files disagree on the reverse proxy (either file)" bash -c "
+  cp '$work/edge/site.env' '$work/edge-mismatch/site.env'; cp '$work/one-testnet.env' '$work/edge-mismatch/site.testnet.env'
+  ! '$kit/render.sh' --env '$work/edge-mismatch/site.env' --out '$work/x' 2>/dev/null &&
+  ! '$kit/render.sh' --env '$work/edge-mismatch/site.testnet.env' --out '$work/x' 2>/dev/null &&
+  cp '$work/edge/site.testnet.env' '$work/edge-mismatch/site.testnet.env' && sed -i 's/^EDGE_PROXY_CLIENT_HEADER=.*/EDGE_PROXY_CLIENT_HEADER=X-Forwarded-For/' '$work/edge-mismatch/site.testnet.env' &&
+  ! '$kit/render.sh' --env '$work/edge-mismatch/site.env' --out '$work/x' 2>/dev/null"
 # systemd-sysusers refuses the whole file for one bad line (a ':' in a description, for one), and provision.sh creates
 # every service's user with it: each rendered file must load.
 check "every rendered sysusers file loads with systemd-sysusers" bash -c "

@@ -26,6 +26,12 @@ export const SHA256SUMS_FILE = "SHA256SUMS";
 /** The oldest macOS the app runs on, from the macOS bundle configuration ("11.0" is macOS 11). */
 export const MACOS_MINIMUM: string = tauriMacos.bundle.macOS.minimumSystemVersion.replace(/\.0$/, "");
 
+/** Whether this release holds the Android files (release-android.yml's two APKs and SHA256SUMS.android). The
+ * Download page offers Android only while it is true: no door, no check command, no first-run steps, and an
+ * Android visitor is sent to the wallet in the browser like any other phone. Set it to true in the commit of the
+ * first release that has the APKs (docs/RELEASE.md, "Android"); nothing else changes. */
+export const ANDROID_RELEASED: boolean = false;
+
 /** The Android release's own list of SHA-256 hashes (release-android.yml), signed by the maintainers like SHA256SUMS. */
 export const ANDROID_SUMS_FILE = "SHA256SUMS.android";
 
@@ -72,8 +78,8 @@ export interface ReleaseFile {
   name: string;
 }
 
-/** Every file the Download page offers, in the order it lists them. */
-export const FILES: readonly ReleaseFile[] = [
+/** Every file the release can hold, in the order the Download page lists them (the Android files too). */
+const ALL_FILES: readonly ReleaseFile[] = [
   { id: "windowsInstaller", os: "windows", name: `Lataris_${VERSION}_x64-setup.exe` },
   { id: "windowsPrograms", os: "windows", name: `lataris-${VERSION}-x86_64-pc-windows-gnu.zip` },
   { id: "macArm", os: "mac", name: `Lataris_${VERSION}_aarch64.dmg` },
@@ -86,7 +92,10 @@ export const FILES: readonly ReleaseFile[] = [
   { id: "androidX86_64", os: "android", name: `lataris-${VERSION}-x86_64.apk` },
 ];
 
-const BY_ID = new Map(FILES.map((f) => [f.id, f]));
+/** Every file the Download page offers, in the order it lists them: the Android files only when the release has them. */
+export const FILES: readonly ReleaseFile[] = ALL_FILES.filter((f) => ANDROID_RELEASED || f.os !== "android");
+
+const BY_ID = new Map(ALL_FILES.map((f) => [f.id, f]));
 
 /** The file with this id. */
 export function file(id: FileId): ReleaseFile {

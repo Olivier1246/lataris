@@ -15,11 +15,13 @@ ${EXPLORER_HOST} {
 	header /api/* ?Cache-Control "no-store"
 	handle /api/events {
 		reverse_proxy ${EXPLORER_UPSTREAM} {
+			${EDGE_FORWARDED_FOR}
 			flush_interval -1
 		}
 	}
 	handle {
 		reverse_proxy ${EXPLORER_UPSTREAM} {
+			${EDGE_FORWARDED_FOR}
 			request_buffers 16KB
 		}
 	}

@@ -275,9 +275,20 @@ android_release "$tmp/p5"
 rm "$tmp/p5/SHA256SUMS.bob.sig"
 publish 1 "NOT verified" "a release signed by one key stops --create" -- --create --dist "$tmp/p5" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
 [ ! -s "$tmp/gh.log" ] && ok "a release signed by one key never reaches gh" || bad "gh called for a release signed once"
+# No Android files at all (the Android release key does not exist yet): a draft with a note, like one without macOS files.
 mac_release "$tmp/p6"
-publish 1 "no SHA256SUMS.android" "a release without SHA256SUMS.android stops it" -- --create --dist "$tmp/p6" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
-[ ! -s "$tmp/gh.log" ] && ok "a release without the Android APKs never reaches gh" || bad "gh called for a release without SHA256SUMS.android"
+publish 0 "note: no SHA256SUMS.android" "a release without Android files is a draft, with a note" -- --create --dist "$tmp/p6" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
+create="$(grep '^release create' "$tmp/gh.log" || true)"
+if grep -q "$tmp/p6/SHA256SUMS.macos " <<<"$create" && ! grep -qE '\.apk|SHA256SUMS\.android' <<<"$create"; then
+  ok "the draft of a release without Android files uploads the rest and no Android file"
+else
+  bad "gh release create for a release without Android files: $create"
+fi
+# Never half an Android release: an APK, or a sums file, without the other.
+mac_release "$tmp/p6a"
+printf 'pretend arm64 apk\n' >"$tmp/p6a/lataris-0.1.0-arm64.apk"
+publish 1 "does not name" "an APK without SHA256SUMS.android stops it" -- --create --dist "$tmp/p6a" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0
+[ ! -s "$tmp/gh.log" ] && ok "an APK no sums file names never reaches gh" || bad "gh called for an APK without SHA256SUMS.android"
 android_release "$tmp/p7"
 rm "$tmp/p7/SHA256SUMS.android.bob.sig"
 publish 1 "SHA256SUMS.android: valid signatures from 1 distinct key" "SHA256SUMS.android signed by one key stops --create" -- --create --dist "$tmp/p7" --notes "$tmp/notes.md" --signers "$tmp/signers-both" 0.1.0

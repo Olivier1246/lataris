@@ -41,6 +41,9 @@ KINDS = ("latarisd", "explorer", "faucet", "pool", "http", "tcp")
 STATES = ("up", "degraded", "down")
 DEFAULT_TIMEOUT = 5.0
 MAX_BODY = 1 << 20
+# Every request names the probe: a reverse proxy in front of the sites may refuse urllib's default
+# ("Python-urllib/…") as a script it does not know.
+USER_AGENT = "lataris-status-probe"
 
 
 class ConfigError(Exception):
@@ -143,7 +146,8 @@ def why_unreachable(reason, timeout):
 def request(url, timeout, data=None, headers=None):
     """`(status, body, seconds)` of one request (redirects followed). Raises Down when no answer
     came."""
-    req = urllib.request.Request(url, data=data, headers=headers or {}, method="POST" if data else "GET")
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **(headers or {})},
+                                 method="POST" if data else "GET")
     start = time.monotonic()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (http/https only, checked)

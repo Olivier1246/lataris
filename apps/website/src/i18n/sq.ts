@@ -44,7 +44,7 @@ export const sq: Readonly<Record<string, string>> = {
   "route.testnet.h1": "Rrjeti provë",
   "route.testnet.title": "Rrjeti provë",
   "route.testnet.label": "Rrjeti provë",
-  "route.testnet.description": "Rrjeti provë, një rrjet publik më vete me monedha që nuk kanë vlerë: seed-et, eksploruesi, portofoli, faucet-i dhe pool-i i tij, si t’i bashkohesh dhe si t’i xhirosh shërbimet e tij.",
+  "route.testnet.description": "Rrjeti provë, një rrjet publik më vete me monedha që nuk kanë vlerë: seed-et, eksploruesi, portofoli dhe faucet-i i tij, si t’i bashkohesh dhe si t’i xhirosh shërbimet e tij.",
   "route.developers.h1": "Zhvilluesit",
   "route.developers.title": "Zhvilluesit",
   "route.developers.label": "Zhvilluesit",

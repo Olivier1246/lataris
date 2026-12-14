@@ -12,6 +12,7 @@ ${FAUCET_HOST}${FAUCET_ALIASES} {
 	encode zstd gzip
 	header /api/* ?Cache-Control "no-store"
 	reverse_proxy ${FAUCET_UPSTREAM} {
+		${EDGE_FORWARDED_FOR}
 		request_buffers 16KB
 	}
 }

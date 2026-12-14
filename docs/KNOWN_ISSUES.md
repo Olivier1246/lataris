@@ -13,7 +13,7 @@ defence or a guarantee), **low** (missing convenience, measurement or documentat
 | Power and electromagnetic side channels of ML-DSA signing and ML-KEM decapsulation are not assessed; the timing test is statistical, on one machine | medium | T-5, `docs/SIDE_CHANNELS.md` |
 | Fuzzing has had one 30-minute campaign per target and runs 15 minutes per target each night in CI, not the hours per target each night with a kept corpus that is the goal | medium | T-6, `docs/FUZZING.md` ("Open: long campaigns") |
 | The `slh-dsa` crate (0.2.0, released 2026-12-03) is new; the `ml-dsa` crate is pre-1.0 | high (where active) | ADR 0016, `docs/CRYPTOGRAPHY.md` |
-| No release has been made, and none can be verified: `contrib/release-signers` lists no key, and verification needs two | medium | `docs/RELEASE.md`, `docs/THREAT_MODEL.md` |
+| No release has been made yet: `contrib/release-signers` lists two keys, and a release verifies only with valid signatures by both | medium | `docs/RELEASE.md`, `docs/THREAT_MODEL.md` |
 | The maintainers' keys for encrypted security reports are not published; reports go privately through GitHub private vulnerability reporting (https://github.com/lataris-network/lataris/security/advisories/new) | low | `SECURITY.md` |
 | No trademark search for the name is recorded in this repository | low | ADR 0010 |
 | RandomX version 2 (released 2026-03-25) changes version 1, and the reports the upstream project publishes (2019) cover version 1 | high | ADR 0022, `docs/CRYPTOGRAPHY.md` |

@@ -97,10 +97,14 @@ export function TestnetPage() {
             { label: x.t("testnet.services.explorer"), value: <Host url={TESTNET_SERVICES.explorer} /> },
             { label: x.t("testnet.services.wallet"), value: <Host url={TESTNET_SERVICES.wallet} /> },
             { label: x.t("testnet.services.faucet"), value: <Host url={TESTNET_SERVICES.faucet} /> },
-            {
-              label: x.t("testnet.services.pool"),
-              value: x.rich("testnet.services.pool.value", { pool: `${pool.host}:${pool.port}` }),
-            },
+            ...(pool
+              ? [
+                  {
+                    label: x.t("testnet.services.pool"),
+                    value: x.rich("testnet.services.pool.value", { pool: `${pool.host}:${pool.port}` }),
+                  },
+                ]
+              : []),
             {
               label: x.t("testnet.services.status"),
               value: x.rich("testnet.services.status.value"),

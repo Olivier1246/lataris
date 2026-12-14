@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Print the Rust lines for a network's fixed seeds (crates/ltr-p2p/src/seeds.rs, `fixed_seeds`) from the
+# Print the Rust lines for a network's fixed seeds (crates/ltr-p2p/src/seeds.rs, `fixed_seed_entries`) from the
 # seed servers' addresses, once the DNS names point at them:
 #
 #   contrib/deploy/fixed-seeds.sh [--network main|testnet] [--env FILE]   (default: testnet, site.env)
 #
 # The same three seed servers serve main and the testnet (each runs a node of both). Each seed's IPv4 and
 # IPv6 addresses are looked up and printed as `"ip:port"` entries on the network's P2P port (main 47333,
-# testnet 47433): the match arm to paste into `fixed_seeds`. Compiled-in addresses cannot move without a
+# testnet 47433): the match arm to paste into `fixed_seed_entries`. Compiled-in addresses cannot move without a
 # release, so fill them only when the servers' addresses are stable, and run this again if a seed moves.
 # Needs getent.
 set -euo pipefail
@@ -32,7 +32,7 @@ for k in SEED1_HOST SEED2_HOST SEED3_HOST; do
   [ -n "$h" ] || { echo "fixed-seeds.sh: $k is not set in $env_file" >&2; exit 2; }
   hosts+=("$h")
 done
-echo "        Network::$arm => [ // $(date -u +%Y-%m-%d), from ${hosts[*]}"
+echo "        Network::$arm => &[ // $(date -u +%Y-%m-%d), from ${hosts[*]}"
 # Each address once: on one server (README, "One server to start") the three names share an address, and the
 # list holds no address twice (crates/ltr-p2p's test refuses that).
 seen=" "
@@ -48,4 +48,4 @@ for h in "${hosts[@]}"; do
   done < <(getent ahosts "$h" | awk '$2 == "STREAM" { print $2, $1 }' | sort -u | awk '{ print "x", $2 }')
   [ "$found" = 1 ] || echo "fixed-seeds.sh: $h does not resolve (is its DNS record there?)" >&2
 done
-echo '        ]'
+echo '        ],'

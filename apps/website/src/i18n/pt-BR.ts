@@ -44,7 +44,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "route.testnet.h1": "Rede de teste",
   "route.testnet.title": "Rede de teste",
   "route.testnet.label": "Rede de teste",
-  "route.testnet.description": "Rede de teste, uma rede pública separada com moedas sem valor: seus seeds, explorador, carteira, faucet e pool, como entrar nela e como executar seus serviços.",
+  "route.testnet.description": "Rede de teste, uma rede pública separada com moedas sem valor: seus seeds, explorador, carteira e faucet, como entrar nela e como executar seus serviços.",
   "route.developers.h1": "Desenvolvedores",
   "route.developers.title": "Desenvolvedores",
   "route.developers.label": "Desenvolvedores",

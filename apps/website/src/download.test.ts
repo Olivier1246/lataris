@@ -9,10 +9,12 @@ import { detectOs } from "./os";
 import { siteHtml, pageText } from "./render.test-helpers";
 import {
   ANDROID_MINIMUM,
+  ANDROID_RELEASED,
   ANDROID_SUMS_URL,
   DOWNLOAD_BASE,
   downloadUrl,
   FILES,
+  file,
   MACOS_MINIMUM,
   RELEASE_PAGE_URL,
   SHA256SUMS_URL,
@@ -35,8 +37,9 @@ describe("the release", () => {
     }
   });
 
-  it("names the nine files the page links, as direct links under the tag's folder", () => {
+  it("names the files the page links (the Android ones only while the release has them), as direct links under the tag's folder", () => {
     const v = VERSION;
+    const android = [`lataris-${v}-arm64.apk`, `lataris-${v}-x86_64.apk`];
     expect(FILES.map((f) => f.name)).toEqual([
       `Lataris_${v}_x64-setup.exe`,
       `lataris-${v}-x86_64-pc-windows-gnu.zip`,
@@ -45,9 +48,10 @@ describe("the release", () => {
       `Lataris_${v}_amd64.deb`,
       `Lataris_${v}_amd64.AppImage`,
       `lataris-${v}-x86_64-unknown-linux-gnu.tar.gz`,
-      `lataris-${v}-arm64.apk`,
-      `lataris-${v}-x86_64.apk`,
+      ...(ANDROID_RELEASED ? android : []),
     ]);
+    // The Android files keep their names either way, so that switching them on changes nothing else.
+    expect([file("androidArm64").name, file("androidX86_64").name]).toEqual(android);
     expect(DOWNLOAD_BASE).toBe(`${RELEASE}/v${v}/`);
     for (const f of FILES) expect(downloadUrl(f.id)).toBe(`${RELEASE}/v${v}/${f.name}`);
     expect(SHA256SUMS_URL).toBe(`${RELEASE}/v${v}/SHA256SUMS`);
@@ -70,7 +74,7 @@ describe("the release", () => {
     expect(repoText("scripts/publish_release.sh")).toContain("SHA256SUMS.android");
     expect(conf.bundle.android.minSdkVersion).toBe(26);
     expect(ANDROID_MINIMUM).toBe("8");
-    expect(pageText("/download")).toContain("Android 8 or newer");
+    if (ANDROID_RELEASED) expect(pageText("/download")).toContain("Android 8 or newer");
   });
 
   it("states the macOS minimum the app's bundle sets", () => {
@@ -126,7 +130,7 @@ describe("the page", () => {
   it("links every file of the release directly, and the installers are the doors' buttons", () => {
     for (const f of FILES) expect(hrefs, f.name).toContain(downloadUrl(f.id));
     expect(hrefs).toContain(SHA256SUMS_URL);
-    expect(hrefs).toContain(ANDROID_SUMS_URL);
+    if (ANDROID_RELEASED) expect(hrefs).toContain(ANDROID_SUMS_URL);
     expect(hrefs).toContain(RELEASE_PAGE_URL);
     for (const f of FILES) expect(text, f.name).toContain(f.name);
   });
@@ -145,10 +149,21 @@ describe("the page", () => {
     expect(text).toContain("Apple silicon");
     expect(text).toContain("Intel");
     expect(text).toContain("glibc 2.35 or newer (Ubuntu 22.04 or newer, Debian 12 or newer)");
-    expect(text).toContain("Android 8 or newer, on a phone or tablet with a 64-bit ARM processor (arm64).");
+    if (ANDROID_RELEASED) expect(text).toContain("Android 8 or newer, on a phone or tablet with a 64-bit ARM processor (arm64).");
+  });
+
+  it("offers no Android door, file, check command or steps while the release has no Android files", () => {
+    if (ANDROID_RELEASED) return;
+    expect(html).not.toMatch(/id="android"|data-os="android"|\.apk|SHA256SUMS\.android/);
+    expect(text).not.toMatch(/android|\.apk/i);
+    // Three doors, in a layout of three columns.
+    expect(html.match(/<section\b[^>]*\bclass="section locker/g)).toHaveLength(3);
+    expect(html).toContain("lockers lockers-three");
+    expect(html).toContain("firstrun firstrun-three");
   });
 
   it("offers Android's arm64 file as the door's button, the x86_64 file for emulators and Chromebooks under it, and the browser wallet as the other way", () => {
+    if (!ANDROID_RELEASED) return;
     const door = html.match(/<section\b[^>]*\bid="android"[\s\S]*?<\/section>/)?.[0] ?? "";
     expect(door).toContain(`href="${downloadUrl("androidArm64")}"`);
     expect(door).toContain("Download for Android");
@@ -162,6 +177,7 @@ describe("the page", () => {
   });
 
   it("checks the Android files with SHA256SUMS.android, and says how to sideload them, with the buttons Android shows", () => {
+    if (!ANDROID_RELEASED) return;
     expect(text).toContain("sha256sum -c --ignore-missing SHA256SUMS.android");
     expect(text).toContain("SHA256SUMS.android");
     expect(text).toContain("Install unknown apps");
@@ -206,9 +222,10 @@ describe("the page", () => {
 
   it("sends a phone that is not an Android one to the wallet in the browser, in a plate shown once the browser says so", () => {
     expect(WEB_WALLET_URL).toBe("https://wallet.lataris.com");
-    // The static rendering knows no visitor: the plate appears once the browser says it is another phone; the
-    // Android door's own link is the only one in the page itself.
-    expect(hrefs.filter((h) => h === WEB_WALLET_URL)).toHaveLength(1);
+    // The static rendering knows no visitor: the plate appears once the browser says it is another phone (an
+    // Android one too, while there is no Android door); the Android door's own link, when there is one, is the
+    // only one in the page itself.
+    expect(hrefs.filter((h) => h === WEB_WALLET_URL)).toHaveLength(ANDROID_RELEASED ? 1 : 0);
     expect(html).not.toContain("phone-offer");
     expect(en["download.phone.text"]).toContain("On a phone, use the wallet in your browser.");
     expect(readFileSync(new URL("pages/Download.tsx", import.meta.url), "utf8")).toContain("download.phone.text");

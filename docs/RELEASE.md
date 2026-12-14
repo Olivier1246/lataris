@@ -67,8 +67,8 @@ The build stops if `dist/` does not end up holding exactly these files. Added fr
 | `SHA256SUMS.macos` | SHA-256 of the four macOS files |
 | `SHA256SUMS.macos.<name>.sig` | One SSH signature of `SHA256SUMS.macos` per maintainer, namespace `lataris-release` |
 
-And from the Android build (release-android.yml), which every release needs (`publish_release.sh` refuses
-one without them):
+And from the Android build (release-android.yml), once the Android release key exists. A release without these
+files is a whole release: `publish_release.sh` says so and uploads the rest, but never an APK without its sums:
 
 | File | What |
 |---|---|
@@ -126,8 +126,9 @@ and every file of that folder must match it, with no other file there, a `curren
 worker's own number, and no regtest core. The build runs the same check on what it
 stages (`release_wallet_check`).
 
-Until the release keys exist the build embeds none, and the worker answers "no keys" to every check: every new
-build counts as unsigned, as designed, and `--verify` fails for want of keys. The site serves `/release/*`
+The build embeds the keys of `contrib/release-signers`, and the worker answers "signed" only for a release with valid
+signatures by two distinct ones: any other new build counts as unsigned, as designed, and `--verify` fails until two
+signatures are there. The site serves `/release/*`
 from the wallet's root with `Cache-Control: no-cache`; a file that is not there is a 404, never the page
 (`templates/caddy/sites/wallet.caddy`). `scripts/release.sh --wallet-only [--in-image]` builds only this part
 (`dist/wallet/`, `dist/wallet-testnet/`, `dist/SHA256SUMS.wallet` and `dist/SHA256SUMS.wallet-testnet`), which is the
@@ -202,6 +203,11 @@ signature carries the key, and Gradle's output is not byte for byte stable. What
 bytes the workflow built. Put the artifact's files into the release directory beside what `release.sh` wrote,
 before signing. The release key's certificate SHA-256 (`apksigner verify --print-certs`) is in the run's
 summary and in `contrib/android-release-cert.sha256`: an APK from another key cannot update this one.
+While that file holds no certificate (no release keystore yet), the workflow ends green: its build job writes a
+notice and builds nothing, and the sign and check jobs do not run, so the tag's release has no Android files.
+A filled file with a missing secret or another certificate still fails the run. The website's Download page offers
+the Android files only while `ANDROID_RELEASED` in `apps/website/src/release.ts` is `true`: set it in the commit of the
+first release that has the APKs.
 
 ## The update notice: latest.json
 The desktop app checks once a day whether a newer release exists: it reads `latest.json` from the website
@@ -220,8 +226,8 @@ keys vouch for the next ones by signing the file, which is how the app learns ne
 signs `latest.json` in its own namespace, `lataris-update` (`latest.json.<name>.sig`), so a signature of
 `SHA256SUMS` can never pass for one of `latest.json`. The website serves `latest.json` and its `.sig` files
 side by side; the app accepts the file only with valid signatures by two distinct keys built into it from
-`contrib/release-signers`. Until those keys exist the app has none built in, its check stays off, and
-releases stay drafts.
+`contrib/release-signers`. A build made from this repository has those keys built in, so its check is on by
+default (Settings can turn it off), and releases stay drafts until two maintainers have signed.
 
 ## What makes the bytes repeatable
 - **The build system** is one image, `contrib/build-image/Dockerfile`, pinned by digest, Debian snapshot
@@ -287,8 +293,8 @@ compared with the tarball's `web/wallet/release/SHA256SUMS`, and the tarball's `
 `lataris-update`. No signer may be called `macos`, `android` or `wallet`. Each signature is checked against each
 listed key on its own, so a key listed under two names, or one key signing twice under two file names,
 counts once; a key whose line allows another namespace only does not count. It fails, saying why, while
-`contrib/release-signers` lists no key, which is the case today: no release can be verified yet, and none
-has been published. `scripts/release_test.sh` tests these cases with throwaway keys made in a temporary
+the signers file lists no key (the repository's lists two, `lataris-release-1` and `lataris-release-2`); no release
+has been published yet. `scripts/release_test.sh` tests these cases with throwaway keys made in a temporary
 directory (`check.sh` runs it), together with what a release holds (below). By hand, one signature at a time:
 ```sh
 sha256sum -c SHA256SUMS
@@ -371,21 +377,24 @@ second offline medium: a lost key cannot be recovered, only replaced (`contrib/r
 
 ## Signing
 The keys never meet the build machine. After `release.sh --in-image` (and the macOS and Android artifacts added), copy
-five files to the signing machine, on a USB stick for an offline one: `SHA256SUMS`, `SHA256SUMS.macos`,
-`SHA256SUMS.android`, `SHA256SUMS.wallet` and `latest.json`. There, check that `SHA256SUMS` is the one you built or compared (its
+the sums files and `latest.json` to the signing machine, on a USB stick for an offline one: `SHA256SUMS`,
+`SHA256SUMS.wallet`, `SHA256SUMS.wallet-testnet`, `latest.json`, and `SHA256SUMS.macos` and `SHA256SUMS.android`
+when the release has those files. There, check that `SHA256SUMS` is the one you built or compared (its
 SHA-256, read aloud or side by side; `SHA256SUMS.wallet` is named in it, so `sha256sum -c` of the two together
 with the others settles it), then sign each (bash or zsh):
 ```sh
 name=<name>; key=~/.ssh/lataris-release
-ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS       && mv SHA256SUMS.sig "SHA256SUMS.$name.sig"
-ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS.macos && mv SHA256SUMS.macos.sig "SHA256SUMS.macos.$name.sig"
-ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS.android && mv SHA256SUMS.android.sig "SHA256SUMS.android.$name.sig"
-ssh-keygen -Y sign -f "$key" -n lataris-release SHA256SUMS.wallet && mv SHA256SUMS.wallet.sig "SHA256SUMS.wallet.$name.sig"
-ssh-keygen -Y sign -f "$key" -n lataris-update latest.json      && mv latest.json.sig "latest.json.$name.sig"
+for f in SHA256SUMS SHA256SUMS.macos SHA256SUMS.android SHA256SUMS.wallet SHA256SUMS.wallet-testnet; do
+  [ -e "$f" ] || continue                       # a release without macOS or Android files has no such sums file
+  ssh-keygen -Y sign -f "$key" -n lataris-release "$f" && mv "$f.sig" "$f.$name.sig"
+done
+ssh-keygen -Y sign -f "$key" -n lataris-update latest.json && mv latest.json.sig "latest.json.$name.sig"
 ```
+`release.sh --sign` signs `SHA256SUMS`, the two wallet sums and `latest.json` of the build it has just made, but
+never `SHA256SUMS.macos` or `SHA256SUMS.android`, which are added after the build: those are signed as above.
 Before signing `SHA256SUMS.android`, check that its two lines are the two APKs of the run you approved
 (`sha256sum -c SHA256SUMS.android` beside the artifact's files, and the certificate digest in the run's summary
-against the one in docs/ANDROID.md). Copy the five `.sig` files back into the release directory; once two maintainers have,
+against the one in docs/ANDROID.md). Copy the `.sig` files back into the release directory; once two maintainers have,
 `scripts/release.sh --verify dist` passes. `provision.sh --release dist` then serves the wallet's
 signatures as `https://wallet.<domain>/release/SHA256SUMS.<name>.sig` (it takes them from the release
 directory, beside the installed `release/SHA256SUMS`). The website gets `latest.json` and its two `latest.json.<name>.sig`
@@ -399,8 +408,8 @@ scripts/publish_release.sh                 # dry run: checks dist/, lists every 
 scripts/publish_release.sh --create        # gh release create v<version> --draft --verify-tag …
 ```
 It checks before anything: the notes exist; the directory is a release of that version; every file matches
-`SHA256SUMS`, `SHA256SUMS.macos` (when it is there) and `SHA256SUMS.android` (required, with both APKs
-`lataris-<version>-arm64.apk` and `-x86_64.apk`); nothing else is there besides them and their signatures; and
+`SHA256SUMS`, `SHA256SUMS.macos` and `SHA256SUMS.android` (each when it is there; with `SHA256SUMS.android`, both APKs
+`lataris-<version>-arm64.apk` and `-x86_64.apk` must be there); nothing else is there besides them and their signatures; and
 `release.sh --verify` passes (two valid signatures by distinct keys of `contrib/release-signers`, or of the
 file `--signers` names). A release nobody signed, or one key alone, is refused, dry run or not: nothing
 reaches GitHub, not even a draft. It uploads every file, the `.sig` files included. `--verify-tag`: the tag
@@ -451,9 +460,6 @@ Gradle plugins, has no secret), so a compromised dependency cannot read the key;
 and the `v*` rule decide who can start a run that signs.
 
 ## Not yet
-- **Release keys.** `contrib/release-signers` is empty; the first two maintainers' keys are added before
-  the first release. Until then `publish_release.sh` puts no release on GitHub and the desktop app's update
-  check stays off.
 - **Code signing.** The Windows files carry no Authenticode signature and the macOS app is not notarised
   until the project has a Windows code-signing certificate and an Apple Developer ID.
 - **A second machine.** Two builds on one machine have been compared (docs/TESTING.md, "The whole release

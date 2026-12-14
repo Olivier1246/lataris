@@ -47,8 +47,8 @@ Each must give the hash in `contrib/genesis/main-result.json`; `crates/ltr-conse
 - the policy tree (version 0x05: swaps, inheritance, vault delays) active from genesis ([PT-TREE], LIP-2); the
   SLH-DSA and hybrid outputs (0x03, 0x04) stay reserved ([LOCK-5], ADR 0016);
 - DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com`, the same servers as the
-  testnet's, on main's port 47333 ([P2P-23]), and fixed seeds, those servers' own addresses, which the owner fills
-  with `contrib/deploy/fixed-seeds.sh --network main` before the release is built (checklist below), so that
+  testnet's, on main's port 47333 ([P2P-23]), and fixed seeds, those servers' own addresses, filled with
+  `contrib/deploy/fixed-seeds.sh --network main` before the release is built (checklist below), so that
   finding the network does not depend on DNS alone;
 - a minimum chain work of 0 ([P2P-19]), raised by the first release after launch to the work of a recent block
   (checklist below); no checkpoints, no light checkpoint and no trusted UTXO snapshot ([CHAIN-6]).
@@ -63,16 +63,16 @@ What the owner does to put the main network live. Each step names the document t
 preparation can take days; launch day, from the ceremony on, goes without pausing.
 
 **Preparation**
-1. **Release keys.** Add at least two maintainers' public keys to `contrib/release-signers`
-   (`docs/RELEASE.md`, "Keys"), and the Android release key's certificate to `contrib/android-release-cert.sha256`
-   (`docs/ANDROID.md`, "Release signing").
+1. **Release keys.** The public keys of two maintainers (`lataris-release-1`, `lataris-release-2`) are in
+   `contrib/release-signers` (`docs/RELEASE.md`, "Keys"). Still to add: the Android release key's certificate, in
+   `contrib/android-release-cert.sha256` (`docs/ANDROID.md`, "Release signing").
 2. **The ADR 0011 measurement.** Measure the stale rate on a three-continent testnet with
    `contrib/deploy/adr0011/`; the exit criterion is below 2 % (`docs/adr/0011-one-minute-blocks.md`).
 3. **Servers and DNS.** The machines and every DNS record of both networks (`contrib/deploy/README.md`, the
    runbook's steps 1 to 3).
 4. **Fixed seeds, before the release.** Once the seed servers have addresses they keep and the DNS names point at
    them, `contrib/deploy/fixed-seeds.sh --network main` (and `--network testnet`) prints the arms to paste into
-   `fixed_seeds` in `crates/ltr-p2p/src/seeds.rs`; commit them, so the release ships them and a fresh node finds the
+   `fixed_seed_entries` in `crates/ltr-p2p/src/seeds.rs` (done 2026-12-14 for the one server); commit them, so the release ships them and a fresh node finds the
    network even when DNS fails or is blocked (runbook step 4).
 
 **Launch day**

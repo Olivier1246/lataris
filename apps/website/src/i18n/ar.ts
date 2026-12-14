@@ -44,7 +44,7 @@ export const ar: Readonly<Record<string, string>> = {
   "route.testnet.h1": "الشبكة التجريبية",
   "route.testnet.title": "الشبكة التجريبية",
   "route.testnet.label": "الشبكة التجريبية",
-  "route.testnet.description": "الشبكة التجريبية العامة المنفصلة، ذات العملات التي لا قيمة لها: بذورها ومستكشفها ومحفظتها وصنبورها ومجمّعها، وكيفية الانضمام إليها وتشغيل خدماتها.",
+  "route.testnet.description": "الشبكة التجريبية العامة المنفصلة، ذات العملات التي لا قيمة لها: بذورها ومستكشفها ومحفظتها وصنبورها، وكيفية الانضمام إليها وتشغيل خدماتها.",
   "route.developers.h1": "المطورون",
   "route.developers.title": "المطورون",
   "route.developers.label": "المطورون",

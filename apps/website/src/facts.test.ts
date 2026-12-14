@@ -17,7 +17,7 @@ import {
   TESTNET,
   WORST_CASE,
 } from "./facts";
-import { MAIN_EXPLORER_URL, SEEDS, TESTNET_SERVICES, WEB_WALLET_URL } from "./links";
+import { MAIN_EXPLORER_URL, SEEDS, TESTNET_POOL, TESTNET_POOL_RUNS, TESTNET_SERVICES, WEB_WALLET_URL } from "./links";
 import { DEVNET, formatInt, formatLtr, MAIN } from "./monetary";
 import { net } from "./networks";
 import { htmlText, pageHtml, pageText } from "./render.test-helpers";
@@ -117,11 +117,23 @@ describe("the pages say what the documents say", () => {
     expect(pageText("/mining")).not.toMatch(/\bFPGAs? (mine|can mine)\b/i);
   });
 
-  it("mining: the public pool's address is the deploy kit's", () => {
-    const { host, port } = TESTNET_SERVICES.pool;
+  it("mining: the public pool's address is the deploy kit's, and the pages name it only while the pool runs", () => {
+    const { host, port } = TESTNET_POOL;
     expect(STATUS.publicPool.quote).toContain(`${host}:${port}`);
-    expect(pageText("/mining")).toContain(`--pool ${host}:${port}`);
-    expect(pageText("/mining")).toContain(`a pool at ${host} on port ${port}`);
+    expect(TESTNET_SERVICES.pool).toEqual(TESTNET_POOL_RUNS ? TESTNET_POOL : null);
+    for (const path of ["/mining", "/testnet"]) {
+      if (TESTNET_POOL_RUNS) expect(pageText(path), path).toContain(host);
+      else expect(pageText(path), path).not.toContain("pool.lataris.com");
+    }
+    if (TESTNET_POOL_RUNS) {
+      expect(pageText("/mining")).toContain(`--pool ${host}:${port}`);
+      expect(pageText("/mining")).toContain(`a pool at ${host} on port ${port}`);
+    } else {
+      // The pool protocol's own section stays (how a pool works, `ltr-miner --pool` among its words), but not
+      // where the project's pool is.
+      expect(pageText("/mining")).toContain("The operator pays miners from the pool’s wallet");
+      expect(pageText("/mining")).not.toMatch(/--pool testnet|the project runs a pool|port 47450/);
+    }
   });
 
   it("the testnet: its seeds, wallet, faucet and pool, as docs/TESTNET.md names them", () => {
@@ -135,7 +147,7 @@ describe("the pages say what the documents say", () => {
       expect(STATUS.publicServices.quote).toContain(host);
       expect(text).toContain(host);
     }
-    expect(STATUS.publicServices.quote).toContain(TESTNET_SERVICES.pool.host);
+    expect(STATUS.publicServices.quote).toContain(TESTNET_POOL.host);
     expect(pageText("/run-a-node")).toContain(TESTNET_SERVICES.seeds.join(", "));
   });
 
@@ -256,8 +268,9 @@ describe("the pages say what the documents say", () => {
     expect(code("/run-a-node")).not.toMatch(/--network testnet/);
     expect(code("/wallets")).not.toMatch(/--network/);
     expect(code("/mining")).toContain("target/release/ltr-miner --address <a lt1... address> --threads 6");
-    // The pool is the testnet's: its command says so.
-    expect(code("/mining")).toMatch(/--network testnet --pool testnet-pool\.lataris\.com:47450/);
+    // The pool is the testnet's: its command says so (while the pool runs; none is shown otherwise).
+    if (TESTNET_POOL_RUNS) expect(code("/mining")).toMatch(/--network testnet --pool testnet-pool\.lataris\.com:47450/);
+    else expect(code("/mining")).not.toMatch(/--pool/);
     expect(pageText("/run-a-node")).toContain("With no --network, a node runs the main network (--network testnet runs Testnet).");
     // The networks table leads with main.
     const rows = [...pageHtml("/run-a-node").matchAll(/<th\b[^>]*scope="row"[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);

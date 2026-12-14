@@ -44,7 +44,7 @@ export const fr: Readonly<Record<string, string>> = {
   "route.testnet.h1": "Réseau de test",
   "route.testnet.title": "Réseau de test",
   "route.testnet.label": "Réseau de test",
-  "route.testnet.description": "Réseau de test, réseau public distinct avec des pièces sans valeur : ses seeds, son explorateur, son portefeuille, son faucet et son pool, comment le rejoindre et comment faire tourner ses services.",
+  "route.testnet.description": "Réseau de test, réseau public distinct avec des pièces sans valeur : ses seeds, son explorateur, son portefeuille et son faucet, comment le rejoindre et comment faire tourner ses services.",
   "route.developers.h1": "Développeurs",
   "route.developers.title": "Développeurs",
   "route.developers.label": "Développeurs",

@@ -47,7 +47,7 @@ export const en = {
   "route.testnet.h1": "Testnet",
   "route.testnet.title": "Testnet",
   "route.testnet.label": "Testnet",
-  "route.testnet.description": "Testnet, a separate public network with coins that have no value: its seeds, explorer, wallet, faucet and pool, how to join it, and how to run its services.",
+  "route.testnet.description": "Testnet, a separate public network with coins that have no value: its seeds, explorer, wallet and faucet, how to join it, and how to run its services.",
   "route.developers.h1": "Developers",
   "route.developers.title": "Developers",
   "route.developers.label": "Developers",

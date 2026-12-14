@@ -31,6 +31,7 @@ ${WALLET_HOST} {
 		}
 		header Cache-Control "no-store"
 		reverse_proxy ${EXPLORER_UPSTREAM} {
+			${EDGE_FORWARDED_FOR}
 			request_buffers 820KB
 		}
 	}
@@ -41,6 +42,7 @@ ${WALLET_HOST} {
 		}
 		header Cache-Control "no-store"
 		reverse_proxy ${EXPLORER_UPSTREAM} {
+			${EDGE_FORWARDED_FOR}
 			request_buffers 64KB
 		}
 	}

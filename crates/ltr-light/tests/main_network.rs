@@ -32,7 +32,9 @@ fn main_connects_through_the_three_dns_seeds_on_its_own_port() {
             "seed3.lataris.com"
         ]
     );
-    assert_eq!(cfg.fixed_seeds, Vec::<std::net::SocketAddr>::new());
+    // The seed server's own address on main's port, compiled into ltr-p2p.
+    assert_eq!(cfg.fixed_seeds, ltr_p2p::seeds::fixed_seeds(Network::Main));
+    assert!(cfg.fixed_seeds.iter().any(|a| a.port() == 47_333));
     assert!(cfg.connect.is_empty() && cfg.addnode.is_empty());
     // A node dials a seed's answer on the network's own P2P port.
     assert_eq!(cfg.network.default_p2p_port(), 47_333);

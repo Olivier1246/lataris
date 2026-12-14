@@ -26,13 +26,21 @@ export const SEEDS = ["seed1.lataris.com", "seed2.lataris.com", "seed3.lataris.c
 /** GitHub's private vulnerability reporting for the repository. */
 export const REPORT_VULNERABILITY_URL = `${REPO_URL}/security/advisories/new`;
 
+/** The testnet's mining pool, as contrib/deploy/README.md names it (`POOL_HOST` of contrib/deploy/site.testnet.env). */
+export const TESTNET_POOL = { host: "testnet-pool.lataris.com", port: 47450 } as const;
+
+/** Whether that pool runs. The Mining and Testnet pages name and link it only while this is true: set it to true when
+ * its DNS name and server are up, and both pages show it again (the pool protocol's own section of Mining stays
+ * either way). */
+export const TESTNET_POOL_RUNS: boolean = false;
+
 /** The public testnet's services, as contrib/deploy/site.env names their hosts. The testnet's explorer has a
- * host of its own, so that explorer.lataris.com is the main network's. */
+ * host of its own, so that explorer.lataris.com is the main network's. `pool` is null while no pool runs. */
 export const TESTNET_SERVICES = {
   explorer: "https://testnet-explorer.lataris.com/",
   wallet: TESTNET_WALLET_URL,
   faucet: "https://faucet.lataris.com/",
-  pool: { host: "testnet-pool.lataris.com", port: 47450 },
+  pool: TESTNET_POOL_RUNS ? TESTNET_POOL : null,
   seeds: SEEDS,
 } as const;
 

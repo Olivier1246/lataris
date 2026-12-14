@@ -2,4 +2,7 @@
 #   <name> namespaces="lataris-release,lataris-update" <ssh public key>
 # lataris-release: SHA256SUMS and SHA256SUMS.macos; lataris-update: latest.json, which the desktop app's
 # update notice reads and checks against the keys listed here when it is built.
-# Empty until the first maintainer adds their key in a signed commit (docs/RELEASE.md, "Keys").
+# A release needs valid signatures from two distinct keys of this list (docs/RELEASE.md, "Keys"); another
+# maintainer's key is added in a commit an existing maintainer reviews.
+lataris-release-1 namespaces="lataris-release,lataris-update" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHQypb2gcSdGo46zxMXlBnrCGj/+a+KKvHsm4qGyDMjW
+lataris-release-2 namespaces="lataris-release,lataris-update" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOr0+DZoh36WTaMcHsbvnCL76490Fq3+d3ALMY/fq9sG

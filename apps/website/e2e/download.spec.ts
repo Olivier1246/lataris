@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { expectGuarded, guardContext } from "./aria-guard";
-import { ANDROID_SUMS_URL, FILES, downloadUrl, SHA256SUMS_URL, VERSION } from "../src/release";
+import { ANDROID_RELEASED, ANDROID_SUMS_URL, FILES, downloadUrl, SHA256SUMS_URL, VERSION } from "../src/release";
 import { WEB_WALLET_URL } from "../src/links";
 import { VISITORS, type Visitor, visitAs } from "./visitor";
 
@@ -37,7 +37,9 @@ async function firstShown(page: Page, selector: string): Promise<string | null> 
 const DOORS = { windows: "windows", mac: "macos", linux: "linux", android: "android" } as const;
 const FIRST_FILE = { windows: "windowsInstaller", mac: "macArm", linux: "linuxDeb", android: "androidArm64" } as const;
 
-for (const os of ["windows", "mac", "linux", "android"] as const) {
+// An Android visitor has a door of its own only once the release has the APKs (ANDROID_RELEASED in release.ts);
+// until then it is pointed to the wallet in the browser, like another phone (below).
+for (const os of (ANDROID_RELEASED ? ["windows", "mac", "linux", "android"] : ["windows", "mac", "linux"]) as ("windows" | "mac" | "linux" | "android")[]) {
   test(`Download: a ${os} visitor's door is marked, its first file is the one key tag, its steps come first`, async ({ page }) => {
     await visitAs(page, VISITORS[os]);
     await page.goto("/download");
@@ -66,7 +68,7 @@ test("Download: every link is a direct file of the release, SHA256SUMS included"
   await visitAs(page, VISITORS.linux);
   await page.goto("/download");
   const hrefs = await page.getByRole("main").locator("a[href*='/releases/download/']").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
-  expect(new Set(hrefs)).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, ANDROID_SUMS_URL]));
+  expect(new Set(hrefs)).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, ...(ANDROID_RELEASED ? [ANDROID_SUMS_URL] : [])]));
   for (const h of hrefs) {
     expect(h).toMatch(
       new RegExp(`^https://github\\.com/lataris-network/lataris/releases/download/v${VERSION.replaceAll(".", "\\.")}/(Lataris_|lataris-|SHA256SUMS)`),
@@ -96,6 +98,7 @@ test("Download: another phone is pointed to the web wallet, and no door is marke
 test("Download: an Android visitor gets the Android door first, the APK as the key tag, the browser wallet as the other way and no phone plate", async ({
   page,
 }) => {
+  test.skip(!ANDROID_RELEASED, "the release has no Android files: the next test covers this visitor");
   await visitAs(page, VISITORS.android);
   await page.goto("/download");
   const main = page.getByRole("main");
@@ -111,6 +114,22 @@ test("Download: an Android visitor gets the Android door first, the APK as the k
   await expect(steps).toContainText("Allow from this source");
   await expect(steps).toContainText("Install unknown apps");
   await expect(main.locator("#check .cmd.is-here")).toContainText("sha256sum -c --ignore-missing SHA256SUMS.android");
+  await accessible(page);
+  await fitsWidth(page);
+});
+
+test("Download: with no Android files an Android visitor is pointed to the web wallet like another phone, and no Android door exists", async ({ page }) => {
+  test.skip(ANDROID_RELEASED, "the release has Android files: the Android door is tested above");
+  await visitAs(page, VISITORS.android);
+  await page.goto("/download");
+  const main = page.getByRole("main");
+  const offer = main.locator(".phone-offer");
+  await expect(offer).toBeVisible();
+  await expect(offer.getByRole("link", { name: "Open the web wallet" })).toHaveAttribute("href", WEB_WALLET_URL);
+  await expect(main.locator("section#android, [data-os='android']")).toHaveCount(0);
+  await expect(main.locator(".locker-here")).toHaveCount(0);
+  await expect(main.locator("a[href$='.apk'], a[href$='SHA256SUMS.android']")).toHaveCount(0);
+  await expect(main.getByText(/android|\.apk/i)).toHaveCount(0);
   await accessible(page);
   await fitsWidth(page);
 });

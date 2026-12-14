@@ -9,6 +9,7 @@ ${MAKER_HOST} {
 	encode zstd gzip
 	header /v1/* Cache-Control "no-store"
 	reverse_proxy ${MAKER_UPSTREAM} {
+		${EDGE_FORWARDED_FOR}
 		request_buffers 16KB
 	}
 }

@@ -44,6 +44,7 @@ class Stub:
     def __init__(self):
         self.routes = {}
         self.seen = []
+        self.agents = []
         stub = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -52,6 +53,7 @@ class Stub:
 
             def answer(self, method):
                 stub.seen.append((method, self.path, self.headers.get("Authorization")))
+                stub.agents.append(self.headers.get("User-Agent"))
                 if method == "POST":
                     n = int(self.headers.get("Content-Length") or 0)
                     req = json.loads(self.rfile.read(n))
@@ -221,6 +223,15 @@ class WebAndTcp(Base):
         self.stub.routes[("GET", "/")] = (503, b"", 0)
         e = probe.probe({"name": "Site", "kind": "http", "url": self.stub.url + "/", "timeout": 2})
         self.assertEqual((e["status"], e["message"]), ("down", "HTTP 503"))
+
+    def test_every_request_names_the_probe(self):
+        # A reverse proxy in front of the sites may refuse urllib's own User-Agent.
+        self.stub.routes[("GET", "/")] = (200, b"<!doctype html>", 0)
+        probe.probe({"name": "Site", "kind": "http", "url": self.stub.url + "/", "timeout": 2})
+        self.check("explorer", ("GET", "/api/health"), (200, {"status": "ok"}, 0))
+        self.check("latarisd", ("POST", "/"), (200, health(), 0))
+        self.assertEqual(len(self.stub.agents), 3)
+        self.assertEqual(set(self.stub.agents), {"lataris-status-probe"})
 
     def test_tcp_is_up_when_the_port_accepts(self):
         s = socket.socket()

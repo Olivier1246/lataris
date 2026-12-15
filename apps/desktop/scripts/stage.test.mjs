@@ -11,7 +11,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   APPIMAGE_HOST_LIBRARIES,
+  APPIMAGE_TRAY_LIBRARIES,
   appImageOffset,
+  appRunPutsLibrariesFirst,
   changedSince,
   checkLibcDepends,
   compareVersions,
@@ -26,6 +28,7 @@ import {
   neededLibraries,
   parseListing,
   squashfsSuperblock,
+  trayLibraryProblems,
   unresolvedLibraries,
   utcStamp,
 } from "./stage-lib.mjs";
@@ -215,6 +218,47 @@ describe("installer checks", () => {
     for (const n of ["libc.so.6", "ld-linux-x86-64.so.2", "libGL.so.1", "libEGL.so.1", "libgbm.so.1", "libdrm.so.2"]) {
       expect(APPIMAGE_HOST_LIBRARIES.has(n)).toBe(true);
     }
+  });
+});
+
+describe("the tray icon's libraries in the AppImage", () => {
+  const carried = APPIMAGE_TRAY_LIBRARIES.map((n) => `usr/lib/${n}`);
+
+  it("names the five libraries of the build's libayatana-appindicator3-1, none of them left to the system", () => {
+    expect(APPIMAGE_TRAY_LIBRARIES).toEqual([
+      "libayatana-appindicator3.so.1",
+      "libayatana-indicator3.so.7",
+      "libayatana-ido3-0.4.so.0",
+      "libdbusmenu-gtk3.so.4",
+      "libdbusmenu-glib.so.4",
+    ]);
+    for (const n of APPIMAGE_TRAY_LIBRARIES) expect(APPIMAGE_HOST_LIBRARIES.has(n)).toBe(false);
+  });
+
+  it("accepts an image that carries all five where AppRun's library path reaches them", () => {
+    expect(trayLibraryProblems(["usr/bin/lataris-desktop", ...carried])).toEqual([]);
+    expect(trayLibraryProblems(carried.map((p) => p.replace("usr/lib/", "usr/lib/x86_64-linux-gnu/")))).toEqual([]);
+  });
+
+  it("finds a missing library: the published 0.1.1 AppImage carried none", () => {
+    expect(trayLibraryProblems(["usr/bin/lataris-desktop", "usr/lib/libglib-2.0.so.0"])).toHaveLength(5);
+    const without = carried.filter((p) => !p.endsWith("libdbusmenu-glib.so.4"));
+    const problems = trayLibraryProblems(without);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/^libdbusmenu-glib\.so\.4 is not in the AppImage/);
+  });
+
+  it("finds a library where a dlopen by name would not look", () => {
+    const moved = carried.map((p) => (p.endsWith("libayatana-ido3-0.4.so.0") ? "usr/share/libayatana-ido3-0.4.so.0" : p));
+    const problems = trayLibraryProblems(moved);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/libayatana-ido3-0\.4\.so\.0 is in usr\/share\/libayatana-ido3-0\.4\.so\.0, which AppRun does not put on LD_LIBRARY_PATH/);
+  });
+
+  it("reads AppRun's library path: usr/lib of the image first", () => {
+    const apprun = Buffer.from("\0LD_LIBRARY_PATH=%s/usr/lib/:%s/usr/lib/i386-linux-gnu/:%s\0PYTHONPATH=%s\0");
+    expect(appRunPutsLibrariesFirst(apprun)).toBe(true);
+    expect(appRunPutsLibrariesFirst(Buffer.from("#! /usr/bin/env bash\nexec ./AppRun.wrapped\n"))).toBe(false);
   });
 });
 

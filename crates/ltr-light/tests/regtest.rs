@@ -399,3 +399,37 @@ fn after_a_restart_the_scan_starts_at_the_wallet_s_tip() {
         light2.shutdown();
     });
 }
+
+/// A wallet whose tip is above the light client's header chain (the client's files lost, the
+/// wallet kept, no peer reachable) finishes its sync instead of asking again and again for a
+/// height with no header.
+#[test]
+fn a_wallet_ahead_of_the_header_chain_does_not_spin() {
+    deadline(300, |dir| {
+        let a = node(dir, "a", true);
+        mine_to(&a, 10, &TestKey::new(77).lock());
+        let tip = height(&a);
+        wait_index(&a);
+        let light1 = light(&dir.join("light"), &[a.p2p_addr()]);
+        let w = restored(dir);
+        let src = source_from(&light1, &w);
+        sync_light(&w, &src, tip);
+        assert!(!w.lock().unwrap().restore_scanning());
+        light1.shutdown();
+        drop(src);
+        // New files, no peer: the header chain is genesis alone.
+        let offline = light(&dir.join("light2"), &[]);
+        let src = source_from(&offline, &w).with_wait(Duration::from_secs(5));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w2 = std::sync::Arc::clone(&w);
+        std::thread::spawn(move || {
+            let _ = tx.send(sync(&w2, &src).map(|_| ()).map_err(|e| e.to_string()));
+        });
+        let r = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the sync returns");
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(offline.status().tip.map(|t| t.height), Some(0));
+        offline.shutdown();
+    });
+}

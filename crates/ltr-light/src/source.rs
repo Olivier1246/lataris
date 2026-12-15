@@ -213,15 +213,13 @@ impl LightSource {
 impl ChainSource for LightSource {
     fn tip_height(&self) -> Result<u32, String> {
         self.refresh_if_due().map_err(|e| e.to_string())?;
-        // A scan that starts above the header tip (the wallet is synced to it) has nothing to
-        // decide until the next block: the wallet's own tip stands.
         let s = self
             .light
             .wait_for("the first scanned height", self.wait, |s| {
-                s.decided.is_some() || s.tip.is_some_and(|t| t.height < s.scan_from)
+                tip_of(s).is_some()
             })
             .map_err(|e| e.to_string())?;
-        Ok(s.decided.unwrap_or_else(|| s.scan_from.saturating_sub(1)))
+        tip_of(&s).ok_or_else(|| "no scanned height".to_owned())
     }
 
     fn block_hash(&self, height: u32) -> Result<Option<BlockHash>, String> {
@@ -328,6 +326,19 @@ fn answer(
     }
 }
 
+/// The height [`ChainSource::tip_height`] gives for `s`, `None` while it must wait: the last
+/// decided height; with none, while the scan starts above the header tip, the header tip (the
+/// scan has nothing to decide until the chain reaches its start). Never above the header tip: a
+/// wallet whose own tip is above it (the light client's files were lost, the wallet kept) then
+/// waits for blocks it can read instead of asking again and again for heights with no header.
+fn tip_of(s: &Status) -> Option<u32> {
+    if let Some(d) = s.decided {
+        return Some(d);
+    }
+    let tip = s.tip.as_ref()?.height;
+    (tip < s.scan_from).then_some(tip)
+}
+
 /// Whether `s` has `height` decided: the scan started at or below it and has reached it.
 fn covers(s: &Status, height: u32) -> bool {
     s.scan_from <= height && s.decided.is_some_and(|d| d >= height)
@@ -419,6 +430,25 @@ mod tests {
         assert!(!whole);
         assert_eq!(got.header, header);
         assert_eq!(got.txs, Vec::new());
+    }
+
+    #[test]
+    fn the_tip_given_is_never_above_the_header_tip() {
+        let at = |tip, decided, scan_from| {
+            tip_of(&Status {
+                scan_from,
+                ..status(tip, decided)
+            })
+        };
+        assert_eq!(at(Some(700), Some(690), 0), Some(690));
+        // Nothing decided yet below the header tip: wait.
+        assert_eq!(at(Some(700), None, 0), None);
+        assert_eq!(at(Some(700), None, 700), None);
+        assert_eq!(at(None, None, 0), None);
+        // The scan starts above the header tip: nothing to decide, the header tip stands, even
+        // when the wallet's own tip (the start less one) is far above it.
+        assert_eq!(at(Some(700), None, 701), Some(700));
+        assert_eq!(at(Some(0), None, 5_001), Some(0));
     }
 
     #[test]

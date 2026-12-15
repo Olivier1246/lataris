@@ -338,11 +338,6 @@ impl Scanner {
         !self.late.is_empty()
     }
 
-    /// Whether any height is decided.
-    pub const fn decided_any(&self) -> bool {
-        self.scanned.is_some()
-    }
-
     /// Begin the scan again at `start`, with nothing decided: the locks watched and the filters
     /// cached are kept, and so are the late heights the wallet has not been told of (it goes back
     /// to the lowest: one below `start` starts the scan again there when the wallet asks for it,

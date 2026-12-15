@@ -107,7 +107,13 @@ tools (linuxdeploy, the AppImage runtime, dpkg-shlibdeps, mksquashfs, Tauri's GS
    no extended attributes, every date and the image's own time `SOURCE_DATE_EPOCH`, zstd) and written after
    the pinned type2 runtime, instead of by linuxdeploy's AppImage plugin, whose `continuous` download and
    build-time stamps made the earlier AppImages differ on every build. Tauri's GStreamer plugin is left out
-   of the AppImage, as the Tauri CLI leaves it out unless the media framework is bundled.
+   of the AppImage, as the Tauri CLI leaves it out unless the media framework is bundled. The tray icon's
+   libraries are carried (`libayatana-appindicator3.so.1`, `libayatana-indicator3.so.7`,
+   `libayatana-ido3-0.4.so.0`, `libdbusmenu-gtk3.so.4`, `libdbusmenu-glib.so.4`, passed to linuxdeploy one by
+   one with `--library`): the app does not link them, `tray-icon` loads the first with `dlopen`, so linuxdeploy
+   would never deploy them, and the system's copy is built against the system's GLib, which the bundled
+   (Debian 12's) GLib cannot serve. AppRun puts the image's `usr/lib` first on `LD_LIBRARY_PATH`, so the
+   `dlopen` finds the bundled copy before the system's.
 5. **Verify** both (`scripts/verify-bundle.mjs`, below).
 
 | Installed from | `.deb` | AppImage |
@@ -117,7 +123,7 @@ tools (linuxdeploy, the AppImage runtime, dpkg-shlibdeps, mksquashfs, Tauri's GS
 | the web wallet | `/usr/lib/Lataris/wallet-web/` | `usr/lib/Lataris/wallet-web/` |
 | `BUILD-INFO.txt` | `/usr/lib/Lataris/BUILD-INFO.txt` | `usr/lib/Lataris/BUILD-INFO.txt` |
 | Tauri's GStreamer plugin (asset:// media; unused by this app) | `/usr/lib/Lataris/gstreamer-1.0/` | not carried |
-| GTK, WebKitGTK and their libraries | the distribution's (`Depends`) | bundled, from Debian 12 |
+| GTK, WebKitGTK, the tray icon's libraries and their libraries | the distribution's (`Depends`) | bundled, from Debian 12 |
 | glibc | the distribution's (`libc6 (>= …)` in `Depends`) | the user's system's: never bundled |
 
 The two programs are Tauri `resources`, not `externalBin` sidecars. Sidecars are installed next to
@@ -146,6 +152,10 @@ resources and keeps `bundle.active` false, so `cargo test`, `cargo clippy`, `des
   gpg-error and GMP, the names in linuxdeploy's excludelist that every desktop with GTK has). The one
   exception is `libcups.so.2` for GTK's CUPS print backend, loaded only for a print dialog. Such a library
   stops the AppImage at start on a system without it;
+- the tray icon's five libraries (`APPIMAGE_TRAY_LIBRARIES` in `scripts/stage-lib.mjs`) are not files in the
+  image, or are in a directory AppRun does not put on `LD_LIBRARY_PATH` (it puts `usr/lib` first, and the check
+  reads that from AppRun itself), so that the app's `dlopen` of the tray library would find the system's copy.
+  The libraries they ask for in turn are covered by the check before it;
 - with `--glibc-max`: an ELF file in either installer needs a newer glibc than that.
 
 It reads the AppImage's image with `unsquashfs` at the runtime's end (computed from its ELF header); it
@@ -161,7 +171,7 @@ can need a newer one.
 | Size | 22,486,768 bytes | 115,395,064 bytes (runtime 944,632; squashfs, zstd, 1 MiB blocks, 613 entries) |
 | SHA-256 | `111bcba324bd684b36818b3bea72ffd7e6575be8f7a98052d54988894029bfa2` | `9a29fd84af8f89f32c7f7040f77e5355c27dfb6e65bcc4877db9d5c0a9ad6b8d` |
 | Newest glibc needed | 2.34 (the app and the three programs; the GStreamer plugin 2.17) | 2.35 (WebKitGTK and cairo; the app and programs 2.34). The AppImage leaves out libcups and uses the system's, which GTK needs only for printing. It carries `libasound.so.2` (Debian 12's, glibc 2.34), which WebKitGTK's speech library `libflite` needs and linuxdeploy's excludelist leaves out: `bundle-linux.sh` passes it with `--library`. The build measured here did not carry it and did not start where the system has no ALSA library (Debian 12, Ubuntu 22.04 and 24.04 with GTK installed: "libasound.so.2: cannot open shared object file"); its size and hash are those of that build. It also carries `libharfbuzz.so.0` (Debian 12's 6.0, glibc 2.33), which the excludelist leaves out too: the bundled pango needs HarfBuzz 3.3 and 4.0 functions, and with Ubuntu 22.04's 2.7.4 the AppImage stopped at start ("libpango-1.0.so.0: undefined symbol: hb_ot_layout_get_horizontal_baseline_tag_for_script", exit 127) |
-| Dependencies | `Depends: libc6 (>= 2.34), libcairo2 (>= 1.10.0), libdbus-1-3 (>= 1.9.14), libgcc-s1 (>= 4.2), libgdk-pixbuf-2.0-0 (>= 2.36.9), libglib2.0-0 (>= 2.65.1), libgstreamer1.0-0 (>= 1.14.0), libgtk-3-0 (>= 3.21.5), libjavascriptcoregtk-4.1-0, libsoup-3.0-0 (>= 3.0.3), libwebkit2gtk-4.1-0 (>= 2.41.90)` (dpkg-shlibdeps) | none declared; it carries GTK, WebKitGTK 2.50.6 and their libraries from Debian 12 (209 ELF files) |
+| Dependencies | `Depends: libc6 (>= 2.34), libcairo2 (>= 1.10.0), libdbus-1-3 (>= 1.9.14), libgcc-s1 (>= 4.2), libgdk-pixbuf-2.0-0 (>= 2.36.9), libglib2.0-0 (>= 2.65.1), libgstreamer1.0-0 (>= 1.14.0), libgtk-3-0 (>= 3.21.5), libjavascriptcoregtk-4.1-0, libsoup-3.0-0 (>= 3.0.3), libwebkit2gtk-4.1-0 (>= 2.41.90)` (dpkg-shlibdeps) | none declared; it carries GTK, WebKitGTK 2.50.6, the tray icon's libraries and their libraries from Debian 12 (209 ELF files, before the tray icon's libraries were added) |
 | Where it should run | Debian 12 and newer; Ubuntu releases whose packages meet `Depends` (apt refuses it, with the reason, where they do not) | systems with glibc 2.35 or newer: Ubuntu 22.04 and newer, Debian 12 and newer |
 
 Installing and starting them is `scripts/desktop_smoke.sh` (below). It found the two libraries the
@@ -172,8 +182,16 @@ byte the release's; `verify-bundle.mjs` passed), passed all five checks on Ubunt
 (`SMOKE_IMAGES=ubuntu:22.04 SMOKE_KINDS=appimage scripts/desktop_smoke.sh`). Before that, `ldd -r` over its
 208 ELF files in `ubuntu:22.04`, with the library path its AppRun sets, found no undefined symbol and no
 missing version; the AppImage without it had 36 files reaching pango's three HarfBuzz symbols, and nothing
-else. A run of the whole default set (both installers on Debian 12, Ubuntu 22.04 and 24.04) with both
-libraries carried is still to come. The AppImage also needs from the system what every Linux desktop has and an AppImage leaves to it (X11 or Wayland, OpenGL, fontconfig,
+else. The same run found the tray icon's libraries: the AppImage that carried none of them stopped at start
+(exit 101, `Failed to load ayatana-appindicator3 or appindicator3 dynamic library`) on Ubuntu 24.04, whose
+GLib is 2.80, with and without the distribution's `libayatana-appindicator3-1` (installed, its
+`libayatana-ido3-0.4.so.0` needs `g_once_init_leave_pointer`, which GLib 2.80 added and the bundled GLib lacks; not installed, there is nothing to
+load), and the `.deb` stopped the same way on a system that had lost that package. With the tray icon's five
+libraries carried (214 ELF files, glibc 2.35 still the newest needed) the AppImage and the `.deb`, built twice
+in the pinned image from one release tarball with the work directory mounted at two paths and under two host
+names, came out byte for byte the same and passed `verify-bundle.mjs`; the whole default set of the smoke test
+(the four kinds on Debian 12, Ubuntu 22.04 and Ubuntu 24.04: GLib 2.74, 2.72 and 2.80) passed, and so did the
+four on Debian 13 (GLib 2.84, `SMOKE_IMAGES=debian:13`). The AppImage also needs from the system what every Linux desktop has and an AppImage leaves to it (X11 or Wayland, OpenGL, fontconfig,
 D-Bus); the type2 runtime needs no `libfuse2`. Nothing checks those on the user's system beforehand: an
 AppImage has no dependency list. At build time `verify-bundle.mjs` checks that the image asks the system
 for nothing beyond that list (above). A release of another commit gives other hashes; its `SHA256SUMS` lists them.
@@ -187,20 +205,34 @@ for nothing beyond that list (above). A release of another commit gives other ha
 
 ### Smoke test of the installers
 `scripts/desktop_smoke.sh [DIST]` installs each installer in a clean container and runs it: for each of
-`debian:12` and `ubuntu:24.04`, the `.deb` through `apt-get install` (which must resolve its `Depends`
-from that distribution) and the AppImage (run extracted, `APPIMAGE_EXTRACT_AND_RUN=1`, on top of
-`libgtk-3-0`, `libgl1`, `libegl1` and `libgbm1`, which stand for what a desktop system has). As an
-unprivileged user, in a D-Bus session under `xvfb-run`, with a regtest `settings.json` so the first-run
+`debian:12`, `ubuntu:24.04` and `ubuntu:22.04` (`SMOKE_IMAGES`; `debian:13` has GLib 2.80 or newer too), four
+kinds (`SMOKE_KINDS`):
+- `deb`: the `.deb` through `apt-get install`, which must resolve its `Depends` from the distribution
+  (`libayatana-appindicator3-1` among them);
+- `appimage`: the AppImage (run extracted, `APPIMAGE_EXTRACT_AND_RUN=1`) on top of `libgtk-3-0`, `libgl1`,
+  `libegl1`, `libgbm1`, `libgpg-error0`, `libgmp10` and `libcom-err2`, which stand for what a desktop system
+  has and an AppImage leaves to it, and no appindicator library: the tray icon must come from the libraries
+  the AppImage carries;
+- `appimage-host-tray`: the same, on a system that also has the distribution's `libayatana-appindicator3-1`.
+  Where the distribution's GLib is 2.80 or newer (Ubuntu 24.04) that library needs `g_once_init_leave_pointer`
+  (added in GLib 2.80), which the GLib the AppImage carries does not have, so the tray icon must come from the AppImage's libraries and not
+  the system's;
+- `deb-no-tray`: the `.deb`, then `libayatana-appindicator3-1` removed again: the app must start without a
+  tray icon and say so in its log (`no tray icon`).
+
+As an unprivileged user, in a D-Bus session under `xvfb-run`, with a regtest `settings.json` so the first-run
 screen is skipped, it checks that `latarisd` and `ltr-walletd` start as the app's children, that the wallet
-service serves the web wallet on `127.0.0.1:47574`, and that the "Lataris Wallet" window opens; then it
-closes the main window with `WM_DELETE_WINDOW` (what a window manager sends for the close button, which the
-app treats as Quit) and checks that within two minutes no app, `latarisd`, `ltr-walletd` or WebKit process
-is left and the app exited 0.
+service serves the web wallet on `127.0.0.1:47574`, that the "Lataris Wallet" window opens, that the tray icon
+was made from the library the kind expects (the app's memory map names it: the AppImage's own, or the
+system's) or, for `deb-no-tray`, that the app went without one; then it closes the main window with
+`WM_DELETE_WINDOW` (what a window manager sends for the close button, which the app treats as Quit) and checks
+that within two minutes no app, `latarisd`, `ltr-walletd` or WebKit process is left, the app exited 0, and its
+log has no panic.
 
 ```sh
 scripts/release.sh --in-image                   # or any DIST holding Lataris_*_amd64.deb and .AppImage
 scripts/desktop_smoke.sh                        # DIST defaults to dist/
-SMOKE_IMAGES="debian:12" SMOKE_KINDS=deb scripts/desktop_smoke.sh dist   # one combination
+SMOKE_IMAGES="ubuntu:24.04" SMOKE_KINDS="appimage appimage-host-tray" scripts/desktop_smoke.sh dist   # some combinations
 ```
 
 It needs docker and network (apt in the containers) and runs each container under `scripts/heavy.sh`. The
@@ -557,10 +589,17 @@ first, then this run's.
 
 ### Tray, background, start at login
 A tray icon (Tauri's own, with the menu Show Lataris, Open the wallet, Quit) exists wherever the system has a
-tray. **Keep running in the background** (off by default) makes the close button hide the window instead of
+tray. On Linux it needs the system's appindicator library (`libayatana-appindicator3.so.1`, or
+`libappindicator3.so.1`), which `tray-icon` loads when it builds the icon and stops the program without; the
+app tries the same names first (`tray::create`) and, where none loads, or the icon cannot be made for another
+reason, starts without a tray icon: it prints `no tray icon: <reason>` to its standard error and puts the line
+in its own log. The AppImage carries the library and what it asks for, and the `.deb` depends on
+`libayatana-appindicator3-1`, so this is a system that has removed them. **Keep running in the background**
+(off by default) makes the close button hide the window instead of
 quitting: the node and the wallet keep running and the tray icon brings the window back. It applies only if
 the tray icon exists (`tray::close_action`), because a hidden app with nothing to bring it back would be lost;
-the screen says so when there is no tray. **Start when I sign in** (off by default, `tauri-plugin-autostart`)
+the screen says so when there is no tray, and the close button then quits the app, as on every system without
+a tray icon. A login start (`--background`) shows the window when there is no tray icon to open it from. **Start when I sign in** (off by default, `tauri-plugin-autostart`)
 adds the system's login entry (a Windows registry entry, a macOS LaunchAgent, a Linux autostart file) that
 starts the app with `--background`; with a tray icon the window then starts hidden. Starting the app again
 brings the running one forward.

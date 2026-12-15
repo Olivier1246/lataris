@@ -4,6 +4,13 @@
 //! window quits, unless the person chose "keep running in the background" *and* the tray icon
 //! exists: a hidden app with no icon to bring it back would be lost. Started at login the app
 //! opens hidden in the tray (`--background`), and shows its window when asked.
+//!
+//! On Linux the tray icon needs the system's appindicator library, which `tray-icon` loads while the
+//! icon is built and stops the program without ([`create`] finds out first). An app that cannot make
+//! its tray icon, for that or any other reason, runs without one.
+
+use std::any::Any;
+use std::panic::{self, AssertUnwindSafe};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -82,34 +89,137 @@ fn menu(app: &AppHandle, text: &NativeText) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&show, &wallet, &line, &quit])
 }
 
-/// Make the tray icon. `None` where the system gives no tray (the app then quits when its window
-/// closes, as it always did).
-pub fn create(app: &AppHandle, text: &NativeText) -> Option<TrayIcon> {
-    let icon = app.default_window_icon()?.clone();
-    let menu = menu(app, text).ok()?;
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
-        .tooltip(&text.tray_tooltip)
-        .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            MENU_SHOW => show_main(app),
-            MENU_WALLET => crate::open_wallet_from_tray(app),
-            MENU_QUIT => crate::begin_quit(app),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                show_main(tray.app_handle());
-            }
-        })
-        .build(app)
-        .ok()
+/// The libraries `tray-icon` loads its icon through, in the order `libappindicator-sys` (version 0.10,
+/// with its `backcompat` feature, which `Cargo.lock` and the build keep on) tries them: the first that
+/// loads is the one used.
+#[cfg(target_os = "linux")]
+const TRAY_LIBRARIES: [&str; 4] = [
+    "libayatana-appindicator3.so.1",
+    "libappindicator3.so.1",
+    "libayatana-appindicator3.so",
+    "libappindicator3.so",
+];
+
+/// The first of `names` that `load` accepts, or why each was refused.
+#[cfg(any(target_os = "linux", test))]
+fn first_loadable<'a>(
+    names: &[&'a str],
+    mut load: impl FnMut(&str) -> Result<(), String>,
+) -> Result<&'a str, String> {
+    let mut refused = Vec::new();
+    for name in names {
+        match load(name) {
+            Ok(()) => return Ok(name),
+            Err(why) => refused.push(why),
+        }
+    }
+    Err(refused.join("; "))
+}
+
+/// Load `name` as `libloading` (which `libappindicator-sys` uses) does: lazily binding, symbols kept
+/// to the library. A library that loads stays loaded: `libappindicator-sys` asks for the same one
+/// next, and the app needs it until it exits.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn dlopen(name: &str) -> Result<(), String> {
+    let c_name = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
+    // SAFETY: dlopen(3) with a NUL-terminated name; a library's initialisers run as they do when
+    // `libappindicator-sys` loads it a moment later.
+    let handle = unsafe { libc::dlopen(c_name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
+    if !handle.is_null() {
+        return Ok(());
+    }
+    // SAFETY: dlerror(3) is either null or a NUL-terminated message valid until this thread's next dl
+    // call, copied at once.
+    let why = unsafe {
+        let msg = libc::dlerror();
+        if msg.is_null() {
+            String::new()
+        } else {
+            std::ffi::CStr::from_ptr(msg).to_string_lossy().into_owned()
+        }
+    };
+    Err(if why.is_empty() {
+        format!("{name}: cannot be loaded")
+    } else {
+        why
+    })
+}
+
+/// Whether the system's tray library can be loaded, and why not. `libappindicator-sys` panics on a
+/// library it cannot load (and the panic takes the whole app down), so this asks first, by the same
+/// names. Only Linux's tray icon goes through such a library.
+#[cfg(target_os = "linux")]
+fn library_available() -> Result<(), String> {
+    first_loadable(&TRAY_LIBRARIES, dlopen).map(|_| ())
+}
+
+/// The text of a panic's payload.
+fn panic_text(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic".to_owned())
+}
+
+/// Run `f`; a panic in it, which `libappindicator-sys` raises for a library that loads but lacks a
+/// function, is an error here and not the end of the app.
+fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    panic::catch_unwind(AssertUnwindSafe(f))
+        .unwrap_or_else(|payload| Err(format!("panicked: {}", panic_text(&*payload))))
+}
+
+/// The line the app's log gets when it runs without a tray icon.
+pub fn missing_note(why: &str) -> String {
+    format!("no tray icon ({why}): closing the window quits the app")
+}
+
+/// Make the tray icon. `Err` with the reason where the system gives no tray (the app then quits when
+/// its window closes, as it always did); the reason is also printed to the standard error, where the
+/// app's own log does not exist yet.
+pub fn create(app: &AppHandle, text: &NativeText) -> Result<TrayIcon, String> {
+    build(app, text).inspect_err(|why| {
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("lataris-desktop: no tray icon: {why}");
+        }
+    })
+}
+
+fn build(app: &AppHandle, text: &NativeText) -> Result<TrayIcon, String> {
+    #[cfg(target_os = "linux")]
+    library_available()?;
+    let icon = app
+        .default_window_icon()
+        .ok_or("the app has no icon")?
+        .clone();
+    let menu = menu(app, text).map_err(|e| format!("the tray menu: {e}"))?;
+    guarded(|| {
+        TrayIconBuilder::with_id(TRAY_ID)
+            .icon(icon)
+            .tooltip(&text.tray_tooltip)
+            .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, event| match event.id.as_ref() {
+                MENU_SHOW => show_main(app),
+                MENU_WALLET => crate::open_wallet_from_tray(app),
+                MENU_QUIT => crate::begin_quit(app),
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    show_main(tray.app_handle());
+                }
+            })
+            .build(app)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Put new texts on the tray icon's menu and tooltip.
@@ -152,6 +262,66 @@ mod tests {
             &args(&["app", "lataris:tlt1x", "--background"]),
             true
         ));
+    }
+
+    #[test]
+    fn the_first_library_that_loads_is_used_and_the_rest_are_not_tried() {
+        let mut tried = Vec::new();
+        let got = first_loadable(&["a.so.1", "b.so.1", "c.so"], |n| {
+            tried.push(n.to_owned());
+            if n == "b.so.1" {
+                Ok(())
+            } else {
+                Err(format!("{n}: no"))
+            }
+        });
+        assert_eq!(got, Ok("b.so.1"));
+        assert_eq!(tried, ["a.so.1", "b.so.1"]);
+    }
+
+    #[test]
+    fn no_library_that_loads_gives_every_reason() {
+        let got = first_loadable(&["a.so.1", "b.so.1"], |n| Err(format!("{n}: refused")));
+        assert_eq!(got, Err("a.so.1: refused; b.so.1: refused".to_owned()));
+        assert!(first_loadable(&[], |_| Ok(())).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_tray_libraries_are_tried_in_libappindicator_sys_order() {
+        assert_eq!(
+            TRAY_LIBRARIES,
+            [
+                "libayatana-appindicator3.so.1",
+                "libappindicator3.so.1",
+                "libayatana-appindicator3.so",
+                "libappindicator3.so",
+            ]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dlopen_tells_a_library_that_loads_from_one_that_does_not() {
+        assert_eq!(dlopen("libc.so.6"), Ok(()));
+        let why = dlopen("liblataris-no-such-library.so.9").unwrap_err();
+        assert!(why.contains("liblataris-no-such-library.so.9"), "{why}");
+        assert_eq!(
+            first_loadable(&["liblataris-no-such-library.so.9", "libc.so.6"], dlopen),
+            Ok("libc.so.6")
+        );
+    }
+
+    #[test]
+    fn a_panic_while_making_the_icon_is_an_error() {
+        assert_eq!(guarded(|| Ok(7)), Ok(7));
+        assert_eq!(guarded::<()>(|| Err("no".into())), Err("no".to_owned()));
+        let from_str = guarded::<()>(|| panic::panic_any("no library"));
+        assert_eq!(from_str, Err("panicked: no library".to_owned()));
+        let from_string = guarded::<()>(|| panic::panic_any(String::from("no function")));
+        assert_eq!(from_string, Err("panicked: no function".to_owned()));
+        let other = guarded::<()>(|| panic::panic_any(5_u8));
+        assert_eq!(other, Err("panicked: a panic".to_owned()));
     }
 
     #[test]

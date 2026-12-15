@@ -1090,9 +1090,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    // The tray icon first: whether it exists decides whether the window may start hidden.
+    // The tray icon first: whether it exists decides whether the window may start hidden. Without one
+    // (no tray library on this system, or no tray) the app runs on: its window's close button quits it.
     let native = NativeText::for_system();
-    let tray_exists = tray::create(&handle, &native).is_some();
+    let no_tray = tray::create(&handle, &native).err();
+    let tray_exists = no_tray.is_none();
     let args: Vec<String> = std::env::args().collect();
     let hidden = tray::starts_hidden(&args, tray_exists);
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
@@ -1117,6 +1119,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         problem,
         &defaults,
     );
+    if let Some(why) = &no_tray {
+        sup.logs()
+            .push(process::Source::App, &tray::missing_note(why));
+    }
     let schedule = Schedule {
         checked_at: ui_state.update_checked_at,
         attempted_at: ui_state.update_attempted_at,

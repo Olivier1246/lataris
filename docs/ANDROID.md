@@ -453,14 +453,16 @@ and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed
 - **First sync**: a restored wallet scans from genesis; a birth height would shorten a restore. With nodes that serve
   filters in two networks it scans filters; with fewer (on main at launch, the seed alone) it reads every block whole
   (block mode, [LIGHT.md](LIGHT.md)): about 175 kB on main today, but 1.44 GB for each day of 1 MB blocks. After a
-  restart of the app the scan starts at the wallet's next height, so only the blocks since its last sync are read
-  again; while a swap is open (or a swap restore is pending) the swap's index reads again from ten blocks below the
-  wallet's birth, and the scan then reads from there once. Creating a wallet never waits for the network: its birth height is the light client's last scanned height
+  restart of the app the scan normally starts at the wallet's next height, so only the blocks since its last sync are
+  read again; while a swap is open (or a swap restore is pending) the swap's index reads again from ten blocks below
+  the wallet's birth, and the scan then reads from there once; and a start can also read from the first block, when
+  the wallet gives no starting height before the scan decides its first height. Creating a wallet never waits for the network: its birth height is the light client's last scanned height
   that filters in two networks or the scan checkpoint back (in block mode on main at most block 640), or 0 while
   nothing is scanned yet, which only makes the wallet scan more. With one node reachable the app trusts that node for
-  everything above block 640, and it cannot tell how many nodes it really reaches ([LIGHT.md](LIGHT.md), "Who it
-  trusts"): while the network has this few public nodes, no payment the app shows as received or confirmed is final;
-  check anything of value on the explorer or a full node.
+  everything above block 640, a heavier chain forking below it makes the wallet roll back to the fork, and the app
+  cannot tell how many nodes it really reaches ([LIGHT.md](LIGHT.md), "Who it trusts"): until the app can authenticate
+  what it connects to (not built), however many public nodes there are, no payment the app shows as received or
+  confirmed is final; check anything of value on the explorer or a full node.
 - **Session**: the bridge signs in again when walletd's 12-hour session ends; the page never shows its "paste a login link"
   screen in the app.
 - **Camera / QR scanning** (the wallet's scan page) needs the `CAMERA` permission and a runtime request: not in this pass.

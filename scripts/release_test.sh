@@ -721,6 +721,15 @@ grep -qE "^ +libayatana-appindicator3-dev=[^ ]+ ?\\\\?;?$" "$dockerfile" &&
 grep -qF 'depends="$depends, libayatana-appindicator3-1"' "$ROOT/apps/desktop/scripts/bundle-linux.sh" &&
   grep -qF '"libayatana-appindicator3-1"' "$ROOT/apps/desktop/scripts/verify-bundle.mjs" &&
   ok "the .deb names libayatana-appindicator3-1 and verify-bundle.mjs requires it" || bad "the .deb does not name libayatana-appindicator3-1"
+# The AppImage carries the tray icon's libraries (tray-icon loads them with dlopen, so linuxdeploy does not
+# follow them): bundle-linux.sh passes each to linuxdeploy, stage-lib.mjs lists them, verify-bundle.mjs checks them.
+tray_ok=1
+for lib in libayatana-appindicator3.so.1 libayatana-indicator3.so.7 libayatana-ido3-0.4.so.0 libdbusmenu-gtk3.so.4 libdbusmenu-glib.so.4; do
+  grep -qF "$lib" "$ROOT/apps/desktop/scripts/bundle-linux.sh" && grep -qF "\"$lib\"" "$ROOT/apps/desktop/scripts/stage-lib.mjs" || tray_ok=0
+done
+grep -qF 'trayLibraryProblems(' "$ROOT/apps/desktop/scripts/verify-bundle.mjs" && grep -qF '"${tray_libraries[@]}"' "$ROOT/apps/desktop/scripts/bundle-linux.sh" || tray_ok=0
+[ "$tray_ok" = 1 ] && ok "the AppImage carries the tray icon's five libraries and verify-bundle.mjs checks them" ||
+  bad "the AppImage does not carry the tray icon's libraries, or verify-bundle.mjs does not check them"
 
 # bundle-linux.sh stops at once outside the image (no SOURCE_DATE_EPOCH, no tools) rather than build.
 printf 'x' >"$tmp/lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz"

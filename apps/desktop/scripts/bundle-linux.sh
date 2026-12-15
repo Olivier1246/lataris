@@ -24,9 +24,11 @@
 #    after the pinned type2 runtime, instead of by linuxdeploy's AppImage plugin. libcups is left out (the
 #    system's is used), so the AppImage needs glibc 2.35 at most: Ubuntu 22.04 and newer. libasound and
 #    libharfbuzz are carried although linuxdeploy's excludelist leaves them out (not every system has
-#    libasound; the bundled pango needs a newer HarfBuzz than Ubuntu 22.04's).
+#    libasound; the bundled pango needs a newer HarfBuzz than Ubuntu 22.04's). The tray icon's libraries
+#    are carried too (libayatana-appindicator3 and the four it asks for), because the app loads them with
+#    dlopen, which no ELF file names, and they must be the build's, next to the bundled GLib.
 # 5. scripts/verify-bundle.mjs on both, with the dates, the owners, the glibc floor and, in the AppImage,
-#    every library its ELF files ask for.
+#    every library its ELF files ask for and the tray icon's libraries.
 #
 # Needs SOURCE_DATE_EPOCH, and what the image provides: LTR_LINUXDEPLOY, LTR_LINUXDEPLOY_GTK_PLUGIN,
 # LTR_APPRUN, LTR_APPIMAGE_RUNTIME, LTR_TAURI_TOOLS_CACHE (copied into XDG_CACHE_HOME, where the Tauri CLI
@@ -210,7 +212,19 @@ appimage_excluded='libcups.so*;libavahi-client.so*;libavahi-common.so*'
 # system's: run in ubuntu:22.04 with the AppImage's library path (ldd -r over every ELF file), the bundled
 # pango, cairo, GTK and WebKitGTK need nothing newer from fontconfig 2.13, FreeType 2.11, FriBidi, expat or
 # zlib than 22.04 has.
-# verify-bundle.mjs checks that every library any ELF file asks for is carried or one the system provides.
+# Also carried, and not because the excludelist names them: the tray icon's libraries. The app does not link
+# them: tray-icon (libappindicator-sys) loads libayatana-appindicator3.so.1 with dlopen when it builds the icon, so
+# linuxdeploy, which follows only what an ELF file names, would never deploy them. Without them the dlopen found
+# the system's copy, built against the system's GLib. On a system with GLib 2.80 or newer its
+# libayatana-ido3-0.4.so.0 needs g_once_init_leave_pointer, which GLib 2.80 added and the bundled GLib (Debian
+# 12's 2.74) lacks, so the load failed and libappindicator-sys stopped the app ("Failed to load
+# ayatana-appindicator3 or appindicator3 dynamic library"); on a system with no appindicator it failed the same
+# way. The five are the build's own (libayatana-appindicator3.so.1 and the four it asks for, named one by one so
+# that nothing depends on how far linuxdeploy follows a --library), as the Tauri CLI's own AppImage carries the
+# library of the tray. AppRun (AppImageKit's) puts the image's usr/lib first on LD_LIBRARY_PATH, so the dlopen by
+# name finds the bundled copy before the system's, and the bundled copy finds its own libraries there.
+# verify-bundle.mjs checks that every library any ELF file asks for is carried or one the system provides, and
+# that the five are in the image where AppRun's library path reaches them.
 system_library() {   # system_library NAME: the path of the build system's NAME
   local d
   for d in /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu /usr/lib64 /usr/lib; do
@@ -220,10 +234,15 @@ system_library() {   # system_library NAME: the path of the build system's NAME
 }
 asound="$(system_library libasound.so.2)" || fail "no libasound.so.2 on this system (the pinned image has libasound2)"
 harfbuzz="$(system_library libharfbuzz.so.0)" || fail "no libharfbuzz.so.0 on this system (the pinned image has libharfbuzz0b)"
+tray_libraries=()
+for lib in libayatana-appindicator3.so.1 libayatana-indicator3.so.7 libayatana-ido3-0.4.so.0 libdbusmenu-gtk3.so.4 libdbusmenu-glib.so.4; do
+  found="$(system_library "$lib")" || fail "no $lib on this system (the pinned image has libayatana-appindicator3-dev, which installs it)"
+  tray_libraries+=(--library "$found")
+done
 if ! (cd "$tmp/appimage" && TMPDIR="$tmp/appimage/run" ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 PATH="$tools:$PATH" \
   LINUXDEPLOY_EXCLUDED_LIBRARIES="$appimage_excluded" \
   "$tools/linuxdeploy-x86_64.AppImage" --appimage-extract-and-run --verbosity 1 --appdir "$appdir" \
-  --library "$asound" --library "$harfbuzz" --plugin gtk \
+  --library "$asound" --library "$harfbuzz" "${tray_libraries[@]}" --plugin gtk \
   >"$tmp/linuxdeploy.log" 2>&1); then
   tail -40 "$tmp/linuxdeploy.log" >&2
   fail "linuxdeploy failed"

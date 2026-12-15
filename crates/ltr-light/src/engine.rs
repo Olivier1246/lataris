@@ -772,13 +772,8 @@ impl Engine {
             },
         );
         self.ask_headers(id, None);
-        // A conflict waits for a filter peer from a network group that was not in it.
-        if filters
-            && let Round::Conflict { groups } = &self.round
-            && !groups.contains(&netgroup(&addr))
-        {
-            self.round = Round::Idle;
-        }
+        // A conflict waits for a filter peer from a network group that was not in it
+        // ([`Engine::drive`], once the peer has the block it is about).
     }
 
     /// Filter peers that have the block at `height` of the active chain, fewest timeouts first.
@@ -1630,12 +1625,14 @@ impl Engine {
                     "filter peers disagree and nothing settles it: waiting for another"
                 );
                 self.conflict = Some(r.height);
-                // The network groups of every filter peer connected now: a peer that comes
-                // back from one of them (the liar reconnecting) breaks nothing.
-                let groups = self
-                    .peers
-                    .values()
-                    .filter(|p| p.filters)
+                // The network groups of the peers that took part: a peer that comes back from
+                // one of them (the liar reconnecting) breaks nothing; one from another group
+                // that could not take part (it connected, or had the block, too late) does.
+                let groups = r
+                    .groups
+                    .iter()
+                    .flat_map(|g| &g.peers)
+                    .filter_map(|id| self.peers.get(id))
                     .map(|p| netgroup(&p.addr))
                     .collect();
                 self.round = Round::Conflict { groups };
@@ -1756,16 +1753,18 @@ impl Engine {
 
     /// Move the scan's start ([`Input::ScanFrom`]). Lowered whenever a caller needs a height
     /// below it: the scan begins again there. Raised only once, the first time it is moved, and
-    /// only while nothing is decided and nothing found is still to be told (no re-check
-    /// pending, no late height): the wallet's next height after a restart. Once anything has
-    /// moved the start or decided a height, a higher start is ignored, so callers that need
-    /// different heights (the wallet at its tip, a swap's index from its birth) never make the
-    /// scan go back and forth: it reads from the lowest once and goes on.
+    /// only to a height the scan has not reached, with nothing found still to be told (no
+    /// re-check pending, no late height): the wallet's next height after a restart, even when
+    /// it comes after the scan has decided some heights. The heights decided below it are
+    /// forgotten (nothing is decided below the start, so the wallet is told of no gap: the next
+    /// height decided is the new start) and their pending block requests dropped. Once anything
+    /// has moved the start, a higher one is ignored, so callers that need different heights (the
+    /// wallet at its tip, a swap's index from its birth) never make the scan go back and forth:
+    /// it reads from the lowest once and goes on.
     fn scan_from(&mut self, start: u32) {
         let lower = start < self.scan.start();
-        let raise = start > self.scan.start()
+        let raise = start > self.scan.next()
             && !self.start_moved
-            && !self.scan.decided_any()
             && !self.scan.rechecking()
             && !self.scan.has_late();
         if lower || raise {
@@ -1777,6 +1776,19 @@ impl Engine {
             self.scan.restart(start);
             self.reader = None;
             self.start_moved = true;
+        }
+        if raise {
+            let gone: Vec<PeerId> = self
+                .fetch
+                .range(..start)
+                .filter_map(|(_, f)| f.peer)
+                .collect();
+            for id in gone {
+                if let Some(p) = self.peers.get_mut(&id) {
+                    p.blocks_in_flight = p.blocks_in_flight.saturating_sub(1);
+                }
+            }
+            self.fetch.retain(|h, _| *h >= start);
         }
     }
 
@@ -2276,10 +2288,11 @@ impl Engine {
 
     fn drive(&mut self) {
         if let Round::Conflict { groups } = &self.round {
+            let at = self.conflict.unwrap_or(0);
             let fresh = self
                 .peers
                 .values()
-                .any(|p| p.filters && !groups.contains(&netgroup(&p.addr)));
+                .any(|p| p.filters && p.best >= at && !groups.contains(&netgroup(&p.addr)));
             if fresh {
                 self.round = Round::Idle;
             }

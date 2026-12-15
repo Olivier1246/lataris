@@ -114,7 +114,8 @@ before).
   is kept in memory only; after a restart it begins at the wallet's next height
   (`Input::ScanFrom`, sent by `LightSource::with_from`, as the app's `LightNode` does), or at its
   birth height while a restore's first scan or a rescan runs. That start is raised only once, and
-  only before anything is decided. A caller that needs a lower height starts the scan again there:
+  only before anything is decided: a wallet that gives no starting height in time (it is busy
+  when the light client starts) leaves the scan reading from the first block. A caller that needs a lower height starts the scan again there:
   a rollback, another wallet, or an open swap (or a pending swap restore), whose index reads the
   chain again from ten blocks below the wallet's birth at every start of the app. The scan then
   reads from there once and is never raised again in that run, so the blocks below the wallet's
@@ -142,19 +143,25 @@ before).
   phone's only source, the peer can stop passing on the real chain's headers and out-mine its
   last few blocks from a fork below them, at that same cost per block, so a payment the phone
   saw on the real chain with a few confirmations can disappear again. Only a chain whose work
-  since the fork beats what the phone holds does that; at or below the scan checkpoint nothing
-  can change. The phone cannot tell how many nodes it really reaches: whoever controls the
+  since the fork beats what the phone holds does that, and the same holds for a fork below the
+  scan checkpoint: the header chain follows a heavier chain wherever it forks (main sets no header
+  checkpoint in the light client), and while it lacks the checkpoint block nothing new is decided
+  from it, but the wallet, which compares its tip with the header chain first, rolls back to the
+  fork, so every payment shown above the fork disappears until the real chain comes back. The
+  phone cannot tell how many nodes it really reaches: whoever controls the
   seed's DNS or the phone's network path can answer with several addresses that are all theirs,
   and the app shows neither its peers nor its mode. Pinning the seed's key (as a node can with
   `addnode addr#fingerprint`, SPEC P2P-16) is not built into the light client. The rule for
-  users, while the network has this few public nodes: no payment the Android app shows as
-  received or confirmed is final; for anything of value, check it on the explorer or on a full
-  node.
+  users, until the app can authenticate what it connects to (not built), however many public
+  nodes there are: no payment the Android app shows as received or confirmed is final; for
+  anything of value, check it on the explorer or on a full node.
 - **The scan checkpoint.** That is why on main nothing
   is decided, in either mode, until the header chain holds the scan checkpoint, main's block 640
   (`aeec757434c4a2c58dab2ff3489a7f4dd14f7b20f51aa63fc214aead2b4e66f7`, chain work `0x064af806`), and
   has at least its work (`LightConfig::scan_checkpoint`, set in this crate, not in the consensus
-  rules). A heavier-looking chain that does not hold that block is not shown to the wallet at all.
+  rules). Nothing is decided from a chain that does not hold that block, however heavy; it does not
+  keep the header chain from following such a chain, and a wallet then rolls back to the fork
+  (above).
   The testnet and regtest have no scan checkpoint. `Status::scan` says which mode is in use, or
   why the scan waits (`WaitingForFilterPeers`, `WaitingForCheckpoint`).
 - **What it costs.** Every block from where the scan starts, in order: at most 8 fetched ahead of
@@ -166,8 +173,11 @@ before).
   about 175 kB at height 725. At 1 MB blocks it would be 1.44 GB for each day of the chain, about
   43 GB for a month and 526 GB for a year of one-minute blocks, where filter mode downloads a
   filter per block and only the blocks that concern the wallet: block mode is for a network with
-  too few filter servers, not the normal way. After a restart the scan starts at the wallet's
-  next height, so only the blocks since are fetched again, unless a swap is open (above).
+  too few filter servers, not the normal way. After a restart the scan normally starts at the
+  wallet's next height, so only the blocks since its last sync are fetched again; from ten blocks
+  below the wallet's birth while a swap is open (above); and from the first block when the
+  wallet gives no starting height before the scan decides its first height (it is busy, for
+  one, when the light client starts).
 - **Privacy.** Every block from where the scan starts is fetched, so the peer learns nothing from
   which ones, but it does learn where the scan starts: after a restart, the height after the
   wallet's tip, which tells it when the wallet last synced. With one filter peer connected,

@@ -26,7 +26,12 @@
 //   a system without that library ("error while loading shared libraries"). A library is left to the
 //   system only where the oldest supported one (Ubuntu 22.04) has it new enough for the bundled libraries:
 //   HarfBuzz is not (2.7.4; the bundled pango needs 4.0), so an AppImage without its own libharfbuzz.so.0
-//   fails here rather than at start there ("undefined symbol: hb_ot_layout_…").
+//   fails here rather than at start there ("undefined symbol: hb_ot_layout_…");
+// - the tray icon's libraries (APPIMAGE_TRAY_LIBRARIES: libayatana-appindicator3 and the four it asks for) are
+//   files in the image, in a directory AppRun puts on LD_LIBRARY_PATH (AppRun puts usr/lib first), so the app's
+//   dlopen of the tray library finds the bundled copy, built against the bundled GLib, and not the system's,
+//   which a newer GLib's symbols can keep the bundled GLib from loading (the app stops at start without a tray
+//   library that loads); the check above covers what they ask for in turn.
 // Both: with --glibc-max, no ELF file may need a glibc newer than that (2.36: Debian 12).
 //
 // Usage: node scripts/verify-bundle.mjs [--deb <file.deb>] [--appimage <file.AppImage>]
@@ -42,7 +47,9 @@ import { fileURLToPath } from "node:url";
 
 import {
   APPIMAGE_HOST_LIBRARIES,
+  APPIMAGE_TRAY_LIBRARIES,
   appImageOffset,
+  appRunPutsLibrariesFirst,
   checkLibcDepends,
   compareVersions,
   dependsNames,
@@ -51,6 +58,7 @@ import {
   neededLibraries,
   parseListing,
   squashfsSuperblock,
+  trayLibraryProblems,
   unresolvedLibraries,
   utcStamp,
   deepLinkSchemes,
@@ -180,6 +188,23 @@ function libraryProblems(root) {
   });
   const summary = `${needs.size} ELF files ask for ${names.size} libraries; ${fromHost.length} left to the system: ${fromHost.join(" ")}`;
   return { problems, summary };
+}
+
+/** The files under `root`, and the links that lead to a file under `root`, as paths relative to it. */
+function carriedPaths(root) {
+  const real = fs.realpathSync(root);
+  const paths = [];
+  const visit = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) visit(p);
+      else if (e.isFile() || (e.isSymbolicLink() && fs.statSync(p, { throwIfNoEntry: false })?.isFile() && fs.realpathSync(p).startsWith(`${real}${path.sep}`))) {
+        paths.push(path.relative(root, p).split(path.sep).join("/"));
+      }
+    }
+  };
+  visit(root);
+  return paths;
 }
 
 /** Whether the app carries Tauri's mark for this kind of package (tauri-bundler's patch_binary). */
@@ -319,6 +344,13 @@ function checkAppImage(file) {
     }
     const libs = libraryProblems(root);
     problems.push(...libs.problems);
+    const files = carriedPaths(root);
+    problems.push(...trayLibraryProblems(files));
+    // AppImageKit's AppRun is the program AppRun.wrapped when linuxdeploy's plugins wrap it in a script.
+    const appRun = path.join(root, fs.existsSync(path.join(root, "AppRun.wrapped")) ? "AppRun.wrapped" : "AppRun");
+    if (fs.existsSync(appRun) && !appRunPutsLibrariesFirst(fs.readFileSync(appRun))) {
+      problems.push(`${path.basename(appRun)} does not put the image's usr/lib on LD_LIBRARY_PATH: the bundled libraries would not be found first`);
+    }
     const compared = commonChecks(path.join(root, "usr/lib", PRODUCT), floor, problems);
     console.log(`verify-bundle: ${path.basename(file)}, ${fs.statSync(file).size} bytes, sha256 ${sha256(file)}`);
     console.log(
@@ -329,6 +361,7 @@ function checkAppImage(file) {
     const shown = (l) => /^(AppRun|usr\/bin\/|usr\/lib\/Lataris\/|usr\/lib\/x86_64-linux-gnu\/webkit2gtk)/.test(l) || (floor && l.endsWith(` GLIBC_${floor}`));
     for (const l of lines.filter(shown)) console.log(`  ${l}`);
     console.log(`  ${libs.summary}`);
+    console.log(`  the tray icon's libraries: ${files.filter((f) => APPIMAGE_TRAY_LIBRARIES.includes(path.posix.basename(f))).join(" ")}`);
     console.log(`  ${compared} staged files identical in the AppImage`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

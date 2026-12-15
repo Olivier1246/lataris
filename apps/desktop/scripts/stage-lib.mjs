@@ -178,6 +178,8 @@ export function neededLibraries(objdumpText) {
  *   calls functions of HarfBuzz 3.3 and 4.0, and Ubuntu 22.04 has 2.7.4, where the AppImage stopped at start
  *   (undefined symbol hb_ot_layout_get_horizontal_baseline_tag_for_script). The AppImage carries Debian
  *   12's (bundle-linux.sh, --library); HarfBuzz keeps its ABI backwards compatible.
+ * - The tray icon's libraries (APPIMAGE_TRAY_LIBRARIES) are not on the excludelist or here: the AppImage
+ *   carries them, which the system's GLib may not allow it to take from the system.
  * A library stays here only while the bundled ones need nothing newer of it than the oldest supported
  * system (Ubuntu 22.04) has: checked there with `ldd -r` over every ELF file, with the AppImage's library
  * path, for the font stack (fontconfig 2.13, FreeType 2.11, FriBidi 1.0.8, expat 2.4, zlib 1.2.11).
@@ -223,6 +225,63 @@ export const APPIMAGE_HOST_LIBRARIES = new Set([
   "libgpg-error.so.0",
   "libgmp.so.10",
 ]);
+
+/**
+ * The tray icon's libraries, which an AppImage carries (bundle-linux.sh, --library): the app does not link
+ * them, tray-icon (libappindicator-sys) loads libayatana-appindicator3.so.1 with dlopen when it builds the
+ * icon, so no ELF file names it and linuxdeploy would leave it out. The other four are what the build's
+ * libayatana-appindicator3-1 asks for. They are the build's own, as the bundled GLib is: the system's copy,
+ * built against the system's GLib (libayatana-ido3 calls g_once_init_leave_pointer, which GLib 2.80 added), cannot be
+ * loaded by the bundled one, and the app stops at start (libappindicator-sys panics) without a copy that can.
+ */
+export const APPIMAGE_TRAY_LIBRARIES = [
+  "libayatana-appindicator3.so.1",
+  "libayatana-indicator3.so.7",
+  "libayatana-ido3-0.4.so.0",
+  "libdbusmenu-gtk3.so.4",
+  "libdbusmenu-glib.so.4",
+];
+
+/**
+ * The directories of an AppImage, relative to its root, that AppRun (AppImageKit's) puts first on
+ * LD_LIBRARY_PATH, so that a library asked for by name (dlopen) is found there before the system's.
+ */
+export const APPRUN_LIBRARY_DIRS = [
+  "usr/lib",
+  "usr/lib/i386-linux-gnu",
+  "usr/lib/x86_64-linux-gnu",
+  "usr/lib32",
+  "usr/lib64",
+  "lib",
+  "lib/i386-linux-gnu",
+  "lib/x86_64-linux-gnu",
+  "lib32",
+  "lib64",
+];
+
+/**
+ * What is wrong with the tray icon's libraries in an AppImage. `paths` are the files of the image, relative to
+ * its root and "/"-separated: each of APPIMAGE_TRAY_LIBRARIES must be one, in a directory AppRun puts on
+ * LD_LIBRARY_PATH. That every library they ask for is carried or the system's is the check of every ELF file
+ * (unresolvedLibraries).
+ */
+export function trayLibraryProblems(paths) {
+  const problems = [];
+  for (const lib of APPIMAGE_TRAY_LIBRARIES) {
+    const where = paths.filter((p) => p.split("/").pop() === lib);
+    if (where.length === 0) {
+      problems.push(`${lib} is not in the AppImage: the app loads it with dlopen to make the tray icon, and the system's copy does not match the bundled GLib`);
+    } else if (!where.some((p) => APPRUN_LIBRARY_DIRS.includes(p.split("/").slice(0, -1).join("/")))) {
+      problems.push(`${lib} is in ${where.join(", ")}, which AppRun does not put on LD_LIBRARY_PATH: a dlopen by name would find the system's copy first`);
+    }
+  }
+  return problems;
+}
+
+/** Whether AppRun (AppImageKit's program, as a Buffer) puts the image's usr/lib first on LD_LIBRARY_PATH. */
+export function appRunPutsLibrariesFirst(appRun) {
+  return appRun.includes("LD_LIBRARY_PATH=%s/usr/lib/:");
+}
 
 /**
  * The libraries ELF files ask for that resolve neither to a file the package carries nor to a library

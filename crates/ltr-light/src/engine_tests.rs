@@ -71,6 +71,21 @@ impl SimChain {
         let b = &self.blocks[h as usize];
         build(&b.hash(), &elements(b, &self.spent[h as usize]))
     }
+
+    /// Its blocks up to `tip`.
+    fn prefix(&self, tip: u32) -> Self {
+        let blocks = self.blocks[..=tip as usize].to_vec();
+        let by_hash = blocks
+            .iter()
+            .zip(0u32..)
+            .map(|(b, h)| (b.hash(), h))
+            .collect();
+        Self {
+            blocks,
+            spent: self.spent[..=tip as usize].to_vec(),
+            by_hash,
+        }
+    }
 }
 
 /// What a chain's blocks hold beyond a coinbase to key `tag`.
@@ -773,6 +788,42 @@ fn a_liar_reconnecting_does_not_end_the_tie_a_new_network_group_does() {
     sim.settle();
     assert_eq!(sim.status().conflict, None);
     assert_eq!(sim.status().filter_headers, Some(600));
+}
+
+#[test]
+fn a_peer_of_a_new_group_that_could_not_take_part_ends_the_tie_once_it_has_the_block() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    let short = Arc::new(SimChain::prefix(&c, 250));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    // Honest, in a third group, connected before the tie but without block 300 yet: it cannot
+    // take part in the round at 300.
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&short));
+    sim.tick(1);
+    sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
+    sim.settle();
+    assert_eq!(sim.status().conflict, Some(300));
+    assert!(sim.peers.contains_key(&2), "{:?}", sim.disconnected);
+    assert!(matches!(sim.engine.round, Round::Conflict { .. }));
+    // It learns of the rest of the chain: the tie ends and the vote settles it.
+    sim.peers.get_mut(&2).unwrap().chain = Arc::clone(&c);
+    sim.feed(Input::Message {
+        id: 2,
+        msg: Message::Headers(c.headers(251, 600)),
+    });
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.conflict, None);
+    assert!(!sim.peers.contains_key(&3), "outvoted and dropped");
+    assert_eq!(st.filter_headers, Some(600));
+    assert_eq!(st.scan, ScanMode::Filters);
 }
 
 #[test]
@@ -2199,7 +2250,7 @@ fn the_scan_s_start_is_raised_once_and_then_only_lowered() {
     assert_eq!(st.scan_from, 5);
     assert_eq!(st.decided, Some(60));
     assert!(sim.engine.is_matched(10) && sim.engine.is_matched(50));
-    // The first move may not raise it either once a height is decided.
+    // A first start the scan has already passed changes nothing.
     let mut sim = Sim::new(|_| {});
     sim.add(4, plain(&c));
     sim.settle();
@@ -2207,6 +2258,63 @@ fn the_scan_s_start_is_raised_once_and_then_only_lowered() {
     sim.feed(Input::ScanFrom(41));
     assert_eq!(sim.status().scan_from, 0);
     assert_eq!(sim.status().decided, Some(60));
+}
+
+#[test]
+fn a_late_first_start_still_raises_a_scan_that_has_not_reached_it() {
+    let c = chain(
+        60,
+        &Spec {
+            pays: vec![(10, lock(10)), (50, lock(10))],
+            spend_at: None,
+        },
+    );
+    // The scan decides heights from 0 before the wallet gives its start: its one block peer
+    // goes quiet at 20, with requests for 20.. in flight.
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(
+        4,
+        SimPeer {
+            block_lie: Some((20, BlockLie::Silent)),
+            ..plain(&c)
+        },
+    );
+    for _ in 0..20 {
+        sim.tick(1);
+    }
+    assert_eq!(sim.status().decided, Some(19));
+    assert!(sim.engine.is_matched(10));
+    sim.feed(Input::ScanFrom(41));
+    let st = sim.status();
+    assert_eq!(st.scan_from, 41);
+    assert_eq!(
+        st.decided, None,
+        "nothing below the start, and no gap reported"
+    );
+    assert!(
+        !sim.engine.is_matched(10),
+        "heights below the start are forgotten"
+    );
+    // Requests below it dropped, their slots free; the scan asks for 41.. now.
+    assert!(sim.engine.fetch.keys().all(|h| *h >= 41));
+    let asked = sim
+        .engine
+        .fetch
+        .values()
+        .filter(|f| f.peer == Some(4))
+        .count();
+    assert_eq!(sim.engine.peers[&4].blocks_in_flight, asked);
+    // Another block peer: the scan goes on from 41, nothing between is read.
+    sim.add(5, plain(&c));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.decided, Some(60));
+    assert!((20..41).all(|h| !asked_block(&sim, 5, c.hash(h))));
+    assert!(sim.engine.is_matched(50));
+    // It is never raised again.
+    sim.feed(Input::ScanFrom(55));
+    assert_eq!(sim.status().scan_from, 41);
 }
 
 #[test]

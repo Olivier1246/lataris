@@ -1,24 +1,38 @@
 #!/usr/bin/env bash
 # Install-and-run smoke test of the desktop app's Linux installers, each in a clean container
-# (docs/DESKTOP.md, "Smoke test of the installers"). For every image (default debian:12 and ubuntu:24.04)
-# and every installer:
-#   deb       `apt-get install ./Lataris_<v>_amd64.deb`: apt must resolve its Depends from the distribution
+# (docs/DESKTOP.md, "Smoke test of the installers"). For every image (default debian:12, ubuntu:24.04 and
+# ubuntu:22.04) and every kind (default deb, appimage, appimage-host-tray and deb-no-tray):
+#   deb       `apt-get install ./Lataris_<v>_amd64.deb`: apt must resolve its Depends from the distribution,
+#             libayatana-appindicator3-1 among them
 #   appimage  the AppImage, run extracted (APPIMAGE_EXTRACT_AND_RUN=1: a container has no FUSE), on a system
-#             with what every desktop has and an AppImage leaves to it (X11, OpenGL, fontconfig: the test
-#             installs libgtk-3-0, libgl1, libegl1 and libgbm1 to stand for that)
+#             with what every desktop has and an AppImage leaves to it (X11, OpenGL, fontconfig and three base
+#             libraries: the test installs libgtk-3-0, libgl1, libegl1, libgbm1, libgpg-error0, libgmp10 and
+#             libcom-err2 to stand for that) and no appindicator library:
+#             the tray icon must come from the libraries the AppImage carries
+#   appimage-host-tray
+#             the same AppImage on a system that also has the distribution's own libayatana-appindicator3-1
+#             (what a desktop with a tray usually has). On a distribution whose GLib is 2.80 or newer (Ubuntu
+#             24.04, Debian 13) that library cannot be loaded by the GLib the AppImage carries, so the app must
+#             take the tray library out of the AppImage and not the system's
+#   deb-no-tray
+#             the .deb, then libayatana-appindicator3-1 removed again (dpkg --force-depends): the app must run
+#             without a tray icon, say so in its log and not panic; closing its window must quit it
 # then, as an unprivileged user, in a D-Bus session under xvfb-run, with a regtest settings.json so the
 # first-run screen is skipped:
 #   1. start the app;
 #   2. latarisd and ltr-walletd run, both children of the app;
 #   3. the wallet service answers on 127.0.0.1:47574 (regtest's wallet port for the app) with the web wallet;
 #   4. the wallet window ("Lataris Wallet") opens;
-#   5. close the main window ("Lataris") with WM_DELETE_WINDOW, which is what the app treats as Quit;
-#   6. within SMOKE_QUIT_TIMEOUT seconds the app, latarisd, ltr-walletd and WebKit's helper processes have
-#      all exited, and the app's exit status is 0.
+#   5. the tray icon was made, from the library the kind says (the AppImage's own, or the system's), or, for
+#      deb-no-tray, the app went without one and logged "no tray icon";
+#   6. close the main window ("Lataris") with WM_DELETE_WINDOW, which is what the app treats as Quit;
+#   7. within SMOKE_QUIT_TIMEOUT seconds the app, latarisd, ltr-walletd and WebKit's helper processes have
+#      all exited, and the app's exit status is 0;
+#   8. the app's log has no panic.
 #
 #   scripts/desktop_smoke.sh [DIST]                default DIST: dist/ (Lataris_*_amd64.deb and .AppImage)
-#   SMOKE_IMAGES="debian:12 ubuntu:24.04 ubuntu:22.04"  the systems to try
-#   SMOKE_KINDS="deb appimage"                    the installers to try
+#   SMOKE_IMAGES="debian:12 ubuntu:24.04 ubuntu:22.04"  the systems to try (debian:13 also has GLib 2.80 or newer)
+#   SMOKE_KINDS="deb appimage appimage-host-tray deb-no-tray"  the installers and setups to try
 #   SMOKE_TIMEOUT=180  SMOKE_QUIT_TIMEOUT=120     seconds to wait for start and for exit
 #   SMOKE_DIR=target/desktop-smoke                logs of each run and report.txt
 #
@@ -32,7 +46,7 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 dist="$(cd "${1:-$ROOT/dist}" && pwd)"
 read -r -a images <<<"${SMOKE_IMAGES:-debian:12 ubuntu:24.04 ubuntu:22.04}"
-read -r -a kinds <<<"${SMOKE_KINDS:-deb appimage}"
+read -r -a kinds <<<"${SMOKE_KINDS:-deb appimage appimage-host-tray deb-no-tray}"
 timeout_s="${SMOKE_TIMEOUT:-180}" quit_s="${SMOKE_QUIT_TIMEOUT:-120}"
 out="${SMOKE_DIR:-$ROOT/target/desktop-smoke}"
 command -v docker >/dev/null || { echo "desktop_smoke.sh: docker is needed" >&2; exit 2; }
@@ -52,17 +66,40 @@ export DEBIAN_FRONTEND=noninteractive
 echo "== $(. /etc/os-release && echo "$PRETTY_NAME"), $kind $file"
 apt-get update -qq
 tools=(xvfb xauth xdotool x11-utils procps curl python3 dbus ca-certificates)
-if [ "$kind" = deb ]; then
-  apt-get install -y -qq --no-install-recommends "${tools[@]}" >/dev/null
-  echo "== apt-get install /dist/$file"
-  apt-get install -y --no-install-recommends "/dist/$file" | grep -E '^(Setting up|The following NEW|  )' || true
-  dpkg -s lataris | sed -n 's/^\(Version\|Depends\): /  &/p'
-  app=/usr/bin/lataris-desktop
-else
-  apt-get install -y -qq --no-install-recommends "${tools[@]}" libgtk-3-0 libgl1 libegl1 libgbm1 >/dev/null
-  app=/opt/Lataris.AppImage
-  install -m 0755 "/dist/$file" "$app"
-fi
+# What the session checks about the tray icon: whether it is made, and where its library comes from.
+tray=yes libfrom=system
+tray_libs() { ldconfig -p | grep -E 'lib(ayatana-)?appindicator3\.so' || true; }
+case "$kind" in
+  deb | deb-no-tray)
+    apt-get install -y -qq --no-install-recommends "${tools[@]}" >/dev/null
+    echo "== apt-get install /dist/$file"
+    apt-get install -y --no-install-recommends "/dist/$file" | grep -E '^(Setting up|The following NEW|  )' || true
+    dpkg -s lataris | sed -n 's/^\(Version\|Depends\): /  &/p'
+    app=/usr/bin/lataris-desktop
+    if [ "$kind" = deb-no-tray ]; then
+      # The .deb names libayatana-appindicator3-1; a system that has not installed it, or lost it, has no tray library.
+      dpkg --remove --force-depends libayatana-appindicator3-1 >/dev/null
+      [ -z "$(tray_libs)" ] || { echo "FAIL the test setup: a tray library is still installed: $(tray_libs)"; exit 1; }
+      tray=no libfrom=none
+    fi
+    ;;
+  appimage | appimage-host-tray)
+    apt-get install -y -qq --no-install-recommends "${tools[@]}" libgtk-3-0 libgl1 libegl1 libgbm1 \
+      libgpg-error0 libgmp10 libcom-err2 >/dev/null
+    app=/opt/Lataris.AppImage
+    install -m 0755 "/dist/$file" "$app"
+    libfrom=bundled
+    if [ "$kind" = appimage-host-tray ]; then
+      apt-get install -y -qq --no-install-recommends libayatana-appindicator3-1 >/dev/null
+      [ -n "$(tray_libs)" ] || { echo "FAIL the test setup: the system's tray library did not install"; exit 1; }
+    else
+      [ -z "$(tray_libs)" ] || { echo "FAIL the test setup: a tray library is installed: $(tray_libs)"; exit 1; }
+    fi
+    ;;
+  *) echo "FAIL unknown kind $kind"; exit 1 ;;
+esac
+glib="$(python3 -I -c 'import ctypes as c; l = c.CDLL("libglib-2.0.so.0"); print("%d.%d" % tuple(c.c_uint.in_dll(l, n).value for n in ("glib_major_version", "glib_minor_version")))' 2>/dev/null || echo unknown)"
+echo "== the system's GLib $glib; its tray libraries: $(tray_libs | sed 's/^ *//' | tr '\n' ';')"
 useradd -m -s /bin/bash smoke
 conf=/home/smoke/.config/org.lataris.desktop
 mkdir -p "$conf"
@@ -75,7 +112,7 @@ runuser -u smoke -- env -i HOME=/home/smoke USER=smoke PATH=/usr/local/bin:/usr/
   APPIMAGE_EXTRACT_AND_RUN=1 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
   LIBGL_ALWAYS_SOFTWARE=1 \
   dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
-  bash /smoke/session.sh "$app" "$timeout_s" "$quit_s" || status=$?
+  bash /smoke/session.sh "$app" "$timeout_s" "$quit_s" "$tray" "$libfrom" || status=$?
 echo "== the app's log (last 40 lines)"
 tail -40 /home/smoke/app.log 2>/dev/null | sed 's/^/  /' || true
 exit "$status"
@@ -85,7 +122,7 @@ INNER
 cat >"$out/scripts/session.sh" <<'SESSION'
 #!/usr/bin/env bash
 set -uo pipefail
-app="$1" timeout_s="$2" quit_s="$3"
+app="$1" timeout_s="$2" quit_s="$3" tray="$4" libfrom="$5"
 fails=0
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; fails=$((fails + 1)); }
@@ -123,6 +160,30 @@ if until_true "$timeout_s" wallet_page; then pass "the wallet service serves the
 
 wallet_window() { xdotool search --name '^Lataris Wallet$' >/dev/null 2>&1; }
 if until_true "$timeout_s" wallet_window; then pass "the wallet window is open"; else fail "no window named 'Lataris Wallet'"; xwininfo -root -tree | grep -E '"[^"]+"' | sed 's/^/    /' | head -20; fi
+
+# The tray icon. The app makes it while it starts and, where the system's tray library cannot be loaded,
+# goes on without one and logs "no tray icon" (a panic there was what stopped the AppImage at start on
+# systems whose GLib is newer than the one it carries). Which copy of the library the app loaded is read from
+# its memory map: the AppImage's own, found first through AppRun's LD_LIBRARY_PATH, or the system's.
+app_pid="$(pid_of lataris-desktop)"
+tray_map="$( { [ -n "$app_pid" ] && grep -o '/[^ ]*libayatana-appindicator3\.so[^ ]*' "/proc/$app_pid/maps"; } 2>/dev/null | sort -u | head -3 | tr '\n' ' ')"
+if [ "$tray" = yes ]; then
+  if grep -q 'no tray icon' "$HOME/app.log"; then
+    fail "the app went without a tray icon, though its tray library should load: $(grep -m1 'no tray icon' "$HOME/app.log" | cut -c1-300)"
+  else
+    case "$libfrom:$tray_map" in
+      bundled:*/appimage_extracted_*) pass "the tray icon was made from the AppImage's own library ($tray_map)" ;;
+      system:/usr/* | system:/lib/*) pass "the tray icon was made from the system's library ($tray_map)" ;;
+      *) fail "the tray icon's library came from where it should not ($libfrom expected): ${tray_map:-no libayatana-appindicator3 mapped}" ;;
+    esac
+  fi
+else
+  if grep -q '^lataris-desktop: no tray icon: ' "$HOME/app.log" && [ -z "$tray_map" ]; then
+    pass "no tray library on this system: the app went without a tray icon and logged it ($(grep -m1 'no tray icon' "$HOME/app.log" | cut -c1-120))"
+  else
+    fail "expected the app to go without a tray icon and log it; log line: '$(grep -m1 'no tray icon' "$HOME/app.log" | cut -c1-120)', library mapped: '${tray_map}'"
+  fi
+fi
 
 main="$(xdotool search --onlyvisible --name '^Lataris$' 2>/dev/null | head -1)"
 if [ -z "$main" ]; then
@@ -175,6 +236,11 @@ if gone; then
   st=$?
   [ "$st" = 0 ] && pass "the app exited with status 0" || fail "the app exited with status $st"
 fi
+if grep -q 'panicked at' "$HOME/app.log"; then
+  fail "the app panicked: $(grep -m1 -A1 'panicked at' "$HOME/app.log" | tr '\n' ' ' | cut -c1-300)"
+else
+  pass "the app's log has no panic"
+fi
 echo "session: $fails failed"
 exit $((fails > 0))
 SESSION
@@ -184,9 +250,9 @@ status=0
 for image in "${images[@]}"; do
   for kind in "${kinds[@]}"; do
     case "$kind" in
-      deb) file="$deb" ;;
-      appimage) file="$appimage" ;;
-      *) echo "desktop_smoke.sh: unknown kind $kind (deb, appimage)" >&2; exit 2 ;;
+      deb | deb-no-tray) file="$deb" ;;
+      appimage | appimage-host-tray) file="$appimage" ;;
+      *) echo "desktop_smoke.sh: unknown kind $kind (deb, appimage, appimage-host-tray, deb-no-tray)" >&2; exit 2 ;;
     esac
     tag="$(echo "$image-$kind" | tr -c 'a-zA-Z0-9.\n' '-')"
     if [ -z "$file" ]; then

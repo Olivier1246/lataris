@@ -227,6 +227,15 @@ two APKs, `SHA256SUMS.android` and its signatures in the published release, and 
 commit the APKs were built from. The app keeps its version and version code, so it installs over the copy it
 replaces. Nothing else of a published release is ever replaced.
 
+**Replacing a release's desktop installers.** The same can be done for the desktop app. The release
+Environment takes `v*` tags only, so the rebuild uses a helper tag on the corrected commit of `main` (for
+example `v0.1.1-desktop`), deleted afterwards: `repro.yml` builds the whole release twice from it and keeps the
+files, `release-desktop.yml` builds the macOS installers. Only the installers are taken: their lines replace the
+old ones in the published `SHA256SUMS`, every other line stays, `SHA256SUMS.macos` is the new one, and both
+lists are signed again by both keys. The helper tag is not a version, so `release-android.yml` stops on it at
+its version check, and `check.yml` and `rehearsal.yml` need not run for it. The node's files are not replaced
+this way: a release's programs change only with a new version.
+
 `sign-release.sh` runs the sign and check jobs' own steps (`zipalign -P 16`, `apksigner`, the certificate
 compared with `contrib/android-release-cert.sha256`, `check-apk.sh` in release mode) and writes the two APKs and
 `SHA256SUMS.android` into the release directory only when every one passed. The passwords are read from files

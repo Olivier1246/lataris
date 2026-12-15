@@ -104,22 +104,27 @@ before).
   decided in order, one after the other: a height neither mode checked is never decided, and none
   is skipped.
 - **Switching.** Filter mode is used whenever the cross-check can be made, at once when a second
-  filter peer joins (or a third, after a tie); block mode only while it cannot. A disagreement
+  filter peer joins; after a tie, when a filter peer connects from a network group that was not
+  part of it (a peer of the tie reconnecting, the liar included, does not end it); block mode
+  only while it cannot. A disagreement
   that a majority of network groups or the block settles never leads to block mode. The scan goes on from the first height not
   yet decided, in whichever mode. Heights below a verified filter header are still taken from
   filters when a filter peer is connected (a single peer can serve those: the headers they must
   hash into were already cross-checked). A reorganisation rewinds both alike. The scan's progress
   is kept in memory only; after a restart it begins at the wallet's next height
   (`Input::ScanFrom`, sent by `LightSource::with_from`, as the app's `LightNode` does), or at its
-  birth height while a restore's first scan or a rescan runs, so nothing below the wallet's tip is
-  read again. A wallet that later needs a lower height (a rollback, another wallet) starts the scan
-  again there.
+  birth height while a restore's first scan or a rescan runs. That start is raised only once, and
+  only before anything is decided. A caller that needs a lower height starts the scan again there:
+  a rollback, another wallet, or an open swap (or a pending swap restore), whose index reads the
+  chain again from ten blocks below the wallet's birth at every start of the app. The scan then
+  reads from there once and is never raised again in that run, so the blocks below the wallet's
+  tip are read again while a swap is open; without one, nothing below the tip is.
 - **A wallet's new addresses.** A height read whole needs no re-check when the wallet's address
   window grows: the wallet saw all of it. Heights decided by filters are re-checked as before; if
   no filter peer is left to serve their filters, they are read whole too and the wallet goes back
   to the first of them. A re-check covers the heights scanned since the scan started; after a
-  restart that is from the wallet's next height, and nothing below the wallet's tip is checked
-  again for addresses it learns later, as a wallet on a full node does not read old blocks again
+  restart that is from the wallet's next height (lower with an open swap), and nothing below
+  where the scan started is checked again for addresses the wallet learns later, as a wallet on a full node does not read old blocks again
   either: a payment there is found by a rescan, which starts the scan at the wallet's birth.
 - **What it trusts.** The header chain: the chain with the most work, every header checked as
   above, from whichever peers sent it, one included. A peer that lies about a block is caught by
@@ -130,15 +135,21 @@ before).
   main at launch, the seed) believes whoever answers at the seed's names or address: the seed's
   operator, its host, whoever controls the DNS of the seed's domain, or an attacker on the
   phone's network path (a hostile Wi-Fi, for one). Above the scan checkpoint such a peer can show
-  a chain of its own with valid proof of work: a block at main's difficulty today costs about
-  65,000 to 175,000 RandomX hashes, a minute or two of one laptop. On it, it can show a payment
-  the network never saw, with as many confirmations as it mines blocks, and it can hide new
-  blocks, or a block that spends the wallet's coins. It cannot change a block whose header the
-  phone already holds, short of out-mining the chain the phone holds from that block on, nor
-  decide anything at or below the scan checkpoint. Pinning the seed's key (as a node can with
+  a chain of its own with valid proof of work: in the first days of main a block costs a few
+  hundred thousand RandomX hashes, minutes of one laptop. On it, it can show a payment the
+  network never saw, with as many confirmations as it mines blocks, and it can hide new blocks,
+  or a block that spends the wallet's coins. Nor is a block the phone already holds safe: as the
+  phone's only source, the peer can stop passing on the real chain's headers and out-mine its
+  last few blocks from a fork below them, at that same cost per block, so a payment the phone
+  saw on the real chain with a few confirmations can disappear again. Only a chain whose work
+  since the fork beats what the phone holds does that; at or below the scan checkpoint nothing
+  can change. The phone cannot tell how many nodes it really reaches: whoever controls the
+  seed's DNS or the phone's network path can answer with several addresses that are all theirs,
+  and the app shows neither its peers nor its mode. Pinning the seed's key (as a node can with
   `addnode addr#fingerprint`, SPEC P2P-16) is not built into the light client. The rule for
-  users: on a phone that sees one node, a payment shown as received or confirmed is not final;
-  for anything of value, check it on the explorer or on a full node.
+  users, while the network has this few public nodes: no payment the Android app shows as
+  received or confirmed is final; for anything of value, check it on the explorer or on a full
+  node.
 - **The scan checkpoint.** That is why on main nothing
   is decided, in either mode, until the header chain holds the scan checkpoint, main's block 640
   (`aeec757434c4a2c58dab2ff3489a7f4dd14f7b20f51aa63fc214aead2b4e66f7`, chain work `0x064af806`), and
@@ -156,7 +167,7 @@ before).
   43 GB for a month and 526 GB for a year of one-minute blocks, where filter mode downloads a
   filter per block and only the blocks that concern the wallet: block mode is for a network with
   too few filter servers, not the normal way. After a restart the scan starts at the wallet's
-  next height, so only the blocks since are fetched again.
+  next height, so only the blocks since are fetched again, unless a swap is open (above).
 - **Privacy.** Every block from where the scan starts is fetched, so the peer learns nothing from
   which ones, but it does learn where the scan starts: after a restart, the height after the
   wallet's tip, which tells it when the wallet last synced. With one filter peer connected,

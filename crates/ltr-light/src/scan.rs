@@ -338,16 +338,24 @@ impl Scanner {
         !self.late.is_empty()
     }
 
+    /// Whether any height is decided.
+    pub const fn decided_any(&self) -> bool {
+        self.scanned.is_some()
+    }
+
     /// Begin the scan again at `start`, with nothing decided: the locks watched and the filters
-    /// cached are kept, every other record of the scan is dropped (no height below `start` is
-    /// decided, nor any above until it is scanned again).
+    /// cached are kept, and so are the late heights the wallet has not been told of (it goes back
+    /// to the lowest: one below `start` starts the scan again there when the wallet asks for it,
+    /// one above is scanned again with every lock and found again). Every other record of the
+    /// scan is dropped: no height below `start` is decided, nor any above until it is scanned
+    /// again, and pending re-checks are dropped, since the new scan reads every height with every
+    /// lock.
     pub fn restart(&mut self, start: u32) {
         self.start = start;
         self.scanned = None;
         self.rechecks.clear();
         self.matched.clear();
         self.whole.clear();
-        self.late.clear();
     }
 
     /// The chain lost every block above `fork`.

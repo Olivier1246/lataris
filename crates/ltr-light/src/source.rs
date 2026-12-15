@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use ltr_primitives::{Block, BlockHash, Encode, OutputLock, Transaction, Txid};
+use ltr_primitives::{Block, BlockHash, BlockHeader, Encode, OutputLock, Transaction, Txid};
 use ltr_wallet::ChainSource;
 
 use crate::Status;
@@ -104,7 +104,9 @@ impl LightSource {
 
     /// Start the scan where the wallet needs it, as `from` says ([`wallet_needs_from`]), rather
     /// than at [`crate::LightConfig::scan_start`]: after a restart the client does not read the
-    /// chain below the wallet's tip again.
+    /// chain below the wallet's tip again, unless a caller asks for a lower height (a swap's
+    /// index, a rollback), which starts the scan there once; the engine never raises it again
+    /// after that ([`crate::engine::Input::ScanFrom`]).
     #[must_use]
     pub fn with_from(mut self, from: FromProvider) -> Self {
         self.from = Some(from);
@@ -247,21 +249,17 @@ impl ChainSource for LightSource {
         if !covers(&self.light.status(), height) {
             return Err(format!("the scan of height {height} started again"));
         }
-        if matched {
-            let block = self
-                .light
+        let (block, whole) = answer(hash, header, matched, || {
+            self.light
                 .block_at(height, self.wait)
-                .map_err(|e| e.to_string())?;
-            let block = the_block(&block, hash)?;
+                .map_err(|e| e.to_string())
+        })?;
+        if whole {
             // The wallet may find a payment in it and widen its window: ask again before the
             // next height is decided for it.
             self.state().stale = true;
-            return Ok(block);
         }
-        Ok(Block {
-            header,
-            txs: Vec::new(),
-        })
+        Ok(block)
     }
 
     fn mempool_txids(&self) -> Result<Vec<Txid>, String> {
@@ -302,12 +300,29 @@ impl ChainSource for LightSource {
     }
 }
 
-/// `block`, if it is the block `hash` names: a reorganisation between the lookup of its height
-/// and the fetch puts another chain's block at that height, which is answered as a block that
-/// left the chain is.
-fn the_block(block: &Block, hash: &BlockHash) -> Result<Block, String> {
+/// What [`ChainSource::block`] gives for the block `hash`, whose header is `header`, and whether
+/// it is the whole block: when the scan `matched` its height, the block `fetch` returns, if it is
+/// the block `hash` names (a reorganisation between the lookup of its height and the fetch puts
+/// another chain's block at that height, which is answered as a block that left the chain is);
+/// otherwise the header alone, as nothing in the block concerns the wallet.
+fn answer(
+    hash: &BlockHash,
+    header: BlockHeader,
+    matched: bool,
+    fetch: impl FnOnce() -> Result<Arc<Block>, String>,
+) -> Result<(Block, bool), String> {
+    if !matched {
+        return Ok((
+            Block {
+                header,
+                txs: Vec::new(),
+            },
+            false,
+        ));
+    }
+    let block = fetch()?;
     if block.hash() == *hash {
-        Ok(block.clone())
+        Ok(((*block).clone(), true))
     } else {
         Err(format!("block {hash} left the light client's chain"))
     }
@@ -369,7 +384,7 @@ mod tests {
     #[test]
     fn a_block_from_another_chain_is_not_given_under_the_hash_asked_for() {
         let mut block = Block {
-            header: ltr_primitives::BlockHeader {
+            header: BlockHeader {
                 version: 1,
                 prev_hash: BlockHash::default(),
                 merkle_root: ltr_crypto::Hash256::default(),
@@ -380,11 +395,30 @@ mod tests {
             },
             txs: Vec::new(),
         };
+        block.txs.push(Transaction {
+            version: 1,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            lock_time: 0,
+        });
         let hash = block.hash();
-        assert_eq!(the_block(&block, &hash).unwrap().hash(), hash);
-        block.header.nonce = block.header.nonce.wrapping_add(1);
-        let err = the_block(&block, &hash).unwrap_err();
+        let header = block.header;
+        // Matched: the whole block, when it is the one asked for.
+        let same = Arc::new(block.clone());
+        let (got, whole) = answer(&hash, header, true, || Ok(same)).unwrap();
+        assert!(whole);
+        assert_eq!(got, block);
+        // Another chain's block at that height (a reorganisation in between): refused.
+        let mut other = block.clone();
+        other.header.nonce = other.header.nonce.wrapping_add(1);
+        let other = Arc::new(other);
+        let err = answer(&hash, header, true, || Ok(other)).unwrap_err();
         assert!(err.contains("left the light client's chain"), "{err}");
+        // Not matched: the header alone, and nothing is fetched.
+        let (got, whole) = answer(&hash, header, false, || panic!("fetched")).unwrap();
+        assert!(!whole);
+        assert_eq!(got.header, header);
+        assert_eq!(got.txs, Vec::new());
     }
 
     #[test]

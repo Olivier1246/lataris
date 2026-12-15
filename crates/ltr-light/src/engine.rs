@@ -396,8 +396,8 @@ enum Round {
     },
     /// The evidence at the first height where they differ.
     Resolve(Box<Resolve>),
-    /// A tie nothing settles: wait for another filter peer.
-    Conflict { peers: BTreeSet<PeerId> },
+    /// A tie nothing settles: wait for a filter peer from a network group not in it.
+    Conflict { groups: BTreeSet<Vec<u8>> },
 }
 
 #[derive(Debug)]
@@ -506,6 +506,9 @@ pub struct Engine {
     no_cross_check_since: Option<u64>,
     /// The header tip the scan checkpoint was last looked for at, and whether it passed.
     checkpoint: Option<(BlockHash, bool)>,
+    /// Whether the scan's start was moved once already ([`Input::ScanFrom`]): from then on it
+    /// is only ever lowered.
+    start_moved: bool,
     bcasts: BTreeMap<Wtxid, Bcast>,
     conflict: Option<u32>,
     reorgs: u64,
@@ -561,6 +564,7 @@ impl Engine {
             mode: ScanMode::Filters,
             no_cross_check_since: None,
             checkpoint: None,
+            start_moved: false,
             bcasts: BTreeMap::new(),
             conflict: None,
             reorgs: 0,
@@ -768,8 +772,11 @@ impl Engine {
             },
         );
         self.ask_headers(id, None);
-        // A conflict waits for a new filter peer.
-        if filters && let Round::Conflict { .. } = self.round {
+        // A conflict waits for a filter peer from a network group that was not in it.
+        if filters
+            && let Round::Conflict { groups } = &self.round
+            && !groups.contains(&netgroup(&addr))
+        {
             self.round = Round::Idle;
         }
     }
@@ -1623,9 +1630,15 @@ impl Engine {
                     "filter peers disagree and nothing settles it: waiting for another"
                 );
                 self.conflict = Some(r.height);
-                self.round = Round::Conflict {
-                    peers: self.peers.keys().copied().collect(),
-                };
+                // The network groups of every filter peer connected now: a peer that comes
+                // back from one of them (the liar reconnecting) breaks nothing.
+                let groups = self
+                    .peers
+                    .values()
+                    .filter(|p| p.filters)
+                    .map(|p| netgroup(&p.addr))
+                    .collect();
+                self.round = Round::Conflict { groups };
                 return;
             };
             for (i, g) in left.iter().enumerate() {
@@ -1741,13 +1754,21 @@ impl Engine {
         });
     }
 
-    /// Start the scan at `start` when the wallet needs nothing below it ([`Input::ScanFrom`]):
-    /// at once if the scan has not reached it and nothing it found is still to be told (no
-    /// re-check pending, no late height); always when `start` is below the scan's own start,
-    /// which then begins again there. Otherwise the scan goes on as it is.
+    /// Move the scan's start ([`Input::ScanFrom`]). Lowered whenever a caller needs a height
+    /// below it: the scan begins again there. Raised only once, the first time it is moved, and
+    /// only while nothing is decided and nothing found is still to be told (no re-check
+    /// pending, no late height): the wallet's next height after a restart. Once anything has
+    /// moved the start or decided a height, a higher start is ignored, so callers that need
+    /// different heights (the wallet at its tip, a swap's index from its birth) never make the
+    /// scan go back and forth: it reads from the lowest once and goes on.
     fn scan_from(&mut self, start: u32) {
-        let ahead = start > self.scan.next() && !self.scan.rechecking() && !self.scan.has_late();
-        if start < self.scan.start() || ahead {
+        let lower = start < self.scan.start();
+        let raise = start > self.scan.start()
+            && !self.start_moved
+            && !self.scan.decided_any()
+            && !self.scan.rechecking()
+            && !self.scan.has_late();
+        if lower || raise {
             tracing::info!(
                 from = self.scan.start(),
                 to = start,
@@ -1755,6 +1776,7 @@ impl Engine {
             );
             self.scan.restart(start);
             self.reader = None;
+            self.start_moved = true;
         }
     }
 
@@ -2253,11 +2275,11 @@ impl Engine {
     }
 
     fn drive(&mut self) {
-        if let Round::Conflict { peers, .. } = &self.round {
+        if let Round::Conflict { groups } = &self.round {
             let fresh = self
                 .peers
-                .iter()
-                .any(|(id, p)| p.filters && !peers.contains(id));
+                .values()
+                .any(|p| p.filters && !groups.contains(&netgroup(&p.addr)));
             if fresh {
                 self.round = Round::Idle;
             }

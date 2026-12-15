@@ -739,6 +739,43 @@ fn an_unsettled_conflict_hands_the_scan_to_blocks_until_a_third_peer_settles_it(
 }
 
 #[test]
+fn a_liar_reconnecting_does_not_end_the_tie_a_new_network_group_does() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
+    sim.settle();
+    assert_eq!(sim.status().conflict, Some(300));
+    assert_eq!(sim.status().scan, ScanMode::Blocks);
+    // The liar comes back from the same network group, again and again.
+    for id in 5..8 {
+        let gone = if id == 5 { 3 } else { id - 1 };
+        disconnect(&mut sim, gone);
+        sim.add_at(id, addr(3), SimPeer::lying(&c, Lie::Alternative(300)));
+        sim.tick(1);
+        assert!(matches!(sim.engine.round, Round::Conflict { .. }), "{id}");
+        assert_eq!(sim.status().scan, ScanMode::Blocks, "{id}");
+    }
+    sim.settle();
+    assert_eq!(sim.status().conflict, Some(300));
+    assert_eq!(sim.status().decided, Some(600));
+    // A filter peer from another group ends it.
+    sim.add(2, SimPeer::honest(&c));
+    assert!(!matches!(sim.engine.round, Round::Conflict { .. }));
+    assert_eq!(sim.status().scan, ScanMode::Filters);
+    sim.settle();
+    assert_eq!(sim.status().conflict, None);
+    assert_eq!(sim.status().filter_headers, Some(600));
+}
+
+#[test]
 fn a_conflict_that_can_be_settled_never_hands_the_scan_to_blocks() {
     let c = chain(
         600,
@@ -2132,6 +2169,70 @@ fn the_scan_starts_where_the_wallet_needs_it() {
     sim.settle();
     assert_eq!(sim.status().decided, None);
     assert_eq!(sim.status().scan_from, 61);
+}
+
+#[test]
+fn the_scan_s_start_is_raised_once_and_then_only_lowered() {
+    let c = chain(
+        60,
+        &Spec {
+            pays: vec![(10, lock(10)), (50, lock(10))],
+            spend_at: None,
+        },
+    );
+    // The wallet's next height after a restart, then a swap's index from below the wallet's
+    // birth, then the wallet's refresh again: the scan reads from the lowest once and goes on.
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.feed(Input::ScanFrom(41));
+    sim.add(4, plain(&c));
+    sim.feed(Input::ScanFrom(5));
+    assert_eq!(sim.status().scan_from, 5);
+    for _ in 0..18 {
+        sim.tick(1);
+        sim.feed(Input::ScanFrom(41));
+        assert_eq!(sim.status().scan_from, 5, "never raised again");
+    }
+    sim.settle();
+    sim.feed(Input::ScanFrom(41));
+    let st = sim.status();
+    assert_eq!(st.scan_from, 5);
+    assert_eq!(st.decided, Some(60));
+    assert!(sim.engine.is_matched(10) && sim.engine.is_matched(50));
+    // The first move may not raise it either once a height is decided.
+    let mut sim = Sim::new(|_| {});
+    sim.add(4, plain(&c));
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(60));
+    sim.feed(Input::ScanFrom(41));
+    assert_eq!(sim.status().scan_from, 0);
+    assert_eq!(sim.status().decided, Some(60));
+}
+
+#[test]
+fn a_late_height_survives_a_restart_of_the_scan() {
+    let c = chain(
+        50,
+        &Spec {
+            pays: vec![(20, lock(10)), (30, lock(11))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::ScanFrom(10));
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&c));
+    sim.settle();
+    sim.feed(Input::Watch(vec![enc(11)]));
+    sim.settle();
+    // The re-check found 30; before the wallet is told, a caller needs height 3.
+    sim.feed(Input::ScanFrom(3));
+    assert_eq!(sim.status().scan_from, 3);
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(50));
+    assert_eq!(sim.engine.take_late(), Some(30), "still told");
+    assert!(sim.engine.is_matched(20) && sim.engine.is_matched(30));
 }
 
 #[test]

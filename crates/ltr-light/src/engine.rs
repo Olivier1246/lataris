@@ -65,6 +65,9 @@ const BLOCK_SCAN_AHEAD: u32 = 8;
 /// How long the filter cross-check must have been impossible before block mode starts: filter
 /// peers dialled at once have time to connect, and one leaving for a moment changes nothing.
 const BLOCK_SCAN_AFTER_MS: u64 = 15_000;
+/// How long after the wallet last asked for a block it counts as reading: block mode holds back
+/// only for a wallet that is reading.
+const READER_IDLE_MS: u64 = 10_000;
 /// First wait before dialing an address again; it doubles up to [`MAX_RETRY_MS`].
 const RETRY_MS: u64 = 2_000;
 const MAX_RETRY_MS: u64 = 5 * 60 * 1_000;
@@ -266,6 +269,9 @@ pub enum Input {
     Rebroadcast(Box<Transaction>),
     /// Fetch the block at this height (again, if it left the cache).
     WantBlock(u32),
+    /// The wallet needs every height from this one on, and none below: the scan starts there
+    /// if it has not reached it yet, or goes back to it.
+    ScanFrom(u32),
 }
 
 /// What the driver must do.
@@ -316,6 +322,9 @@ pub struct Status {
     pub verification: crate::powcheck::Verification,
     /// How the scan decides heights now, or why it waits.
     pub scan: ScanMode,
+    /// The first height the scan decides ([`LightConfig::scan_start`], or where the wallet
+    /// asked it to start, [`Input::ScanFrom`]): nothing below is decided.
+    pub scan_from: u32,
 }
 
 /// A broadcast transaction's progress.
@@ -422,6 +431,7 @@ struct FilterReq {
 struct Fetch {
     hash: BlockHash,
     peer: Option<PeerId>,
+    /// When it was last asked for, or last answered `notfound`.
     since: u64,
     tried: BTreeSet<PeerId>,
 }
@@ -488,9 +498,9 @@ pub struct Engine {
     fetch: BTreeMap<u32, Fetch>,
     blocks: BTreeMap<u32, Arc<Block>>,
     block_bytes: usize,
-    /// The last height the wallet asked for a block ([`Input::WantBlock`]): block mode keeps at
-    /// most half the block cache ahead of it.
-    reader: Option<u32>,
+    /// The last height the wallet asked for a block ([`Input::WantBlock`]) and when: while it
+    /// reads, block mode keeps at most half the block cache ahead of it.
+    reader: Option<(u32, u64)>,
     mode: ScanMode,
     /// Since when the filter cross-check could not be made.
     no_cross_check_since: Option<u64>,
@@ -625,9 +635,10 @@ impl Engine {
                 }
             }
             Input::WantBlock(h) => {
-                self.reader = Some(h);
+                self.reader = Some((h, now.ms));
                 self.want_block(h);
             }
+            Input::ScanFrom(h) => self.scan_from(h),
         }
         if self.failed.is_none() {
             self.drive();
@@ -1009,6 +1020,17 @@ impl Engine {
         }
         self.blocks.retain(|h, _| *h <= fork);
         self.block_bytes = self.blocks.values().map(|b| block_size(b)).sum();
+        // Requests for blocks off the new chain are dropped: their peers' slots are free again.
+        let gone: Vec<PeerId> = self
+            .fetch
+            .range(fork.saturating_add(1)..)
+            .filter_map(|(_, f)| f.peer)
+            .collect();
+        for id in gone {
+            if let Some(p) = self.peers.get_mut(&id) {
+                p.blocks_in_flight = p.blocks_in_flight.saturating_sub(1);
+            }
+        }
         self.fetch.retain(|h, _| *h <= fork);
         self.filter_req = None;
         self.round = Round::Idle;
@@ -1719,9 +1741,28 @@ impl Engine {
         });
     }
 
+    /// Start the scan at `start` when the wallet needs nothing below it ([`Input::ScanFrom`]):
+    /// at once if the scan has not reached it and nothing it found is still to be told (no
+    /// re-check pending, no late height); always when `start` is below the scan's own start,
+    /// which then begins again there. Otherwise the scan goes on as it is.
+    fn scan_from(&mut self, start: u32) {
+        let ahead = start > self.scan.next() && !self.scan.rechecking() && !self.scan.has_late();
+        if start < self.scan.start() || ahead {
+            tracing::info!(
+                from = self.scan.start(),
+                to = start,
+                "the scan starts again"
+            );
+            self.scan.restart(start);
+            self.reader = None;
+        }
+    }
+
     /// Block mode: fetch the blocks of the next heights, at most [`BLOCK_SCAN_AHEAD`] past the
-    /// scan and half the block cache past the wallet, except those a filter can decide (a
-    /// verified filter header and a filter peer to ask).
+    /// scan, except those a filter can decide (a verified filter header and a filter peer to
+    /// ask). While the wallet is reading blocks behind the scan, at most half the block cache is
+    /// held ahead of the last one it read; a wallet that reads nothing (it waits for heights
+    /// above the scan, or is gone) holds nothing back, and the cache drops what it must.
     fn drive_block_scan(&mut self) {
         if self.mode != ScanMode::Blocks {
             return;
@@ -1733,10 +1774,18 @@ impl Engine {
             return;
         }
         let verified = self.verified();
-        let from = self.reader.map_or(0, |r| r.saturating_add(1));
-        let ahead: usize = self.blocks.range(from..).map(|(_, b)| block_size(b)).sum();
-        if ahead >= self.cfg.block_cache_bytes / 2 {
-            return;
+        if let Some((r, at)) = self.reader
+            && r < next
+            && self.now.ms.saturating_sub(at) < READER_IDLE_MS
+        {
+            let ahead: usize = self
+                .blocks
+                .range(r.saturating_add(1)..)
+                .map(|(_, b)| block_size(b))
+                .sum();
+            if ahead >= self.cfg.block_cache_bytes / 2 {
+                return;
+            }
         }
         for h in next..=end {
             if self.blocks.contains_key(&h) {
@@ -1768,6 +1817,7 @@ impl Engine {
     }
 
     fn drive_blocks(&mut self) {
+        let timeout = u64::try_from(self.cfg.request_timeout.as_millis()).unwrap_or(u64::MAX);
         let mut asks: BTreeMap<PeerId, Vec<Inv>> = BTreeMap::new();
         let heights: Vec<u32> = self
             .fetch
@@ -1791,7 +1841,13 @@ impl Engine {
                     .map(|(id, _)| *id)
             };
             let mut chosen = pick(&f.tried);
-            if chosen.is_none() && !f.tried.is_empty() {
+            // Every peer was tried: ask again, but not before a request's timeout has passed
+            // since the last one (a peer that answers `notfound` at once is not asked again at
+            // the speed of its answers).
+            if chosen.is_none()
+                && !f.tried.is_empty()
+                && self.now.ms >= f.since.saturating_add(timeout)
+            {
                 f.tried.clear();
                 chosen = pick(&f.tried);
             }
@@ -1891,7 +1947,7 @@ impl Engine {
         // Past the budget, the blocks the wallet has gone past go first, oldest first; then
         // those it will read last. The block it asked for last stays.
         while self.block_bytes > self.cfg.block_cache_bytes && self.blocks.len() > 1 {
-            let victim = match self.reader {
+            let victim = match self.reader.map(|(r, _)| r) {
                 Some(r) => self
                     .blocks
                     .range(..r)
@@ -1915,6 +1971,7 @@ impl Engine {
             for f in self.fetch.values_mut() {
                 if f.hash.0 == i.hash && f.peer == Some(id) {
                     f.peer = None;
+                    f.since = self.now.ms;
                     f.tried.insert(id);
                     if let Some(p) = self.peers.get_mut(&id) {
                         p.blocks_in_flight = p.blocks_in_flight.saturating_sub(1);
@@ -2222,6 +2279,13 @@ impl Engine {
     /// groups are connected to cross-check their filter headers; from whole blocks once that
     /// has not been so for [`BLOCK_SCAN_AFTER_MS`] (when `block_scan` is on); neither while the
     /// header chain lacks the scan checkpoint.
+    ///
+    /// A cross-check that ended in a conflict nothing settles ([`Round::Conflict`]: the block
+    /// showed no side impossible and no side has a majority of network groups) cannot be made
+    /// either, until another filter peer comes: one peer serving false filter headers would
+    /// otherwise stop the scan for as long as it stays. A conflict that can be settled never
+    /// gets here (a majority, or the block, settles it in [`Round::Resolve`]), and whole blocks
+    /// are checked against the header chain, so no filter peer gains from it.
     fn scan_mode(&mut self) -> ScanMode {
         let filter_peers: Vec<PeerId> = self
             .peers
@@ -2229,7 +2293,8 @@ impl Engine {
             .filter(|(_, p)| p.filters)
             .map(|(id, _)| *id)
             .collect();
-        let cross_check = self.groups_of(&filter_peers) >= self.cfg.min_filter_peers;
+        let unsettled = matches!(self.round, Round::Conflict { .. });
+        let cross_check = !unsettled && self.groups_of(&filter_peers) >= self.cfg.min_filter_peers;
         let since = if cross_check {
             self.no_cross_check_since = None;
             None
@@ -2299,6 +2364,7 @@ impl Engine {
             } else {
                 ScanMode::WaitingForCheckpoint
             },
+            scan_from: self.scan.start(),
         }
     }
 

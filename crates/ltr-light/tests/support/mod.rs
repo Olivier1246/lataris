@@ -255,12 +255,22 @@ pub fn send_rpc(n: &Daemon, tx: &Transaction) {
 
 /// A light client connected to `peers` only, keeping its files in `dir`.
 pub fn light(dir: &Path, peers: &[SocketAddr]) -> Arc<Light> {
+    light_with(dir, peers, |_| {})
+}
+
+/// [`light`] with its settings changed by `tweak` first.
+pub fn light_with(
+    dir: &Path,
+    peers: &[SocketAddr],
+    tweak: impl FnOnce(&mut LightConfig),
+) -> Arc<Light> {
     let mut cfg = LightConfig::new(NET, dir);
     cfg.connect = peers.to_vec();
     cfg.dns_seeds.clear();
     cfg.fixed_seeds.clear();
     cfg.request_timeout = Duration::from_secs(10);
     cfg.confirm_probe = Duration::from_secs(3);
+    tweak(&mut cfg);
     Arc::new(Light::start(cfg).unwrap())
 }
 
@@ -271,6 +281,16 @@ pub fn source(light: &Arc<Light>, w: &Arc<Mutex<Wallet>>) -> LightSource {
         Arc::clone(light),
         Arc::new(move || w.try_lock().ok().map(|g| g.watched_locks())),
     )
+}
+
+/// [`source`] that also starts the scan where the wallet needs it, as the app's does.
+pub fn source_from(light: &Arc<Light>, w: &Arc<Mutex<Wallet>>) -> LightSource {
+    let w2 = Arc::clone(w);
+    source(light, w).with_from(Arc::new(move || {
+        w2.try_lock()
+            .ok()
+            .map(|g| ltr_light::source::wallet_needs_from(&g))
+    }))
 }
 
 /// Sync the light wallet until it reaches `tip`.

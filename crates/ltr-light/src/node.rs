@@ -24,7 +24,7 @@ use crate::block::PaymentState;
 use crate::driver::Light;
 use crate::error::LightError;
 use crate::fees::FeeOracle;
-use crate::source::{LightSource, LockProvider};
+use crate::source::{FromProvider, LightSource, LockProvider, wallet_needs_from};
 
 /// The relay policy minimum (units/vB), `ltr-mempool`'s default `min_relay_fee_rate`: the fee
 /// rate of a light client without a wallet service, and the floor of one with it.
@@ -85,13 +85,26 @@ impl LightNode {
             let w = f()?;
             locks_of(&w)
         });
+        let slot = Arc::clone(&wallet);
+        let from: FromProvider = Arc::new(move || -> Option<u32> {
+            let f = slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()?;
+            let w = f()?;
+            match w.try_lock() {
+                Ok(g) => Some(wallet_needs_from(&g)),
+                Err(TryLockError::Poisoned(p)) => Some(wallet_needs_from(&p.into_inner())),
+                Err(TryLockError::WouldBlock) => None,
+            }
+        });
         let url = format!(
             "light client ({} peer-to-peer)",
             light.config().network.name()
         );
         Self {
             inner: Arc::new(Inner {
-                source: LightSource::new(Arc::clone(&light), locks),
+                source: LightSource::new(Arc::clone(&light), locks).with_from(from),
                 light,
                 wallet,
                 url,
@@ -216,8 +229,9 @@ impl NodeApi for LightNode {
         None
     }
 
-    /// The last decided height, without waiting for one ([`crate::source::known_height`]):
-    /// [`ChainSource::tip_height`] would wait up to a minute for the scan.
+    /// The last decided height that the filter cross-check or the scan checkpoint backs,
+    /// without waiting for one ([`crate::source::known_height`]): [`ChainSource::tip_height`]
+    /// would wait up to a minute for the scan.
     fn known_height(&self) -> Option<u32> {
         self.inner.source.known_height()
     }

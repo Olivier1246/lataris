@@ -24,6 +24,22 @@ use crate::error::LightError;
 /// again at the next height. A height decided without them is caught by the re-check.
 pub type LockProvider = Arc<dyn Fn() -> Option<Vec<OutputLock>> + Send + Sync>;
 
+/// The first height the wallet needs ([`wallet_needs_from`]), asked for with the locks; `None`
+/// when it cannot be read just now.
+pub type FromProvider = Arc<dyn Fn() -> Option<u32> + Send + Sync>;
+
+/// The first height `w` needs scanned: the next one it applies, or its birth height while a
+/// restore's first scan or a rescan is under way (they look back over every height for addresses
+/// they learn as they go). A wallet synced to W reads nothing below W + 1: a payment there to an
+/// address it learns later is found as a wallet on a full node finds it, by a rescan.
+pub fn wallet_needs_from(w: &ltr_wallet::Wallet) -> u32 {
+    if w.restore_scanning() || w.rescanning() {
+        w.birth_height()
+    } else {
+        w.next_sync_height()
+    }
+}
+
 /// How often the locks are asked for at least.
 const REFRESH: Duration = Duration::from_secs(2);
 /// Hashes remembered with their heights, for [`ChainSource::block`].
@@ -31,17 +47,28 @@ const REMEMBERED: usize = 64;
 /// A tip within this of now counts as caught up ([OPS-1]).
 const MAX_TIP_AGE: u64 = 24 * 60 * 60;
 
-/// The height a new wallet is born at, read from `s` without waiting: the last decided height,
-/// never above the header tip; `None` (birth 0) while nothing is decided. In filter mode a decided
-/// height is protected by filter peers in at least two network groups agreeing on its filter
-/// headers; in block mode (fewer filter peers than that) by its block, checked against a header
-/// chain held to proof of work. Either way the chain must hold the scan checkpoint with its work
-/// on main ([`crate::LightConfig::scan_checkpoint`]); the network's minimum chain work is 0 on
-/// main today, so it adds nothing yet. The header tip alone is not used: it can run ahead of
-/// what was checked.
-pub fn known_height(s: &Status) -> Option<u32> {
+/// The height a new wallet is born at, read from `s` without waiting, with `checkpoint` the
+/// height of [`crate::LightConfig::scan_checkpoint`]; `None` (birth 0) while it cannot be told.
+/// A wallet is never born above a height the client knows to be on the network's chain: a
+/// birth above the real tip would skip every real block below it. That is the last decided
+/// height (never above the header tip), held to what backs it:
+/// - heights up to the verified filter headers, which filter peers in two network groups
+///   agreed on (filter mode);
+/// - heights up to the scan checkpoint, which the release names.
+///
+/// Above both, a height was decided from blocks of a chain that one peer may have shown alone
+/// (block mode): its headers carry real work, but a peer with cheap work could run that chain a
+/// couple of hours past the real tip, so it does not set a birth. On a network without a scan
+/// checkpoint (the testnet, regtest) a wallet made in block mode is born at 0, which only makes
+/// it scan more.
+pub fn known_height(s: &Status, checkpoint: Option<u32>) -> Option<u32> {
     let tip = s.tip.as_ref()?.height;
-    s.decided.map(|d| d.min(tip))
+    let decided = s.decided?.min(tip);
+    let backed = match (s.filter_headers, checkpoint) {
+        (Some(f), Some(c)) => Some(f.max(c)),
+        (f, c) => f.or(c),
+    }?;
+    Some(decided.min(backed))
 }
 
 #[derive(Default)]
@@ -55,6 +82,7 @@ struct State {
 pub struct LightSource {
     light: Arc<Light>,
     locks: LockProvider,
+    from: Option<FromProvider>,
     state: Mutex<State>,
     wait: Duration,
 }
@@ -65,12 +93,22 @@ impl LightSource {
         Self {
             light,
             locks,
+            from: None,
             state: Mutex::new(State {
                 stale: true,
                 ..State::default()
             }),
             wait: Duration::from_secs(60),
         }
+    }
+
+    /// Start the scan where the wallet needs it, as `from` says ([`wallet_needs_from`]), rather
+    /// than at [`crate::LightConfig::scan_start`]: after a restart the client does not read the
+    /// chain below the wallet's tip again.
+    #[must_use]
+    pub fn with_from(mut self, from: FromProvider) -> Self {
+        self.from = Some(from);
+        self
     }
 
     /// How long a call waits for the client to decide a height (default 60 s).
@@ -87,7 +125,8 @@ impl LightSource {
 
     /// [`known_height`] of the client's status now: never waits.
     pub fn known_height(&self) -> Option<u32> {
-        known_height(&self.light.status())
+        let checkpoint = self.light.config().scan_checkpoint.map(|c| c.height);
+        known_height(&self.light.status(), checkpoint)
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -97,6 +136,12 @@ impl LightSource {
     /// Ask the wallet for its locks now and watch any new ones; then wait until the client has
     /// checked them against every height it had already scanned.
     pub fn refresh(&self) -> Result<(), LightError> {
+        // Where the scan starts first: new locks on a scan that starts over are no re-check.
+        if let Some(from) = self.from.as_ref().and_then(|f| f())
+            && from > self.light.status().scan_from
+        {
+            self.light.scan_from(from)?;
+        }
         let Some(locks) = (self.locks)() else {
             return Ok(());
         };
@@ -127,11 +172,15 @@ impl LightSource {
         if due { self.refresh() } else { Ok(()) }
     }
 
-    /// Wait until every height up to `height` is decided.
+    /// Wait until every height up to `height` is decided, from a scan that started at or below
+    /// it (asked to start there if it started above).
     fn wait_decided(&self, height: u32) -> Result<(), LightError> {
+        if height < self.light.status().scan_from {
+            self.light.scan_from(height)?;
+        }
         self.light
             .wait_for(&format!("height {height} to be scanned"), self.wait, |s| {
-                s.decided.is_some_and(|d| d >= height)
+                covers(s, height)
             })
             .map(|_| ())
     }
@@ -162,14 +211,15 @@ impl LightSource {
 impl ChainSource for LightSource {
     fn tip_height(&self) -> Result<u32, String> {
         self.refresh_if_due().map_err(|e| e.to_string())?;
-        let start = self.light.config().scan_start;
+        // A scan that starts above the header tip (the wallet is synced to it) has nothing to
+        // decide until the next block: the wallet's own tip stands.
         let s = self
             .light
             .wait_for("the first scanned height", self.wait, |s| {
-                s.decided.is_some()
+                s.decided.is_some() || s.tip.is_some_and(|t| t.height < s.scan_from)
             })
             .map_err(|e| e.to_string())?;
-        Ok(s.decided.unwrap_or_else(|| start.saturating_sub(1)))
+        Ok(s.decided.unwrap_or_else(|| s.scan_from.saturating_sub(1)))
     }
 
     fn block_hash(&self, height: u32) -> Result<Option<BlockHash>, String> {
@@ -193,15 +243,20 @@ impl ChainSource for LightSource {
             .map_err(|e| e.to_string())?
             .filter(|h| h.hash() == *hash)
             .ok_or_else(|| format!("block {hash} left the light client's chain"))?;
-        if self.light.is_matched(height).map_err(|e| e.to_string())? {
+        let matched = self.light.is_matched(height).map_err(|e| e.to_string())?;
+        if !covers(&self.light.status(), height) {
+            return Err(format!("the scan of height {height} started again"));
+        }
+        if matched {
             let block = self
                 .light
                 .block_at(height, self.wait)
                 .map_err(|e| e.to_string())?;
+            let block = the_block(&block, hash)?;
             // The wallet may find a payment in it and widen its window: ask again before the
             // next height is decided for it.
             self.state().stale = true;
-            return Ok((*block).clone());
+            return Ok(block);
         }
         Ok(Block {
             header,
@@ -247,6 +302,22 @@ impl ChainSource for LightSource {
     }
 }
 
+/// `block`, if it is the block `hash` names: a reorganisation between the lookup of its height
+/// and the fetch puts another chain's block at that height, which is answered as a block that
+/// left the chain is.
+fn the_block(block: &Block, hash: &BlockHash) -> Result<Block, String> {
+    if block.hash() == *hash {
+        Ok(block.clone())
+    } else {
+        Err(format!("block {hash} left the light client's chain"))
+    }
+}
+
+/// Whether `s` has `height` decided: the scan started at or below it and has reached it.
+fn covers(s: &Status, height: u32) -> bool {
+    s.scan_from <= height && s.decided.is_some_and(|d| d >= height)
+}
+
 /// Whether the client stands at the network's tip at unix time `now`: every height up to a tip
 /// less than a day old is decided, and the scan that decided them is done: in block mode, by
 /// blocks checked against their headers; in filter mode, with every filter header verified, by
@@ -287,27 +358,82 @@ mod tests {
         }
     }
 
+    /// A status in filter mode: the decided heights all have verified filter headers.
+    fn filters(tip: Option<u32>, decided: Option<u32>) -> Status {
+        Status {
+            filter_headers: tip,
+            ..status(tip, decided)
+        }
+    }
+
+    #[test]
+    fn a_block_from_another_chain_is_not_given_under_the_hash_asked_for() {
+        let mut block = Block {
+            header: ltr_primitives::BlockHeader {
+                version: 1,
+                prev_hash: BlockHash::default(),
+                merkle_root: ltr_crypto::Hash256::default(),
+                witness_root: ltr_crypto::Hash256::default(),
+                time: 0,
+                bits: 0x207f_ffff,
+                nonce: 0,
+            },
+            txs: Vec::new(),
+        };
+        let hash = block.hash();
+        assert_eq!(the_block(&block, &hash).unwrap().hash(), hash);
+        block.header.nonce = block.header.nonce.wrapping_add(1);
+        let err = the_block(&block, &hash).unwrap_err();
+        assert!(err.contains("left the light client's chain"), "{err}");
+    }
+
     #[test]
     fn a_new_wallet_s_height_is_none_while_nothing_is_known() {
-        assert_eq!(known_height(&status(None, None)), None);
+        assert_eq!(known_height(&status(None, None), None), None);
+        assert_eq!(known_height(&status(None, None), Some(640)), None);
     }
 
     #[test]
     fn a_header_tip_alone_gives_no_height() {
         // Headers arrive before anything is decided.
-        assert_eq!(known_height(&status(Some(1_000), None)), None);
+        assert_eq!(known_height(&filters(Some(1_000), None), Some(640)), None);
     }
 
     #[test]
-    fn a_new_wallet_s_height_is_the_decided_one() {
-        assert_eq!(known_height(&status(Some(1_000), Some(990))), Some(990));
-        assert_eq!(known_height(&status(Some(1_000), Some(1_000))), Some(1_000));
+    fn a_new_wallet_s_height_is_the_decided_one_in_filter_mode() {
+        assert_eq!(
+            known_height(&filters(Some(1_000), Some(990)), None),
+            Some(990)
+        );
+        assert_eq!(
+            known_height(&filters(Some(1_000), Some(1_000)), None),
+            Some(1_000)
+        );
     }
 
     #[test]
     fn a_new_wallet_s_height_is_never_above_the_header_tip() {
-        assert_eq!(known_height(&status(Some(10), Some(12))), Some(10));
-        assert_eq!(known_height(&status(None, Some(12))), None);
+        assert_eq!(known_height(&filters(Some(10), Some(12)), None), Some(10));
+        assert_eq!(known_height(&status(None, Some(12)), Some(640)), None);
+    }
+
+    #[test]
+    fn in_block_mode_a_new_wallet_is_born_at_most_at_the_checkpoint() {
+        // Decided from blocks one peer may have shown alone: no filter header backs them.
+        let blocks = status(Some(2_000), Some(2_000));
+        assert_eq!(known_height(&blocks, Some(640)), Some(640));
+        assert_eq!(known_height(&blocks, None), None, "no checkpoint: birth 0");
+        assert_eq!(
+            known_height(&status(Some(2_000), Some(500)), Some(640)),
+            Some(500)
+        );
+        // Filter headers verified earlier back the heights up to them.
+        let mixed = Status {
+            filter_headers: Some(1_500),
+            ..blocks.clone()
+        };
+        assert_eq!(known_height(&mixed, Some(640)), Some(1_500));
+        assert_eq!(known_height(&mixed, None), Some(1_500));
     }
 
     #[test]

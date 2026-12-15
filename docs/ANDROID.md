@@ -450,12 +450,15 @@ and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed
 - **Background**: the light client runs while the app's process lives; Android may freeze it in the background. The wallet
   catches up on return (headers and filters are fetched from where it stopped). There is no foreground service and no
   notification of an incoming payment when the app is closed.
-- **First sync**: a new wallet scans from genesis (`scan_start` 0); a birth height would shorten a restore. With nodes that
-  serve filters in two networks it scans filters; with fewer (on main at launch, the seed alone) it reads every block
-  whole (block mode, [LIGHT.md](LIGHT.md)), again from genesis at each start of the app, since the scan's progress is kept
-  in memory only: about 175 kB on main today, but 1.44 GB for each day of 1 MB blocks. Creating a wallet never waits for
-  the network: its birth height is the light client's last scanned height, or 0 while nothing is scanned yet, which only
-  makes the wallet scan more.
+- **First sync**: a restored wallet scans from genesis; a birth height would shorten a restore. With nodes that serve
+  filters in two networks it scans filters; with fewer (on main at launch, the seed alone) it reads every block whole
+  (block mode, [LIGHT.md](LIGHT.md)): about 175 kB on main today, but 1.44 GB for each day of 1 MB blocks. After a
+  restart of the app the scan starts at the wallet's next height, so only the blocks since its last sync are read
+  again. Creating a wallet never waits for the network: its birth height is the light client's last scanned height
+  that filters in two networks or the scan checkpoint back (in block mode on main at most block 640), or 0 while
+  nothing is scanned yet, which only makes the wallet scan more. In block mode with one node reachable the app trusts
+  that node for everything above block 640 ([LIGHT.md](LIGHT.md), "Who it trusts"): a payment shown as received or
+  confirmed is not final; check anything of value on the explorer or a full node.
 - **Session**: the bridge signs in again when walletd's 12-hour session ends; the page never shows its "paste a login link"
   screen in the app.
 - **Camera / QR scanning** (the wallet's scan page) needs the `CAMERA` permission and a runtime request: not in this pass.

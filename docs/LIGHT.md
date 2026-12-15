@@ -70,7 +70,9 @@ must hold the lock of every output the block creates (data carriers excepted) an
 distinct locks than the block creates plus one per input it spends; a side whose filter fails that
 is banned. If more than one side is left, the one with strictly more network groups than all the
 others together wins; the others are disconnected but not banned, since the block could not show
-them wrong. A tie that nothing settles is reported as `Status::conflict` and the scan waits there.
+them wrong. A tie that nothing settles is reported as `Status::conflict`: the cross-check cannot be made
+there, so the scan goes on in block mode (below) until another filter peer breaks the tie, or
+waits there with block mode off.
 A peer whose checkpoints contradict filter headers already verified is banned; one whose filter
 headers contradict them is disconnected.
 
@@ -88,7 +90,9 @@ chance). Transactions are sent to two peers.
 **Block mode: when filters cannot be cross-checked.** The rule above stays: a filter header is
 taken only when filter peers in at least `min_filter_peers` (2) network groups agree on it. When
 the connected filter peers are in fewer groups than that for 15 seconds (one public node that
-serves filters, as on main at launch, or none), the client does not wait: it reads whole blocks
+serves filters, as on main at launch, or none), or their filter headers disagree and nothing
+settles it (a tie, above; one node serving false filter headers would otherwise stop the scan for
+as long as it stays connected), the client does not wait: it reads whole blocks
 instead (`LightConfig::block_scan`, on by default; off, the client waits for filter peers as it did
 before).
 - **How a height is decided.** In filter mode, as before: its filter, which hashes into filter
@@ -100,36 +104,65 @@ before).
   decided in order, one after the other: a height neither mode checked is never decided, and none
   is skipped.
 - **Switching.** Filter mode is used whenever the cross-check can be made, at once when a second
-  filter peer joins; block mode only while it cannot. The scan goes on from the first height not
+  filter peer joins (or a third, after a tie); block mode only while it cannot. A disagreement
+  that a majority of network groups or the block settles never leads to block mode. The scan goes on from the first height not
   yet decided, in whichever mode. Heights below a verified filter header are still taken from
   filters when a filter peer is connected (a single peer can serve those: the headers they must
   hash into were already cross-checked). A reorganisation rewinds both alike. The scan's progress
-  is kept in memory only, so after a restart it begins again at `scan_start`.
+  is kept in memory only; after a restart it begins at the wallet's next height
+  (`Input::ScanFrom`, sent by `LightSource::with_from`, as the app's `LightNode` does), or at its
+  birth height while a restore's first scan or a rescan runs, so nothing below the wallet's tip is
+  read again. A wallet that later needs a lower height (a rollback, another wallet) starts the scan
+  again there.
 - **A wallet's new addresses.** A height read whole needs no re-check when the wallet's address
   window grows: the wallet saw all of it. Heights decided by filters are re-checked as before; if
   no filter peer is left to serve their filters, they are read whole too and the wallet goes back
-  to the first of them.
+  to the first of them. A re-check covers the heights scanned since the scan started; after a
+  restart that is from the wallet's next height, and nothing below the wallet's tip is checked
+  again for addresses it learns later, as a wallet on a full node does not read old blocks again
+  either: a payment there is found by a rescan, which starts the scan at the wallet's birth.
 - **What it trusts.** The header chain: the chain with the most work, every header checked as
   above, from whichever peers sent it, one included. A peer that lies about a block is caught by
   its header, so a block peer can withhold blocks (the scan then waits) but not change them. What
   block mode cannot give is the second opinion the filter cross-check gives on top of the work: a
-  client that reaches only one node sees the chain that node shows it. That is why on main nothing
+  client that reaches only one node sees the chain that node shows it.
+- **Who it trusts.** The light client authenticates no peer. A phone that reaches one node (on
+  main at launch, the seed) believes whoever answers at the seed's names or address: the seed's
+  operator, its host, whoever controls the DNS of the seed's domain, or an attacker on the
+  phone's network path (a hostile Wi-Fi, for one). Above the scan checkpoint such a peer can show
+  a chain of its own with valid proof of work: a block at main's difficulty today costs about
+  65,000 to 175,000 RandomX hashes, a minute or two of one laptop. On it, it can show a payment
+  the network never saw, with as many confirmations as it mines blocks, and it can hide new
+  blocks, or a block that spends the wallet's coins. It cannot change a block whose header the
+  phone already holds, short of out-mining the chain the phone holds from that block on, nor
+  decide anything at or below the scan checkpoint. Pinning the seed's key (as a node can with
+  `addnode addr#fingerprint`, SPEC P2P-16) is not built into the light client. The rule for
+  users: on a phone that sees one node, a payment shown as received or confirmed is not final;
+  for anything of value, check it on the explorer or on a full node.
+- **The scan checkpoint.** That is why on main nothing
   is decided, in either mode, until the header chain holds the scan checkpoint, main's block 640
   (`aeec757434c4a2c58dab2ff3489a7f4dd14f7b20f51aa63fc214aead2b4e66f7`, chain work `0x064af806`), and
   has at least its work (`LightConfig::scan_checkpoint`, set in this crate, not in the consensus
   rules). A heavier-looking chain that does not hold that block is not shown to the wallet at all.
   The testnet and regtest have no scan checkpoint. `Status::scan` says which mode is in use, or
   why the scan waits (`WaitingForFilterPeers`, `WaitingForCheckpoint`).
-- **What it costs.** Every block from `scan_start`, in order: at most 8 fetched ahead of the scan,
-  and at most half the block cache (`LightConfig::block_cache_bytes`; 16 MiB in the app, so 8 MiB)
-  kept ahead of the blocks the wallet has read; beyond that, nothing but the runs of heights
-  decided. Main's blocks are about 240 bytes today (a coinbase alone), so reading from height 0 is
+- **What it costs.** Every block from where the scan starts, in order: at most 8 fetched ahead of
+  the scan, and, while the wallet is reading blocks behind the scan, at most half the block cache
+  (`LightConfig::block_cache_bytes`; 16 MiB in the app, so 8 MiB) kept ahead of the last block it
+  read. A wallet that reads nothing (it waits for heights above its own tip) holds nothing back:
+  the cache drops the oldest blocks, and one the wallet asks for later is fetched and checked
+  again. Beyond that, nothing is kept but the runs of heights decided. Main's blocks are about 240 bytes today (a coinbase alone), so reading from height 0 is
   about 175 kB at height 725. At 1 MB blocks it would be 1.44 GB for each day of the chain, about
   43 GB for a month and 526 GB for a year of one-minute blocks, where filter mode downloads a
   filter per block and only the blocks that concern the wallet: block mode is for a network with
-  too few filter servers, not the normal way. As the scan starts over at each start of the app,
-  the same download is made again then.
-- **Privacy.** Every block is fetched, so the peer learns nothing from which ones.
+  too few filter servers, not the normal way. After a restart the scan starts at the wallet's
+  next height, so only the blocks since are fetched again.
+- **Privacy.** Every block from where the scan starts is fetched, so the peer learns nothing from
+  which ones, but it does learn where the scan starts: after a restart, the height after the
+  wallet's tip, which tells it when the wallet last synced. With one filter peer connected,
+  heights below the filter headers cross-checked earlier (with two filter peers) are still decided
+  by filters, and there only the matching blocks are fetched, as in filter mode: the peer then
+  learns that those blocks may concern the wallet.
 
 ## How it works
 
@@ -250,9 +283,16 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   mempool to estimate from; a payment that waits too long is sped up with `bumpfee`
   (replace-by-fee); `mempool_entry` is `None` (a light client never sees the coins a transaction
   spends, so never its fee: `cpfp` needs a node); `known_height`, a new wallet's birth height, is
-  the last decided height (never above the header tip) or none, answered at once, so `createwallet`
-  never waits for the network: with nothing decided yet the wallet is born at 0 and only scans
-  more (the header tip alone is not used, since one peer can show it); `best_block_hash` and `header` come from the
+  the last decided height (never above the header tip), held to what backs it, or none, answered
+  at once, so `createwallet` never waits for the network. In filter mode that is the decided
+  height itself: every height up to it has a filter header peers in two network groups agreed on.
+  In block mode it is at most the scan checkpoint's height (640 on main), or the verified filter
+  headers' if they are higher: above both, the blocks may come from one peer, which could show a
+  chain of cheap valid work running a couple of hours past the real tip, and a wallet born above
+  the real tip would never scan the real blocks below its birth. On a network without a scan
+  checkpoint, a wallet made in block mode is born at 0. With nothing decided yet the wallet is
+  also born at 0 and only scans more (the header tip alone is not used, since one peer can show
+  it); `best_block_hash` and `header` come from the
   header chain (the last 50,000 blocks by hash); `follow_events` sends `block` whenever the tip or
   the scanned height moves.
 - **Confirmations:** `LightNode::payment_state(height)` (`PaymentState::of`) counts a payment from

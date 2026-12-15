@@ -333,6 +333,23 @@ impl Scanner {
         !self.rechecks.is_empty()
     }
 
+    /// Whether a re-check found a height the wallet has not been told of yet.
+    pub fn has_late(&self) -> bool {
+        !self.late.is_empty()
+    }
+
+    /// Begin the scan again at `start`, with nothing decided: the locks watched and the filters
+    /// cached are kept, every other record of the scan is dropped (no height below `start` is
+    /// decided, nor any above until it is scanned again).
+    pub fn restart(&mut self, start: u32) {
+        self.start = start;
+        self.scanned = None;
+        self.rechecks.clear();
+        self.matched.clear();
+        self.whole.clear();
+        self.late.clear();
+    }
+
     /// The chain lost every block above `fork`.
     pub fn rewind(&mut self, fork: u32) {
         self.scanned = self

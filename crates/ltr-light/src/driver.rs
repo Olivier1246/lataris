@@ -243,6 +243,11 @@ impl Light {
         self.cmd(Cmd::Input(Input::Watch(locks)))
     }
 
+    /// The wallet needs every height from `start` on and none below ([`Input::ScanFrom`]).
+    pub fn scan_from(&self, start: u32) -> Result<(), LightError> {
+        self.cmd(Cmd::Input(Input::ScanFrom(start)))
+    }
+
     /// The active-chain hash at `height`.
     pub fn hash_at(&self, height: u32) -> Result<Option<BlockHash>, LightError> {
         self.query(move |e| e.hash_at(height))

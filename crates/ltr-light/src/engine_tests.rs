@@ -176,6 +176,10 @@ enum BlockLie {
     WrongTxs,
     /// Another block, whose hash is not on the header chain.
     Other,
+    /// From this height on, `notfound`.
+    NotFound,
+    /// From this height on, no answer.
+    Silent,
 }
 
 #[allow(clippy::struct_excessive_bools)] // independent switches of one simulated peer
@@ -282,6 +286,15 @@ impl SimPeer {
         b
     }
 
+    /// The answer to a request for the block at `h` (`inv`), if any.
+    fn answer_block(&self, h: u32, inv: &Inv) -> Option<Message> {
+        match self.block_lie {
+            Some((at, BlockLie::NotFound)) if h >= at => Some(Message::NotFound(vec![*inv])),
+            Some((at, BlockLie::Silent)) if h >= at => None,
+            _ => Some(Message::Block(Box::new(self.served_block(h)))),
+        }
+    }
+
     /// The answers to `msg`, and whether the peer hangs up.
     fn answer(&mut self, msg: &Message) -> (Vec<Message>, bool) {
         let c = Arc::clone(&self.chain);
@@ -364,7 +377,7 @@ impl SimPeer {
                     match i.kind {
                         InvKind::Block => {
                             if let Some(h) = height(&BlockHash(i.hash)) {
-                                out.push(Message::Block(Box::new(self.served_block(h))));
+                                out.extend(self.answer_block(h, i));
                             }
                         }
                         InvKind::Tx => match self.mempool.get(&Wtxid(i.hash)) {
@@ -637,7 +650,8 @@ fn a_plausible_tie_is_an_unresolved_conflict_until_a_third_peer_breaks_it() {
             spend_at: Some(300),
         },
     );
-    let mut sim = Sim::new(|_| {});
+    // Without block mode the scan waits at the conflict.
+    let mut sim = Sim::new(|cfg| cfg.block_scan = false);
     sim.feed(Input::Watch(vec![enc(10)]));
     sim.add(1, SimPeer::honest(&c));
     sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
@@ -659,6 +673,121 @@ fn a_plausible_tie_is_an_unresolved_conflict_until_a_third_peer_breaks_it() {
     assert!(!sim.peers.contains_key(&3), "outvoted and dropped");
     assert_eq!(st.decided, Some(600));
     assert!(sim.engine.is_matched(400));
+}
+
+#[test]
+fn an_unsettled_conflict_hands_the_scan_to_blocks_until_a_third_peer_settles_it() {
+    let a = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    let b = Arc::new(grow(
+        Some(&a),
+        600,
+        640,
+        &Spec {
+            pays: vec![(620, lock(10))],
+            spend_at: None,
+        },
+        1,
+    ));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&a));
+    sim.add(3, SimPeer::lying(&a, Lie::Alternative(300)));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.conflict, Some(300));
+    assert_eq!(st.filter_headers, Some(299), "the agreed part is kept");
+    assert_eq!(st.scan, ScanMode::Blocks, "the cross-check cannot be made");
+    assert_eq!(st.decided, Some(600), "the scan goes on from whole blocks");
+    for h in 300..=600 {
+        assert!(sim.engine.scan.is_whole(h), "{h} was decided by its block");
+    }
+    assert!(
+        sim.engine.is_matched(300),
+        "the spend the liar hid is found"
+    );
+    assert!(sim.engine.is_matched(400));
+    assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
+    // A third group settles it: back to filters, from where blocks left the scan.
+    for id in [1, 3] {
+        sim.peers.get_mut(&id).unwrap().chain = Arc::clone(&b);
+    }
+    sim.add(2, SimPeer::honest(&b));
+    assert_eq!(sim.status().scan, ScanMode::Filters, "at once");
+    sim.feed(Input::Message {
+        id: 1,
+        msg: Message::Headers(b.headers(601, 640)),
+    });
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.conflict, None);
+    assert_eq!(st.scan, ScanMode::Filters);
+    assert_eq!(st.filter_headers, Some(640));
+    assert_eq!(st.decided, Some(640));
+    for h in 601..=640 {
+        assert!(
+            !sim.engine.scan.is_whole(h),
+            "{h} was decided by its filter"
+        );
+    }
+    assert!(sim.engine.is_matched(620));
+}
+
+#[test]
+fn a_conflict_that_can_be_settled_never_hands_the_scan_to_blocks() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    // A majority of network groups settles it; the block settles an impossible filter.
+    for liar in [Lie::Alternative(300), Lie::Implausible(300)] {
+        let mut sim = Sim::new(|_| {});
+        sim.feed(Input::Watch(vec![enc(10)]));
+        // All three connect before any has sent its headers, so the rounds ask all three.
+        for (id, p) in [
+            (1, SimPeer::honest(&c)),
+            (2, SimPeer::honest(&c)),
+            (3, SimPeer::lying(&c, liar)),
+        ] {
+            sim.add(id, SimPeer { hold: true, ..p });
+        }
+        for id in [1, 2, 3] {
+            sim.release(id);
+        }
+        for _ in 0..60 {
+            sim.tick(1);
+            assert_ne!(sim.status().scan, ScanMode::Blocks, "{liar:?}");
+        }
+        let st = sim.status();
+        assert_eq!(st.conflict, None, "{liar:?}");
+        assert_eq!(st.decided, Some(600), "{liar:?}");
+        assert!(
+            !sim.peers.contains_key(&3),
+            "{liar:?}: {:?}",
+            sim.disconnected
+        );
+        assert!((0..=600).all(|h| !sim.engine.scan.is_whole(h)), "{liar:?}");
+    }
+    // With the tie, a liar's filter that the block shows impossible is settled too.
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(3, SimPeer::lying(&c, Lie::Implausible(300)));
+    for _ in 0..60 {
+        sim.tick(1);
+        if sim.peers.contains_key(&3) {
+            assert_ne!(sim.status().scan, ScanMode::Blocks);
+        }
+    }
+    assert!(sim.banned(3));
 }
 
 #[test]
@@ -1609,6 +1738,91 @@ fn a_second_filter_peer_takes_the_scan_back_to_filters_where_blocks_left_it() {
     assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
 }
 
+/// The `getdata` messages `id` was sent for `hash`.
+fn block_asks(sim: &Sim, id: PeerId, hash: BlockHash) -> usize {
+    sim.peers[&id]
+        .sent
+        .iter()
+        .filter(|m| {
+            matches!(m, Message::GetData(invs)
+                if invs.iter().any(|i| i.kind == InvKind::Block && i.hash == hash.0))
+        })
+        .count()
+}
+
+#[test]
+fn a_block_peer_answering_notfound_is_not_asked_again_at_once() {
+    let c = chain(20, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.request_timeout = Duration::from_secs(30));
+    sim.add(
+        4,
+        SimPeer {
+            block_lie: Some((15, BlockLie::NotFound)),
+            ..plain(&c)
+        },
+    );
+    // A simulated minute and a half: block mode from 15 s on, then asked at most once a
+    // request timeout (30 s).
+    for _ in 0..90 {
+        sim.tick(1);
+    }
+    assert_eq!(sim.status().scan, ScanMode::Blocks);
+    assert_eq!(sim.status().decided, Some(14));
+    let asks = block_asks(&sim, 4, c.hash(15));
+    assert!((1..=3).contains(&asks), "{asks} requests");
+    // The wallet's own requests do not hurry it either.
+    for _ in 0..10 {
+        sim.feed(Input::WantBlock(15));
+    }
+    assert_eq!(block_asks(&sim, 4, c.hash(15)), asks);
+    assert!(sim.peers.contains_key(&4), "notfound is no offence");
+}
+
+#[test]
+fn a_reorg_frees_the_slots_of_the_block_requests_it_drops() {
+    let a = chain(40, &Spec::default());
+    let b = Arc::new(grow(Some(&a), 20, 45, &Spec::default(), 2));
+    let mut sim = Sim::new(|_| {});
+    // It does not answer for blocks past 20, so their requests are in flight at the reorg.
+    sim.add(
+        4,
+        SimPeer {
+            block_lie: Some((21, BlockLie::Silent)),
+            ..plain(&a)
+        },
+    );
+    for _ in 0..20 {
+        sim.tick(1);
+    }
+    assert_eq!(sim.status().decided, Some(20));
+    let in_flight = |sim: &Sim| sim.engine.peers[&4].blocks_in_flight;
+    let asked = |sim: &Sim| {
+        sim.engine
+            .fetch
+            .values()
+            .filter(|f| f.peer == Some(4))
+            .count()
+    };
+    assert_eq!(in_flight(&sim), asked(&sim));
+    assert!(in_flight(&sim) > 0);
+    let p = sim.peers.get_mut(&4).unwrap();
+    p.chain = Arc::clone(&b);
+    p.block_lie = None;
+    sim.feed(Input::Message {
+        id: 4,
+        msg: Message::Headers(b.headers(21, 45)),
+    });
+    assert_eq!(sim.status().reorgs, 1);
+    assert_eq!(
+        in_flight(&sim),
+        asked(&sim),
+        "no slot is held by a dropped request"
+    );
+    sim.settle();
+    assert_eq!(in_flight(&sim), 0);
+    assert_eq!(sim.status().decided, Some(45));
+}
+
 #[test]
 fn a_reorg_in_block_mode_scans_the_new_blocks() {
     let a = chain(
@@ -1802,13 +2016,18 @@ fn grown_locks_with_no_filter_peer_left_are_read_whole() {
 }
 
 #[test]
-fn block_mode_runs_at_most_half_the_block_cache_ahead_of_the_wallet() {
+fn block_mode_runs_at_most_half_the_block_cache_ahead_of_a_reading_wallet() {
     let c = chain(60, &Spec::default());
     let size = c.blocks.iter().map(block_size).max().unwrap();
     let budget = size * 40;
     let mut sim = Sim::new(|cfg| cfg.block_cache_bytes = budget);
     sim.add(4, plain(&c));
-    sim.settle();
+    // A wallet that reads from the start, slowly.
+    sim.feed(Input::WantBlock(0));
+    for _ in 0..20 {
+        sim.tick(1);
+        sim.feed(Input::WantBlock(0));
+    }
     let first = sim.status().decided.unwrap();
     assert!(first < 60, "it waits for the wallet at {first}");
     // The wallet reads every decided height in turn, as the light source does.
@@ -1824,10 +2043,7 @@ fn block_mode_runs_at_most_half_the_block_cache_ahead_of_the_wallet() {
         assert_eq!(
             sim.engine.block(h).map(|b| b.hash()),
             Some(c.hash(h)),
-            "{h} {:?} {:?} {:?}",
-            sim.status(),
-            sim.engine.blocks.keys().collect::<Vec<_>>(),
-            sim.engine.fetch.keys().collect::<Vec<_>>()
+            "{h}"
         );
         let ahead: usize = sim
             .engine
@@ -1839,4 +2055,103 @@ fn block_mode_runs_at_most_half_the_block_cache_ahead_of_the_wallet() {
         assert!(ahead <= most, "{h}: {ahead} bytes ahead");
     }
     assert_eq!(sim.status().decided, Some(60));
+}
+
+#[test]
+fn a_wallet_that_reads_nothing_below_its_tip_never_holds_the_scan() {
+    // After a restart the wallet asks for no block until the scan passes its own tip, far past
+    // what the block cache holds.
+    let c = chain(150, &Spec::default());
+    let size = c.blocks.iter().map(block_size).max().unwrap();
+    let budget = size * 8;
+    let mut sim = Sim::new(|cfg| cfg.block_cache_bytes = budget);
+    sim.add(4, plain(&c));
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(150));
+    assert!(
+        sim.engine.block_bytes <= budget,
+        "the cache stays within its budget"
+    );
+    assert!(
+        sim.engine.block(10).is_none(),
+        "early blocks left the cache"
+    );
+    // The wallet's next height, and an early one (a rollback): fetched again, checked.
+    for h in [141, 10] {
+        sim.feed(Input::WantBlock(h));
+        assert_eq!(
+            sim.engine.block(h).map(|b| b.hash()),
+            Some(c.hash(h)),
+            "{h}"
+        );
+    }
+    // A wallet that read a little and then stopped holds nothing back for long either.
+    let mut sim = Sim::new(|cfg| cfg.block_cache_bytes = budget);
+    sim.add(4, plain(&c));
+    sim.feed(Input::WantBlock(0));
+    sim.tick(1);
+    sim.feed(Input::WantBlock(1));
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(150));
+}
+
+#[test]
+fn the_scan_starts_where_the_wallet_needs_it() {
+    let c = chain(
+        60,
+        &Spec {
+            pays: vec![(10, lock(10)), (50, lock(10))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::ScanFrom(41));
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(4, plain(&c));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan_from, 41);
+    assert_eq!(st.decided, Some(60));
+    assert!(!asked_block(&sim, 4, c.hash(10)), "nothing below is read");
+    assert!(asked_block(&sim, 4, c.hash(41)));
+    assert!(!sim.engine.is_matched(10) && sim.engine.is_matched(50));
+    // A start above the scan does nothing once it has passed it.
+    sim.feed(Input::ScanFrom(55));
+    assert_eq!(sim.status().scan_from, 41);
+    // Another wallet needs more: the scan starts again lower.
+    sim.feed(Input::ScanFrom(5));
+    assert_eq!(sim.status().scan_from, 5);
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(60));
+    assert!(asked_block(&sim, 4, c.hash(10)), "read now");
+    assert!(sim.engine.is_matched(10));
+    // A scan asked to start above the tip has nothing to decide yet.
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::ScanFrom(61));
+    sim.add(4, plain(&c));
+    sim.settle();
+    assert_eq!(sim.status().decided, None);
+    assert_eq!(sim.status().scan_from, 61);
+}
+
+#[test]
+fn the_scan_does_not_skip_ahead_while_a_late_height_is_untold() {
+    let c = chain(
+        50,
+        &Spec {
+            pays: vec![(5, lock(10)), (30, lock(11))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&c));
+    sim.settle();
+    sim.feed(Input::Watch(vec![enc(11)]));
+    sim.settle();
+    // The re-check found 30; the wallet has not been told. A new start above the scan waits.
+    sim.feed(Input::ScanFrom(70));
+    assert_eq!(sim.status().scan_from, 0);
+    assert_eq!(sim.engine.take_late(), Some(30));
 }

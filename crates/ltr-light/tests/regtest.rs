@@ -350,3 +350,52 @@ fn one_node_is_enough_to_receive_and_spend_from_whole_blocks() {
         light.shutdown();
     });
 }
+
+/// After a restart the light client starts its scan at the wallet's next height, not at 0, and a
+/// wallet synced far past the block cache in block mode goes on to the tip (it reads nothing below
+/// its own tip, so nothing may wait for it to).
+#[test]
+fn after_a_restart_the_scan_starts_at_the_wallet_s_tip() {
+    deadline(300, |dir| {
+        let a = node(dir, "a", true);
+        let reference = reference(dir);
+        let other = TestKey::new(77).lock();
+        mine_to(&a, 1, &receive(&reference, 0));
+        mine_to(&a, 60, &other);
+        let tip = height(&a);
+        wait_index(&a);
+        // A block cache of a few blocks: the chain is many times larger.
+        let small = |c: &mut ltr_light::LightConfig| c.block_cache_bytes = 4_096;
+        let light1 = light_with(&dir.join("light"), &[a.p2p_addr()], small);
+        let w = restored(dir);
+        let src = source_from(&light1, &w);
+        sync_light(&w, &src, tip);
+        assert!(!w.lock().unwrap().restore_scanning());
+        assert_eq!(
+            light1.status().scan_from,
+            0,
+            "a restore scans from its birth"
+        );
+        light1.shutdown();
+        drop(src);
+
+        mine_to(&a, 3, &other);
+        mine_to(&a, 1, &receive(&reference, 1));
+        let tip2 = height(&a);
+        wait_index(&a);
+        let light2 = light_with(&dir.join("light"), &[a.p2p_addr()], small);
+        let src = source_from(&light2, &w);
+        sync_light(&w, &src, tip2);
+        let st = light2.status();
+        assert_eq!(st.scan, ScanMode::Blocks);
+        assert_eq!(
+            st.scan_from,
+            tip + 1,
+            "nothing below the wallet's tip is read again"
+        );
+        assert_eq!(st.decided, Some(tip2));
+        sync(&reference, &Rpc(&a)).unwrap();
+        assert_eq!(txids(&w), txids(&reference));
+        light2.shutdown();
+    });
+}

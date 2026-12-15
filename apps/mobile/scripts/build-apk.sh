@@ -8,7 +8,7 @@
 #   scripts/heavy.sh apps/mobile/scripts/build-apk.sh [--unsigned | --debug-sign | --smoke <host:port,host:port> [regtest|devnet]]
 #
 # Output: apps/mobile/out/lataris-<abi>[-smoke|-unsigned].apk. --smoke builds the emulator test build: the
-# `smoke` feature, the two regtest nodes it connects to (the light client needs two filter peers), screenshots allowed. Never ship such a build,
+# `smoke` feature, the two regtest nodes it connects to (two filter peers: filter mode; smoke.mjs --one-node starts one, for block mode), screenshots allowed. Never ship such a build,
 # nor a --debug-sign one (scripts/check-apk.sh fails both unless told they are test builds).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

@@ -299,9 +299,11 @@ node binaries in `target/debug`, and an AVD it creates itself):
    beside the nodes; `LATARIS_EMU_MEMORY=<MB>` gives it more, and the rehearsal on GitHub gives it 4 GB), run by PID and
    stopped by PID;
 3. the **smoke build** of the app: Cargo feature `smoke` and `LATARIS_SMOKE=1`, built with
-   `LATARIS_SMOKE_PEER=10.0.2.2:38601,10.0.2.2:38602` (10.0.2.2 is the emulator's name for the host's loopback). The
-   light client cross-checks filter headers across at least two peers ([LIGHT.md](LIGHT.md)), so "one peer" is two
-   regtest nodes. The override exists only with the `smoke` feature (`node.rs`, `Target::for_build`); `check-apk.sh`
+   `LATARIS_SMOKE_PEER=10.0.2.2:38601,10.0.2.2:38602` (10.0.2.2 is the emulator's name for the host's loopback). With
+   both nodes the light client has two filter peers in two network groups and scans cross-checked filters (filter mode,
+   [LIGHT.md](LIGHT.md)); the run logs the mode it ended in and checks nothing about it. `smoke.mjs --one-node` starts
+   the first node only: the app then has one filter peer and can only scan whole blocks (block mode), which the run
+   checks in the app's log ("scan mode changed … to=Blocks"). The override exists only with the `smoke` feature (`node.rs`, `Target::for_build`); `check-apk.sh`
    fails a release APK that contains the marker string `LATARIS-SMOKE-OVERRIDE`. The same feature turns on the
    WebView debugging port the test drives the page with, and keeps `FLAG_SECURE` off (`allows_screenshots`);
    `LATARIS_SMOKE=1` adds only the local-network permission, which `check-apk.sh` refuses in a release;
@@ -448,9 +450,12 @@ and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed
 - **Background**: the light client runs while the app's process lives; Android may freeze it in the background. The wallet
   catches up on return (headers and filters are fetched from where it stopped). There is no foreground service and no
   notification of an incoming payment when the app is closed.
-- **First sync**: a new wallet scans filters from genesis (`scan_start` 0); a birth height would shorten a restore. Creating
-  a wallet never waits for the network: its birth height is the light client's last scanned height, or 0 while nothing is
-  scanned yet (fewer than two filter peers), which only makes the wallet scan more.
+- **First sync**: a new wallet scans from genesis (`scan_start` 0); a birth height would shorten a restore. With nodes that
+  serve filters in two networks it scans filters; with fewer (on main at launch, the seed alone) it reads every block
+  whole (block mode, [LIGHT.md](LIGHT.md)), again from genesis at each start of the app, since the scan's progress is kept
+  in memory only: about 175 kB on main today, but 1.44 GB for each day of 1 MB blocks. Creating a wallet never waits for
+  the network: its birth height is the light client's last scanned height, or 0 while nothing is scanned yet, which only
+  makes the wallet scan more.
 - **Session**: the bridge signs in again when walletd's 12-hour session ends; the page never shows its "paste a login link"
   screen in the app.
 - **Camera / QR scanning** (the wallet's scan page) needs the `CAMERA` permission and a runtime request: not in this pass.

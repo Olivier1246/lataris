@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The emulator smoke test of the Android app (docs/ANDROID.md, "Smoke test on an emulator").
 //
-//   scripts/heavy.sh node apps/mobile/scripts/smoke.mjs --apk <smoke apk> [--out <dir>] [--bin <dir>]
+//   scripts/heavy.sh node apps/mobile/scripts/smoke.mjs --apk <smoke apk> [--out <dir>] [--bin <dir>] [--one-node]
 //
 // One heavy job: it starts two regtest `latarisd` (with --blockfilterindex) and a regtest `ltr-walletd` (the
 // other side), a headless x86_64 emulator (android-37, 16 KB pages, 2.25 GB or LATARIS_EMU_MEMORY), installs the SMOKE build of the
@@ -12,6 +12,11 @@
 //   -> mature -> sent back to the other wallet, which receives them -> the app in the background gives its RandomX
 //   cache back and checks the next block's header after it returns -> restart -> screenshots -> the release build:
 //   FLAG_SECURE off on an ordinary screen, on while recovery words are typed -> uninstall.
+//
+// The light client's scan (docs/LIGHT.md): with both nodes up it has two filter peers in two network groups (one
+// address, two ports), so it scans from cross-checked filters (filter mode); the log says which mode it ended in, and
+// no check depends on it. --one-node starts node 0 only: the app, built for both, then has one filter peer and can
+// only scan from whole blocks (block mode), which the run checks in the app's log.
 //
 // It stops everything it started, by PID, when it ends or fails. Exit 0 only if every check passed.
 
@@ -32,6 +37,9 @@ const RELEASE_APK = arg("release-apk", path.join(here, "../out/lataris-x86_64.ap
 const OUT = path.resolve(arg("out", path.join(here, "../smoke-out")));
 const BIN = path.resolve(arg("bin", path.join(repo, "target/debug")));
 const PKG = "org.lataris.wallet";
+/** --one-node: node 0 only, so the light client runs block mode (see the top of the file). */
+const ONE_NODE = process.argv.includes("--one-node");
+const NODES = ONE_NODE ? [0] : [0, 1];
 const P2P = [38601, 38602];
 const RPC = [38611, 38612];
 const WALLETD_RPC = 38621;
@@ -138,7 +146,7 @@ const node = (i) => ({
 });
 
 async function startNodes() {
-  for (const i of [0, 1]) {
+  for (const i of NODES) {
     fs.mkdirSync(node(i).dir, { recursive: true });
     spawnLogged(`latarisd${i}`, path.join(BIN, "latarisd"), [
       "--network", "regtest", "--log", "info",
@@ -150,16 +158,20 @@ async function startNodes() {
       "--randomxcaches", "1",
     ]);
   }
-  for (const i of [0, 1]) await until(`node${i} rpc`, async () => (await node(i).call("getblockcount")) >= 0, { timeout: 60_000 });
+  for (const i of NODES) await until(`node${i} rpc`, async () => (await node(i).call("getblockcount")) >= 0, { timeout: 60_000 });
+  if (ONE_NODE) {
+    log("one regtest node up: the light client has one filter peer, so it should scan whole blocks (block mode)");
+    return;
+  }
   await node(0).call("addnode", [`127.0.0.1:${P2P[1]}`, "add"]);
-  log("two regtest nodes up");
+  log("two regtest nodes up: the light client should scan cross-checked filters (filter mode)");
 }
 
 async function mine(n, address) {
   await node(0).call("generatetoaddress", [n, address]);
   // Both nodes must have it, and both must have built their filters, before the app is asked.
   const tip = await node(0).call("getblockcount");
-  await until("node1 at the tip", async () => (await node(1).call("getblockcount")) === tip, { timeout: 120_000 });
+  if (!ONE_NODE) await until("node1 at the tip", async () => (await node(1).call("getblockcount")) === tip, { timeout: 120_000 });
   await sleep(1500);
   return tip;
 }
@@ -503,6 +515,25 @@ function check(name, ok, detail = "") {
   if (!ok) throw new Error(`check failed: ${name} ${detail}`);
 }
 
+/**
+ * The light client's scan mode, from the app's log (the engine logs `scan mode changed from=… to=…`). With one node it
+ * can only have reached the payment in block mode, and that is checked; with two it is reported, not checked: which
+ * mode it passes through first depends on how fast the two connections come up.
+ */
+function scanMode() {
+  let lines = [];
+  try {
+    lines = shell(`logcat -d -s lataris:I | grep "scan mode changed"`).split("\n").map((l) => l.trim()).filter(Boolean);
+  } catch {}
+  const modes = lines.map((l) => l.match(/to=(\w+)/)?.[1]).filter(Boolean);
+  const last = modes.at(-1) ?? null;
+  log(`the light client's scan: ${last ?? "unknown"} (${modes.join(" -> ") || "no mode change in the log"})`);
+  if (!ONE_NODE) return;
+  const name = "with one node the light client scans from whole blocks (block mode)";
+  if (last === null) notChecked(name, "the app's log holds no scan mode line");
+  else check(name, last === "Blocks", modes.join(" -> "));
+}
+
 async function stopAll() {
   try {
     if (ws) ws.close();
@@ -621,6 +652,7 @@ async function receiveAndSend(otherAddress) {
     return t ?? null;
   }, { timeout: 120_000, every: 1000 });
   check("the payment is seen at 1 confirmation", seen.confirmations === 1, JSON.stringify(seen).slice(0, 160));
+  scanMode();
   await go("/history");
   await sleep(1500);
   screenshot("07-seen-1-confirmation");

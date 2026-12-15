@@ -446,16 +446,36 @@ jobs:
             echo "::warning::The emulator smoke test failed and is run once more; the first attempt's screenshots and logs are kept in the android-smoke artifact."
             smoke apps/mobile/smoke-out-2
           fi
+      # The same test with one of the two nodes. The app then has one filter peer, cannot make the filter
+      # cross-check, and sees the payment only by reading whole blocks (docs/LIGHT.md, "Block mode"): the script
+      # checks in the app's log that the scan ended in that mode. Tried once more like the test above.
+      - name: smoke test with one node (the light client's block mode)
+        id: smoke_one
+        env:
+          TMPDIR: ${{ github.workspace }}/smoke-tmp
+          LATARIS_EMU_MEMORY: "4096"
+        run: |
+          smoke_one() {
+            scripts/heavy.sh node apps/mobile/scripts/smoke.mjs --apk apps/mobile/out/lataris-x86_64-smoke.apk \
+              --one-node --out "$1"
+          }
+          if ! smoke_one apps/mobile/smoke-one-out; then
+            echo "second_attempt=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::The one-node emulator smoke test failed and is run once more; the first attempt's screenshots and logs are kept in the android-smoke artifact."
+            smoke_one apps/mobile/smoke-one-out-2
+          fi
       # Regtest only: the wallets in these files hold coins that exist on no network. Kept when the step failed, and
       # also when only its first attempt did.
       - name: keep the logs and screenshots of a failed run or a failed first attempt
-        if: ${{ !cancelled() && (failure() || steps.smoke.outputs.second_attempt == 'true') }}
+        if: ${{ !cancelled() && (failure() || steps.smoke.outputs.second_attempt == 'true' || steps.smoke_one.outputs.second_attempt == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-smoke
           path: |
             apps/mobile/smoke-out/
             apps/mobile/smoke-out-2/
+            apps/mobile/smoke-one-out/
+            apps/mobile/smoke-one-out-2/
             smoke-tmp/**/*.log
           retention-days: 14
           if-no-files-found: warn

@@ -3,7 +3,9 @@
 The Android wallet does not run a node. It follows the chain through `ltr-light`, which downloads
 every block header, learns from compact block filters ([P2P-20]) which blocks concern the wallet,
 and fetches only those blocks. Nodes started with `--blockfilterindex` serve the filters over the
-ordinary P2P protocol; no new message is needed.
+ordinary P2P protocol; no new message is needed. Filters are believed only when nodes in two
+different networks agree on them; while that cannot be checked, the client reads every block
+whole instead (block mode, below).
 
 ## What it checks and what it trusts
 
@@ -12,7 +14,8 @@ ordinary P2P protocol; no new message is needed.
 | Headers | Every header as a full node checks it, except that RandomX is computed for a selection (below): the links, valid `bits` within the limit ([POW-1]), the `bits` ASERT requires ([DIFF-1]), time after the median of the last 11 ([BLK-7]) and at most 2 hours ahead ([BLK-8]). The chain with the most work wins, whichever peer sent it. |
 | Filter headers | Taken only where peers from at least 2 network groups (an IPv4 /16, an IPv6 /32) that serve filters agree: several connections from one network count once. A disagreement is settled by evidence where possible (below); otherwise by a strict majority of network groups; otherwise the client stops at the disputed height until another filter peer joins. |
 | Filters | Each must hash into the verified filter-header chain. A peer that sends one that does not is banned. |
-| Blocks | Fetched by hash; the header must be the one held for that height, and the merkle and witness roots must commit to the transactions ([HASH-4], `check_block`), with the coinbase naming the height ([TX-7]). |
+| Blocks | Fetched by hash; the header must be the one held for that height, and the merkle and witness roots must commit to the transactions ([HASH-4], `check_block`), with the coinbase naming the height ([TX-7]). A peer that sends a block that fails this is banned; a block other than the one asked for is ignored. |
+| Block mode | Every block from the scan's start, checked as above, from any peer that serves blocks; no filter is used. It trusts the header chain (the most work, checked as above), which on main must hold the scan checkpoint (below). |
 | Transactions | Not validated: the client has no coins to check them against. It trusts the chain's work, as every light client does. |
 
 **Proof of work: what is hashed, and a checkpoint.** RandomX-LTR ([POW-3]) costs tens of milliseconds a
@@ -82,6 +85,52 @@ asked for. A matching block is fetched by itself, which tells the peer that serv
 block may concern the wallet (about once in 784,931 non-wallet locks per block, a block matches by
 chance). Transactions are sent to two peers.
 
+**Block mode: when filters cannot be cross-checked.** The rule above stays: a filter header is
+taken only when filter peers in at least `min_filter_peers` (2) network groups agree on it. When
+the connected filter peers are in fewer groups than that for 15 seconds (one public node that
+serves filters, as on main at launch, or none), the client does not wait: it reads whole blocks
+instead (`LightConfig::block_scan`, on by default; off, the client waits for filter peers as it did
+before).
+- **How a height is decided.** In filter mode, as before: its filter, which hashes into filter
+  headers that two network groups agreed on, has been matched against every watched lock. In block
+  mode: its block, fetched from any peer that serves blocks, matches the header the client holds
+  for that height (the same check a disagreement round makes of the block it fetches: the header,
+  the merkle and witness roots, the coinbase's height), and the wallet is given that whole block, as
+  a full node would give it. No filter is used for it, whoever sent one. Either way the heights are
+  decided in order, one after the other: a height neither mode checked is never decided, and none
+  is skipped.
+- **Switching.** Filter mode is used whenever the cross-check can be made, at once when a second
+  filter peer joins; block mode only while it cannot. The scan goes on from the first height not
+  yet decided, in whichever mode. Heights below a verified filter header are still taken from
+  filters when a filter peer is connected (a single peer can serve those: the headers they must
+  hash into were already cross-checked). A reorganisation rewinds both alike. The scan's progress
+  is kept in memory only, so after a restart it begins again at `scan_start`.
+- **A wallet's new addresses.** A height read whole needs no re-check when the wallet's address
+  window grows: the wallet saw all of it. Heights decided by filters are re-checked as before; if
+  no filter peer is left to serve their filters, they are read whole too and the wallet goes back
+  to the first of them.
+- **What it trusts.** The header chain: the chain with the most work, every header checked as
+  above, from whichever peers sent it, one included. A peer that lies about a block is caught by
+  its header, so a block peer can withhold blocks (the scan then waits) but not change them. What
+  block mode cannot give is the second opinion the filter cross-check gives on top of the work: a
+  client that reaches only one node sees the chain that node shows it. That is why on main nothing
+  is decided, in either mode, until the header chain holds the scan checkpoint, main's block 640
+  (`aeec757434c4a2c58dab2ff3489a7f4dd14f7b20f51aa63fc214aead2b4e66f7`, chain work `0x064af806`), and
+  has at least its work (`LightConfig::scan_checkpoint`, set in this crate, not in the consensus
+  rules). A heavier-looking chain that does not hold that block is not shown to the wallet at all.
+  The testnet and regtest have no scan checkpoint. `Status::scan` says which mode is in use, or
+  why the scan waits (`WaitingForFilterPeers`, `WaitingForCheckpoint`).
+- **What it costs.** Every block from `scan_start`, in order: at most 8 fetched ahead of the scan,
+  and at most half the block cache (`LightConfig::block_cache_bytes`; 16 MiB in the app, so 8 MiB)
+  kept ahead of the blocks the wallet has read; beyond that, nothing but the runs of heights
+  decided. Main's blocks are about 240 bytes today (a coinbase alone), so reading from height 0 is
+  about 175 kB at height 725. At 1 MB blocks it would be 1.44 GB for each day of the chain, about
+  43 GB for a month and 526 GB for a year of one-minute blocks, where filter mode downloads a
+  filter per block and only the blocks that concern the wallet: block mode is for a network with
+  too few filter servers, not the normal way. As the scan starts over at each start of the app,
+  the same download is made again then.
+- **Privacy.** Every block is fetched, so the peer learns nothing from which ones.
+
 ## How it works
 
 `Engine` (`src/engine.rs`) holds every decision and does no I/O: it takes `Input`s (a connection
@@ -117,7 +166,8 @@ to be written to one peer, and a peer that lets them pile up does not read and i
 5. **A growing lock set.** The wallet's address window grows as payments are found. New locks are
    checked against every height already scanned (from a filter cache, 32 MiB by default, or by
    downloading the filters again). A match there is *late*: the wallet passed over a payment.
-6. **Blocks.** A matching height's block is fetched at once (`getdata`) and checked.
+6. **Blocks.** A matching height's block is fetched at once (`getdata`) and checked. In block mode
+   every height's block is, in order (above).
 7. **Broadcasts.** A transaction goes to two peers, or to one when only two are connected, so that
    another can confirm it: it counts as confirmed when a peer it was not sent to announces it
    (`inv`), or, after 10 s without that, serves it when asked (`getdata`). Until it is seen in a
@@ -144,7 +194,9 @@ work of 0**: only genesis is trusted, every header above it is checked as above 
 chain needs no checkpoint to pass through, `Status::verification` is `Verified` (a release with no checkpoint is never
 stale), and the wallet is shown the chain as soon as it has headers. A release after launch adds a checkpoint from
 main's own chain and raises `minimum_chain_work` to a recent block's work; both are per release, so an old app is
-told to update by `NotVerifiedEnough`, never by a different chain. A header file or filter-header file of one network is
+told to update by `NotVerifiedEnough`, never by a different chain. Apart from these, the light client has a checkpoint of its
+own on main, the scan checkpoint (block 640, above, "Block mode"): it decides nothing for the wallet until the header chain
+holds that block with its work. A header file or filter-header file of one network is
 never opened as another's (its file header carries the network's magic), so the app keeps one folder per network
 (`light/main/`, `light/devnet/`). `crates/ltr-light/tests/main_network.rs` holds these facts as tests.
 
@@ -183,9 +235,11 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   `Wallet::watched_locks()` (every key of the window, multisig P2PQMS and savings locks), asked for
   again whenever the wallet may have widened its window. When a re-check finds a payment in a block
   already passed, `rescan_from` reports it and `ltr_wallet::sync` rolls back to just below it.
-  `caught_up` holds when every header has its filter checked, the tip is less than a day old, and
-  at least two filter peers are connected with no conflict. `tip_height` waits (up to a minute) for
-  a first decided height, which needs two filter peers; the wallet's background sync calls it.
+  `caught_up` holds when every height up to a tip less than a day old is decided and, in filter
+  mode, every header has its filter header verified with at least two filter peers connected and no
+  conflict (in block mode the blocks were checked). `tip_height` waits (up to a minute) for a first
+  decided height; the wallet's background sync calls it. In block mode a height that was decided by
+  its block comes as that block.
 - **Mempool:** the client's own broadcasts not yet seen in a block, while a peer they were not
   sent to has shown it holds them, or for 10 minutes after sending (a light client hears of no
   refusal). Incoming payments are seen from their first confirmation: the client does not watch
@@ -230,9 +284,12 @@ lists no `ltr-node`, `ltr-chain`, `ltr-mempool` or `ltr-storage`.
 
 - Unit tests beside each module, and `src/engine_tests.rs`: the engine against simulated peers that
   serve a synthetic regtest chain, honest or lying (wrong filter headers, an impossible filter, a
-  plausible alternative), silent, or without filters.
+  plausible alternative, a block that does not match its header, a block off the chain), silent,
+  or without filters; block mode with one filter peer and with none, the switch both ways, a
+  reorganisation in block mode, and the scan checkpoint.
 - `tests/regtest.rs` and `tests/service.rs`: against real `latarisd --blockfilterindex` nodes
-  started by the test; `service.rs` runs the wallet service's methods over `LightNode` (create,
+  started by the test (`one_node_is_enough_to_receive_and_spend_from_whole_blocks`: one node, block
+  mode, a restored wallet receives and spends); `service.rs` runs the wallet service's methods over `LightNode` (create,
   receive, confirmations, send, events, restore from the words). Build the node first:
   `cargo build -p latarisd && cargo test -p ltr-light` (or set `LATARISD` to the binary).
 - Every test that opens a socket has a hard deadline (30 s for the unit tests, 300 s for each

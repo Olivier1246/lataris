@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use ltr_consensus::testkit::TestKey;
 use ltr_functional_tests::{sync_blocks, wait_until};
-use ltr_light::PaymentState;
+use ltr_light::{PaymentState, ScanMode};
 use ltr_wallet::{ChainSource, sync};
 use serde_json::json;
 use support::*;
@@ -288,6 +288,65 @@ fn broadcast_is_confirmed_by_another_peer() {
         let src = source(&light, &std::sync::Arc::new(reference));
         let ids = src.mempool_txids().unwrap();
         assert_eq!(ids, vec![tx.txid()]);
+        light.shutdown();
+    });
+}
+
+/// One node that serves filters, as the Android app on main has today: with no second filter
+/// peer to cross-check filter headers against, the light client reads whole blocks, and a wallet
+/// on it finds what a full node shows it, then spends.
+#[test]
+fn one_node_is_enough_to_receive_and_spend_from_whole_blocks() {
+    deadline(300, |dir| {
+        let a = node(dir, "a", true);
+        let reference = reference(dir);
+        let other = TestKey::new(77).lock();
+        mine_to(&a, 1, &receive(&reference, 3));
+        mine_to(&a, 101, &receive(&reference, 0));
+        let tip = height(&a);
+        wait_index(&a);
+        sync(&reference, &Rpc(&a)).unwrap();
+
+        let light = light(&dir.join("light"), &[a.p2p_addr()]);
+        let w = restored(dir);
+        let src = source(&light, &w);
+        sync_light(&w, &src, tip);
+        assert_eq!(
+            w.lock().unwrap().balances(),
+            reference.lock().unwrap().balances()
+        );
+        assert_eq!(txids(&w), txids(&reference));
+        assert_eq!(txids(&w).len(), 1 + 101);
+        let st = light.status();
+        assert_eq!(st.scan, ScanMode::Blocks);
+        assert_eq!((st.peers, st.filter_peers), (1, 1));
+        assert_eq!(st.filter_headers, None, "no filter header from one peer");
+        assert_eq!(st.decided, Some(tip));
+        assert!(src.caught_up().unwrap());
+        assert!(
+            !w.lock().unwrap().restore_scanning(),
+            "the restore scan ends: the wallet hands out addresses again"
+        );
+
+        // A payment from the light wallet: the node takes it and mines it.
+        let tx = payment(&w, &other, 3);
+        light.broadcast(tx.clone()).unwrap();
+        wait_until("the node to have the payment", 60, || {
+            a.call("getrawmempool", json!([]))
+                .as_array()
+                .unwrap()
+                .contains(&json!(tx.txid().to_string()))
+        });
+        mine_to(&a, 1, &other);
+        sync_light(&w, &src, tip + 1);
+        sync(&reference, &Rpc(&a)).unwrap();
+        assert_eq!(
+            w.lock().unwrap().balances(),
+            reference.lock().unwrap().balances()
+        );
+        assert_eq!(txids(&w), txids(&reference));
+        assert!(txids(&w).contains(&tx.txid().to_string()));
+        assert_eq!(light.status().decided, Some(tip + 1));
         light.shutdown();
     });
 }

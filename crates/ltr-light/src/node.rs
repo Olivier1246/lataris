@@ -217,8 +217,7 @@ impl NodeApi for LightNode {
     }
 
     /// The last decided height, without waiting for one ([`crate::source::known_height`]):
-    /// [`ChainSource::tip_height`] would wait up to a minute for the scan, which cannot start
-    /// with fewer than two filter peers.
+    /// [`ChainSource::tip_height`] would wait up to a minute for the scan.
     fn known_height(&self) -> Option<u32> {
         self.inner.source.known_height()
     }

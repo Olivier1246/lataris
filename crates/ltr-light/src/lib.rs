@@ -1,5 +1,7 @@
 //! The Lataris light client: it follows the chain by headers alone, learns from compact block
 //! filters ([P2P-20]) which blocks concern a wallet, and fetches only those (`docs/LIGHT.md`).
+//! While too few filter peers are connected to cross-check the filters, it reads whole blocks
+//! instead (block mode).
 //!
 //! [`engine::Engine`] makes every decision without I/O; [`Light`] runs it over plain sockets;
 //! [`source::LightSource`] lets an `ltr-wallet` wallet follow the chain through it, and
@@ -23,7 +25,7 @@ pub mod store;
 
 pub use block::{BlockError, PaymentState, verify_block};
 pub use driver::Light;
-pub use engine::{BroadcastState, LightConfig, Status};
+pub use engine::{BroadcastState, LightConfig, ScanCheckpoint, ScanMode, Status, scan_checkpoint};
 pub use error::{HeaderError, LightError, StoreError};
 pub use fees::{FeeOracle, FeePolicy};
 pub use node::LightNode;

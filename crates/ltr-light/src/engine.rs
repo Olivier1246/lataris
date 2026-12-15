@@ -12,6 +12,13 @@
 //! left, a strict majority of peers wins and the others are banned. A tie that nothing settles is
 //! a conflict: the client keeps what all agreed on below it and goes no further until another
 //! filter peer joins.
+//!
+//! **Block mode** (docs/LIGHT.md). While the filter peers connected are in fewer than
+//! `min_filter_peers` network groups, the cross-check cannot be made. With `block_scan` the scan
+//! then goes on from whole blocks: the next heights' blocks are fetched from any peer that serves
+//! blocks, a few at a time and in order, each checked against the header chain as a block for a
+//! filter round is ([`crate::block::verify_block`]), and a height is decided once its block is
+//! checked and handed to the wallet whole. No filter from a single peer is believed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
@@ -53,6 +60,11 @@ const MAX_ADDRS_PER_MSG: usize = 100;
 const MAX_ADDRS_PER_PEER: usize = 200;
 /// Blocks asked of one peer at once.
 const MAX_BLOCKS_IN_FLIGHT: usize = 16;
+/// Heights block mode fetches ahead of the scan.
+const BLOCK_SCAN_AHEAD: u32 = 8;
+/// How long the filter cross-check must have been impossible before block mode starts: filter
+/// peers dialled at once have time to connect, and one leaving for a moment changes nothing.
+const BLOCK_SCAN_AFTER_MS: u64 = 15_000;
 /// First wait before dialing an address again; it doubles up to [`MAX_RETRY_MS`].
 const RETRY_MS: u64 = 2_000;
 const MAX_RETRY_MS: u64 = 5 * 60 * 1_000;
@@ -125,6 +137,13 @@ pub struct LightConfig {
     /// work: a client eclipsed from the start cannot be fed a cheap chain as the real one
     /// (the network's `minimum_chain_work` by default).
     pub min_chain_work: U256,
+    /// Scan from whole blocks while the filter cross-check cannot be made (fewer than
+    /// `min_filter_peers` network groups of filter peers). On by default; off, the scan waits
+    /// for filter peers as before.
+    pub block_scan: bool,
+    /// Nothing is decided, in either mode, until the header chain holds this block and has at
+    /// least its chain work ([`scan_checkpoint`]: main's; none on the other networks).
+    pub scan_checkpoint: Option<ScanCheckpoint>,
     /// Sent in `version`.
     pub user_agent: String,
 }
@@ -151,9 +170,58 @@ impl LightConfig {
             block_cache_bytes: 64 << 20,
             v2: true,
             min_chain_work: ltr_consensus::params(network).minimum_chain_work,
+            block_scan: true,
+            scan_checkpoint: scan_checkpoint(network),
             user_agent: concat!("/lataris-light:", env!("CARGO_PKG_VERSION"), "/").into(),
         }
     }
+}
+
+/// A block the header chain must hold, with at least its chain work, before anything is decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScanCheckpoint {
+    /// Its height.
+    pub height: u32,
+    /// Its hash.
+    pub hash: BlockHash,
+    /// The chain work up to and including it.
+    pub work: U256,
+}
+
+/// The light client's own checkpoint of `network`, kept here, not in the consensus rules:
+/// main's block 640 (2026-12-15). The testnet (devnet) and regtest have none.
+pub fn scan_checkpoint(network: Network) -> Option<ScanCheckpoint> {
+    match network {
+        Network::Main => Some(ScanCheckpoint {
+            height: 640,
+            hash: BlockHash(Hash256::from_bytes(MAIN_CHECKPOINT_HASH)),
+            work: U256::from(0x064a_f806_u64),
+        }),
+        Network::Devnet | Network::Regtest => None,
+    }
+}
+
+/// Main's block 640: `aeec757434c4a2c58dab2ff3489a7f4dd14f7b20f51aa63fc214aead2b4e66f7`.
+const MAIN_CHECKPOINT_HASH: [u8; 32] = [
+    0xae, 0xec, 0x75, 0x74, 0x34, 0xc4, 0xa2, 0xc5, 0x8d, 0xab, 0x2f, 0xf3, 0x48, 0x9a, 0x7f, 0x4d,
+    0xd1, 0x4f, 0x7b, 0x20, 0xf5, 0x1a, 0xa6, 0x3f, 0xc2, 0x14, 0xae, 0xad, 0x2b, 0x4e, 0x66, 0xf7,
+];
+
+/// How the scan decides heights now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScanMode {
+    /// From filters whose headers filter peers in at least `min_filter_peers` network groups
+    /// agree on.
+    #[default]
+    Filters,
+    /// From whole blocks checked against the header chain: the filter peers are in fewer
+    /// network groups than the cross-check needs.
+    Blocks,
+    /// Neither: too few filter peers for the cross-check, and block scanning is off or has not
+    /// started yet (it starts once that has lasted 15 seconds).
+    WaitingForFilterPeers,
+    /// Neither: the header chain does not hold the scan checkpoint with its chain work yet.
+    WaitingForCheckpoint,
 }
 
 /// What happened, for the engine.
@@ -246,6 +314,8 @@ pub struct Status {
     /// Whether the header chain may be treated as verified (docs/LIGHT.md): with a stale release
     /// checkpoint it is "not verified enough", and a wallet shows no payment as final.
     pub verification: crate::powcheck::Verification,
+    /// How the scan decides heights now, or why it waits.
+    pub scan: ScanMode,
 }
 
 /// A broadcast transaction's progress.
@@ -418,6 +488,14 @@ pub struct Engine {
     fetch: BTreeMap<u32, Fetch>,
     blocks: BTreeMap<u32, Arc<Block>>,
     block_bytes: usize,
+    /// The last height the wallet asked for a block ([`Input::WantBlock`]): block mode keeps at
+    /// most half the block cache ahead of it.
+    reader: Option<u32>,
+    mode: ScanMode,
+    /// Since when the filter cross-check could not be made.
+    no_cross_check_since: Option<u64>,
+    /// The header tip the scan checkpoint was last looked for at, and whether it passed.
+    checkpoint: Option<(BlockHash, bool)>,
     bcasts: BTreeMap<Wtxid, Bcast>,
     conflict: Option<u32>,
     reorgs: u64,
@@ -469,6 +547,10 @@ impl Engine {
             fetch: BTreeMap::new(),
             blocks: BTreeMap::new(),
             block_bytes: 0,
+            reader: None,
+            mode: ScanMode::Filters,
+            no_cross_check_since: None,
+            checkpoint: None,
             bcasts: BTreeMap::new(),
             conflict: None,
             reorgs: 0,
@@ -542,7 +624,10 @@ impl Engine {
                     self.send(id, Message::Tx(Box::new(tx.clone())));
                 }
             }
-            Input::WantBlock(h) => self.want_block(h),
+            Input::WantBlock(h) => {
+                self.reader = Some(h);
+                self.want_block(h);
+            }
         }
         if self.failed.is_none() {
             self.drive();
@@ -1587,7 +1672,19 @@ impl Engine {
 
     fn drive_filters(&mut self) {
         let verified = self.verified();
-        for h in self.scan.advance(verified) {
+        let mut found = self.scan.advance(verified);
+        if self.mode == ScanMode::Blocks {
+            // Block mode: the next height is decided once its block is here, checked.
+            loop {
+                let next = self.scan.next();
+                let here = self.blocks.get(&next).map(|b| b.hash());
+                if here.is_none() || here != self.hash(next) || !self.scan.take_block(next) {
+                    break;
+                }
+                found.extend(self.scan.advance(verified));
+            }
+        }
+        for h in found {
             self.want_block(h);
         }
         if self.filter_req.is_some() {
@@ -1597,6 +1694,12 @@ impl Engine {
             return;
         };
         let candidates = self.eligible(end);
+        if candidates.is_empty() && self.mode == ScanMode::Blocks && self.scan.rechecking() {
+            // No peer can serve the filters a re-check of grown locks waits for: the heights
+            // it has left are read whole instead.
+            self.scan.read_rechecks_whole();
+            return;
+        }
         let (Some(stop), Some(peer)) = (self.hash(end), self.pick(&candidates)) else {
             return;
         };
@@ -1614,6 +1717,36 @@ impl Engine {
             end,
             since: self.now.ms,
         });
+    }
+
+    /// Block mode: fetch the blocks of the next heights, at most [`BLOCK_SCAN_AHEAD`] past the
+    /// scan and half the block cache past the wallet, except those a filter can decide (a
+    /// verified filter header and a filter peer to ask).
+    fn drive_block_scan(&mut self) {
+        if self.mode != ScanMode::Blocks {
+            return;
+        }
+        let tip = self.chain.tip().height;
+        let next = self.scan.next();
+        let end = tip.min(next.saturating_add(BLOCK_SCAN_AHEAD - 1));
+        if next > end {
+            return;
+        }
+        let verified = self.verified();
+        let from = self.reader.map_or(0, |r| r.saturating_add(1));
+        let ahead: usize = self.blocks.range(from..).map(|(_, b)| block_size(b)).sum();
+        if ahead >= self.cfg.block_cache_bytes / 2 {
+            return;
+        }
+        for h in next..=end {
+            if self.blocks.contains_key(&h) {
+                continue;
+            }
+            if verified.is_some_and(|v| h <= v) && !self.eligible(h).is_empty() {
+                continue;
+            }
+            self.want_block(h);
+        }
     }
 
     fn want_block(&mut self, height: u32) {
@@ -1711,6 +1844,10 @@ impl Engine {
                 return self.ban(id, "a block that does not match its header");
             }
             self.fetch.remove(&h);
+            if self.mode == ScanMode::Blocks {
+                // Decided now, before the cache can drop it to make room.
+                self.scan.take_block(h);
+            }
             self.keep_block(h, block.clone());
         }
         if let Some((_, ok)) = checked {
@@ -1751,8 +1888,19 @@ impl Engine {
         }
         self.block_bytes = self.block_bytes.saturating_add(block_size(&block));
         self.blocks.insert(height, Arc::new(block));
+        // Past the budget, the blocks the wallet has gone past go first, oldest first; then
+        // those it will read last. The block it asked for last stays.
         while self.block_bytes > self.cfg.block_cache_bytes && self.blocks.len() > 1 {
-            let Some((_, b)) = self.blocks.pop_first() else {
+            let victim = match self.reader {
+                Some(r) => self
+                    .blocks
+                    .range(..r)
+                    .next()
+                    .or_else(|| self.blocks.range(r.saturating_add(1)..).next_back())
+                    .map(|(h, _)| *h),
+                None => self.blocks.keys().next().copied(),
+            };
+            let Some(b) = victim.and_then(|h| self.blocks.remove(&h)) else {
                 break;
             };
             self.block_bytes = self.block_bytes.saturating_sub(block_size(&b));
@@ -2058,10 +2206,66 @@ impl Engine {
             }
         }
         self.drive_dials();
+        let mode = self.scan_mode();
+        if mode != self.mode {
+            tracing::info!(from = ?self.mode, to = ?mode, "scan mode changed");
+            self.mode = mode;
+        }
         self.drive_filter_headers();
         self.drive_filters();
+        self.drive_block_scan();
         self.drive_blocks();
         self.drive_broadcasts();
+    }
+
+    /// How the scan decides heights now: from filters while filter peers in enough network
+    /// groups are connected to cross-check their filter headers; from whole blocks once that
+    /// has not been so for [`BLOCK_SCAN_AFTER_MS`] (when `block_scan` is on); neither while the
+    /// header chain lacks the scan checkpoint.
+    fn scan_mode(&mut self) -> ScanMode {
+        let filter_peers: Vec<PeerId> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.filters)
+            .map(|(id, _)| *id)
+            .collect();
+        let cross_check = self.groups_of(&filter_peers) >= self.cfg.min_filter_peers;
+        let since = if cross_check {
+            self.no_cross_check_since = None;
+            None
+        } else {
+            Some(*self.no_cross_check_since.get_or_insert(self.now.ms))
+        };
+        if !self.checkpoint_passed() {
+            return ScanMode::WaitingForCheckpoint;
+        }
+        match since {
+            None => ScanMode::Filters,
+            Some(t)
+                if self.cfg.block_scan && self.now.ms >= t.saturating_add(BLOCK_SCAN_AFTER_MS) =>
+            {
+                ScanMode::Blocks
+            }
+            Some(_) => ScanMode::WaitingForFilterPeers,
+        }
+    }
+
+    /// Whether the header chain holds [`LightConfig::scan_checkpoint`] and has at least its work
+    /// (always, without one). Looked up again only when the tip moves.
+    fn checkpoint_passed(&mut self) -> bool {
+        let Some(cp) = self.cfg.scan_checkpoint else {
+            return true;
+        };
+        let tip = self.chain.tip();
+        if let Some((at, ok)) = self.checkpoint
+            && at == tip.hash
+        {
+            return ok;
+        }
+        let ok =
+            tip.work >= cp.work && tip.height >= cp.height && self.hash(cp.height) == Some(cp.hash);
+        self.checkpoint = Some((tip.hash, ok));
+        ok
     }
 
     // -----------------------------------------------------------------------------------------
@@ -2069,16 +2273,18 @@ impl Engine {
     // -----------------------------------------------------------------------------------------
 
     /// Where the client stands. Nothing counts as decided while the header chain has less work
-    /// than [`LightConfig::min_chain_work`].
+    /// than [`LightConfig::min_chain_work`], or lacks [`LightConfig::scan_checkpoint`].
     pub fn status(&self) -> Status {
         let unix = self.now.unix;
         let tip = self.chain.tip();
+        let checkpoint = self.cfg.scan_checkpoint.is_none()
+            || self.checkpoint.is_some_and(|(at, ok)| ok && at == tip.hash);
         Status {
             peers: self.peers.len(),
             filter_peers: self.peers.values().filter(|p| p.filters).count(),
             tip: Some(tip),
             filter_headers: self.fh.last(),
-            decided: if tip.work >= self.cfg.min_chain_work {
+            decided: if tip.work >= self.cfg.min_chain_work && checkpoint {
                 self.scan.decided()
             } else {
                 None
@@ -2088,6 +2294,11 @@ impl Engine {
             banned: self.banned.values().filter(|u| **u > unix).count(),
             error: self.failed.clone(),
             verification: self.chain.verification(unix),
+            scan: if checkpoint {
+                self.mode
+            } else {
+                ScanMode::WaitingForCheckpoint
+            },
         }
     }
 
@@ -2113,9 +2324,10 @@ impl Engine {
         Some((height, header, work))
     }
 
-    /// Whether `height`'s filter matched a watched lock.
+    /// Whether the wallet must read the block at `height` whole: its filter matched a watched
+    /// lock, or it was decided by its block.
     pub fn is_matched(&self, height: u32) -> bool {
-        self.scan.is_matched(height)
+        self.scan.is_matched(height) || self.scan.is_whole(height)
     }
 
     /// The verified block at `height`, if fetched.

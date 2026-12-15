@@ -6,6 +6,10 @@
 //! the heights scanned so far for the new locks alone. A match found by a re-check is *late*: the
 //! wallet must go back to it. Filters are kept in a cache bounded in bytes, so a re-check rarely
 //! downloads them again.
+//!
+//! A height can also be decided by its whole block (the engine's block mode, docs/LIGHT.md): the
+//! wallet then reads every transaction of it, as from a full node, so no filter and no re-check
+//! is needed for it. Such heights are kept as runs, not one by one.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -89,6 +93,8 @@ pub struct Scanner {
     scanned: Option<u32>,
     rechecks: VecDeque<Recheck>,
     matched: BTreeSet<u32>,
+    /// Heights decided by their whole block, as runs: first height to last.
+    whole: BTreeMap<u32, u32>,
     late: BTreeSet<u32>,
     cache: FilterCache,
 }
@@ -110,6 +116,7 @@ impl Scanner {
             scanned: None,
             rechecks: VecDeque::new(),
             matched: BTreeSet::new(),
+            whole: BTreeMap::new(),
             late: BTreeSet::new(),
             cache: FilterCache::new(cache_bytes),
         }
@@ -147,12 +154,14 @@ impl Scanner {
     }
 
     /// The first run of uncached heights in `from..=to`, at most [`MAX_FILTER_BATCH`] long.
+    /// Heights decided by their whole block need no filter.
     fn missing(&self, from: u32, to: u32) -> Option<(u32, u32)> {
-        let first = (from..=to).find(|h| self.cache.get(*h).is_none())?;
+        let needs = |h: u32| self.cache.get(h).is_none() && !self.is_whole(h);
+        let first = (from..=to).find(|h| needs(*h))?;
         let mut last = first;
         while last < to
             && last.saturating_sub(first) < MAX_FILTER_BATCH.saturating_sub(1)
-            && self.cache.get(last.saturating_add(1)).is_none()
+            && needs(last.saturating_add(1))
         {
             last = last.saturating_add(1);
         }
@@ -190,12 +199,15 @@ impl Scanner {
         let mut found = Vec::new();
         for r in &mut self.rechecks {
             while r.next <= r.to {
-                let Some(f) = self.cache.get(r.next) else {
-                    break;
-                };
-                if hit(f, &r.elements) && self.matched.insert(r.next) {
-                    self.late.insert(r.next);
-                    found.push(r.next);
+                // A height read whole holds nothing the wallet has not seen.
+                if !in_runs(&self.whole, r.next) {
+                    let Some(f) = self.cache.get(r.next) else {
+                        break;
+                    };
+                    if hit(f, &r.elements) && self.matched.insert(r.next) {
+                        self.late.insert(r.next);
+                        found.push(r.next);
+                    }
                 }
                 if r.next == u32::MAX {
                     break;
@@ -229,6 +241,64 @@ impl Scanner {
     /// The forward scan's last height.
     pub const fn scanned(&self) -> Option<u32> {
         self.scanned
+    }
+
+    /// The next height the forward scan decides.
+    pub fn next(&self) -> u32 {
+        self.scanned
+            .map_or(self.start, |s| s.saturating_add(1))
+            .max(self.start)
+    }
+
+    /// Decide `height` by its whole block, checked against the header chain by the caller: the
+    /// wallet reads all of it. Only the next height of the forward scan can be decided this way;
+    /// returns whether it was.
+    pub fn take_block(&mut self, height: u32) -> bool {
+        if height != self.next() || self.scanned == Some(u32::MAX) {
+            return false;
+        }
+        add_run(&mut self.whole, height);
+        self.scanned = Some(height);
+        true
+    }
+
+    /// Whether `height` was decided by its whole block.
+    pub fn is_whole(&self, height: u32) -> bool {
+        in_runs(&self.whole, height)
+    }
+
+    /// End the pending re-checks without the filters they wait for (no peer can serve them):
+    /// each height they have left is matched against its cached filter, or else is to be read
+    /// whole from now on. The lowest height to be read again is reported late, so the wallet goes
+    /// back to it. Returns whether any re-check was pending.
+    pub fn read_rechecks_whole(&mut self) -> bool {
+        let rechecks = std::mem::take(&mut self.rechecks);
+        let any = !rechecks.is_empty();
+        let mut first: Option<u32> = None;
+        for r in rechecks {
+            let mut h = r.next;
+            while h <= r.to {
+                if !self.is_whole(h) && !self.matched.contains(&h) {
+                    let again = if let Some(f) = self.cache.get(h) {
+                        hit(f, &r.elements) && self.matched.insert(h)
+                    } else {
+                        add_run(&mut self.whole, h);
+                        true
+                    };
+                    if again {
+                        first = Some(first.map_or(h, |f| f.min(h)));
+                    }
+                }
+                let Some(n) = h.checked_add(1) else {
+                    break;
+                };
+                h = n;
+            }
+        }
+        if let Some(f) = first {
+            self.late.insert(f);
+        }
+        any
     }
 
     /// The last height up to which every height is decided for every watched lock: the forward
@@ -273,12 +343,48 @@ impl Scanner {
             self.scanned = None;
         }
         self.matched.retain(|h| *h <= fork);
+        cut_runs(&mut self.whole, fork);
         self.late.retain(|h| *h <= fork);
         for r in &mut self.rechecks {
             r.to = r.to.min(fork);
         }
         self.rechecks.retain(|r| r.next <= r.to);
         self.cache.forget_above(fork);
+    }
+}
+
+/// Whether `h` is in one of `runs` (first height to last).
+fn in_runs(runs: &BTreeMap<u32, u32>, h: u32) -> bool {
+    runs.range(..=h)
+        .next_back()
+        .is_some_and(|(_, last)| *last >= h)
+}
+
+/// Add `h` to `runs`, joining it to the run just below or above.
+fn add_run(runs: &mut BTreeMap<u32, u32>, h: u32) {
+    if in_runs(runs, h) {
+        return;
+    }
+    let mut first = h;
+    let mut last = h;
+    if let Some((f, l)) = runs.range(..h).next_back().map(|(f, l)| (*f, *l))
+        && l.checked_add(1) == Some(h)
+    {
+        first = f;
+    }
+    if let Some(above) = h.checked_add(1)
+        && let Some(l) = runs.remove(&above)
+    {
+        last = l;
+    }
+    runs.insert(first, last);
+}
+
+/// Drop every height above `fork` from `runs`.
+fn cut_runs(runs: &mut BTreeMap<u32, u32>, fork: u32) {
+    runs.retain(|first, _| *first <= fork);
+    for last in runs.values_mut() {
+        *last = (*last).min(fork);
     }
 }
 
@@ -423,6 +529,78 @@ mod tests {
         assert_eq!(s.advance(Some(2)), vec![1]);
         assert!(!s.rechecking());
         assert_eq!(s.decided(), Some(2));
+    }
+
+    #[test]
+    fn heights_read_whole_need_no_filter_and_no_recheck() {
+        let mut s = Scanner::new(0, 1 << 20);
+        s.watch([el(1)]);
+        feed(&mut s, 0..=2, 2);
+        assert!(!s.take_block(4), "only the next height");
+        for h in 3..=5 {
+            assert!(s.take_block(h));
+        }
+        assert_eq!(s.decided(), Some(5));
+        assert!(s.is_whole(3) && s.is_whole(5) && !s.is_whole(2) && !s.is_whole(6));
+        assert_eq!(s.whole.len(), 1, "one run");
+        // The forward scan goes on with filters past the whole run.
+        assert_eq!(s.want(Some(7)), Some((6, 7)));
+        // New locks re-check only the heights decided by filters.
+        s.watch([el(2)]);
+        assert_eq!(
+            s.want(Some(5)),
+            None,
+            "0..=2 are cached, 3..=5 were read whole"
+        );
+        assert_eq!(s.advance(Some(5)), vec![1]);
+        assert!(!s.rechecking());
+        assert_eq!(s.decided(), Some(5));
+        assert_eq!(s.take_late(), Some(1));
+        // A reorg below the run cuts it.
+        s.rewind(3);
+        assert!(s.is_whole(3) && !s.is_whole(4));
+        assert_eq!(s.next(), 4);
+        assert!(s.take_block(4));
+        assert_eq!(s.whole.len(), 1);
+    }
+
+    #[test]
+    fn rechecks_without_filters_are_read_whole_and_reported_late() {
+        // Only the latest filter is kept, so a re-check would need filters downloaded again.
+        let mut s = Scanner::new(0, 1);
+        s.watch([el(1)]);
+        feed(&mut s, 0..=5, 5);
+        s.watch([el(2)]);
+        assert_eq!(s.decided(), None);
+        assert!(s.read_rechecks_whole());
+        assert!(!s.rechecking());
+        assert_eq!(s.decided(), Some(5));
+        // 0..=4 lost their filters: read whole from now on. 5's filter was kept and does not
+        // hold the new lock. 3 had matched already.
+        for h in [0, 1, 2, 4] {
+            assert!(s.is_whole(h), "{h}");
+        }
+        assert!(!s.is_whole(5) && !s.is_whole(3));
+        assert_eq!(s.take_late(), Some(0));
+        assert!(!s.read_rechecks_whole(), "nothing pending");
+    }
+
+    #[test]
+    fn runs_join_and_cut() {
+        let mut r = BTreeMap::new();
+        for h in [5, 7, 6, 1, 2] {
+            add_run(&mut r, h);
+        }
+        assert_eq!(r, BTreeMap::from([(1, 2), (5, 7)]));
+        add_run(&mut r, 3);
+        add_run(&mut r, 4);
+        assert_eq!(r, BTreeMap::from([(1, 7)]));
+        cut_runs(&mut r, 4);
+        assert_eq!(r, BTreeMap::from([(1, 4)]));
+        cut_runs(&mut r, 0);
+        assert!(r.is_empty());
+        add_run(&mut r, u32::MAX);
+        assert!(in_runs(&r, u32::MAX));
     }
 
     #[test]

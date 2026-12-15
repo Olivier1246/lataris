@@ -169,10 +169,21 @@ enum Lie {
     Checkpoint(u32),
 }
 
+/// How a simulated peer lies about a block it is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BlockLie {
+    /// The block's header with other transactions: its merkle root does not match.
+    WrongTxs,
+    /// Another block, whose hash is not on the header chain.
+    Other,
+}
+
 #[allow(clippy::struct_excessive_bools)] // independent switches of one simulated peer
 struct SimPeer {
     chain: Arc<SimChain>,
     lie: Lie,
+    /// At this height, the block it serves is not the one asked for.
+    block_lie: Option<(u32, BlockLie)>,
     filters: bool,
     silent_cf: bool,
     relay_invs: bool,
@@ -187,6 +198,7 @@ impl SimPeer {
         Self {
             chain: Arc::clone(chain),
             lie: Lie::None,
+            block_lie: None,
             filters: true,
             silent_cf: false,
             relay_invs: true,
@@ -255,6 +267,19 @@ impl SimPeer {
     fn served_headers(&self, to: u32) -> Vec<Hash256> {
         let hashes: Vec<Hash256> = (0..=to).map(|h| self.served_hash(h)).collect();
         fh_chain(Hash256::ZERO, &hashes)
+    }
+
+    /// The block it serves at `h`.
+    fn served_block(&self, h: u32) -> Block {
+        let mut b = self.chain.blocks[h as usize].clone();
+        match self.block_lie {
+            Some((at, BlockLie::WrongTxs)) if at == h => b.txs.push(some_tx(77)),
+            Some((at, BlockLie::Other)) if at == h => {
+                b.header.nonce = b.header.nonce.wrapping_add(1);
+            }
+            _ => {}
+        }
+        b
     }
 
     /// The answers to `msg`, and whether the peer hangs up.
@@ -339,7 +364,7 @@ impl SimPeer {
                     match i.kind {
                         InvKind::Block => {
                             if let Some(h) = height(&BlockHash(i.hash)) {
-                                out.push(Message::Block(Box::new(c.blocks[h as usize].clone())));
+                                out.push(Message::Block(Box::new(self.served_block(h))));
                             }
                         }
                         InvKind::Tx => match self.mempool.get(&Wtxid(i.hash)) {
@@ -1284,4 +1309,534 @@ fn a_broadcast_is_announced_again_until_it_is_mined() {
         }
     }
     assert!(sent(&sim) > first, "announced again");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Block mode: fewer filter peers than the cross-check needs
+// ---------------------------------------------------------------------------------------------
+
+/// A peer that serves blocks and no filters.
+fn plain(chain: &Arc<SimChain>) -> SimPeer {
+    SimPeer {
+        filters: false,
+        ..SimPeer::honest(chain)
+    }
+}
+
+/// Whether `id` was asked for the block `hash`.
+fn asked_block(sim: &Sim, id: PeerId, hash: BlockHash) -> bool {
+    sim.peers[&id].sent.iter().any(|m| {
+        matches!(m, Message::GetData(invs)
+            if invs.iter().any(|i| i.kind == InvKind::Block && i.hash == hash.0))
+    })
+}
+
+/// Whether `id` was asked anything about filters.
+fn asked_filters(sim: &Sim, id: PeerId) -> bool {
+    sim.peers[&id].sent.iter().any(|m| {
+        matches!(
+            m,
+            Message::GetCFCheckpt { .. } | Message::GetCFHeaders(_) | Message::GetCFilters(_)
+        )
+    })
+}
+
+/// Whether `b` pays `l`.
+fn pays(b: &Block, l: &OutputLock) -> bool {
+    b.txs.iter().any(|t| t.outputs.iter().any(|o| o.lock == *l))
+}
+
+fn disconnect(sim: &mut Sim, id: PeerId) {
+    sim.peers.remove(&id);
+    sim.feed(Input::Disconnected { id });
+}
+
+#[test]
+fn one_filter_peer_is_scanned_from_whole_blocks() {
+    let c = chain(
+        60,
+        &Spec {
+            pays: vec![(5, lock(10)), (42, lock(10))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.tick(1);
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::WaitingForFilterPeers, "{st:?}");
+    assert_eq!(
+        st.decided, None,
+        "block mode waits a moment for more filter peers"
+    );
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!((st.peers, st.filter_peers), (1, 1));
+    assert_eq!(st.decided, Some(60));
+    assert_eq!(
+        st.filter_headers, None,
+        "no filter header is taken from one peer"
+    );
+    assert!(!asked_filters(&sim, 1), "nor any filter");
+    for h in 0..=60 {
+        assert!(sim.engine.scan.is_whole(h), "{h}");
+        assert!(sim.engine.is_matched(h), "{h}: the wallet reads it whole");
+        assert_eq!(sim.engine.block(h).unwrap().hash(), c.hash(h), "{h}");
+    }
+    for h in [5, 42] {
+        assert!(pays(&sim.engine.block(h).unwrap(), &lock(10)), "{h}");
+    }
+    assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
+}
+
+#[test]
+fn with_no_filter_peer_one_block_peer_is_enough() {
+    let c = chain(
+        30,
+        &Spec {
+            pays: vec![(12, lock(10))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(4, plain(&c));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!((st.peers, st.filter_peers), (1, 0));
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!(st.decided, Some(30));
+    assert!(pays(&sim.engine.block(12).unwrap(), &lock(10)));
+    assert!(!asked_filters(&sim, 4));
+}
+
+#[test]
+fn a_block_that_does_not_match_its_header_is_refused_and_its_peer_banned() {
+    let c = chain(
+        50,
+        &Spec {
+            pays: vec![(30, lock(10))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(
+        4,
+        SimPeer {
+            block_lie: Some((30, BlockLie::WrongTxs)),
+            ..plain(&c)
+        },
+    );
+    sim.settle();
+    assert!(
+        sim.banned(4),
+        "as a filter round bans a peer for a false block"
+    );
+    assert_eq!(
+        sim.status().decided,
+        Some(29),
+        "nothing from the false block on"
+    );
+    assert!(!sim.engine.scan.is_whole(30));
+    sim.add(5, plain(&c));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.decided, Some(50));
+    let b = sim.engine.block(30).unwrap();
+    assert_eq!(b.hash(), c.hash(30));
+    assert_eq!(
+        b.txs.len(),
+        c.blocks[30].txs.len(),
+        "the true block, not the false one"
+    );
+    assert!(pays(&b, &lock(10)));
+    assert!(!sim.banned(5));
+}
+
+#[test]
+fn a_block_off_the_header_chain_is_never_taken() {
+    let c = chain(50, &Spec::default());
+    let mut sim = Sim::new(|_| {});
+    sim.add(
+        4,
+        SimPeer {
+            block_lie: Some((30, BlockLie::Other)),
+            ..plain(&c)
+        },
+    );
+    sim.settle();
+    // As a filter round treats a block it did not ask for: ignored, and the peer that does
+    // not deliver the one asked for is dropped, not banned.
+    assert_eq!(sim.status().decided, Some(29));
+    assert!(!sim.engine.scan.is_whole(30));
+    assert!(!sim.banned(4));
+    sim.add(5, plain(&c));
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(50));
+    assert_eq!(sim.engine.block(30).unwrap().hash(), c.hash(30));
+}
+
+#[test]
+fn a_filter_peer_leaving_mid_round_hands_the_scan_to_blocks_without_a_gap() {
+    let a = chain(
+        40,
+        &Spec {
+            pays: vec![(10, lock(10))],
+            spend_at: None,
+        },
+    );
+    let b = Arc::new(grow(
+        Some(&a),
+        40,
+        80,
+        &Spec {
+            pays: vec![(60, lock(10))],
+            spend_at: None,
+        },
+        1,
+    ));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&a));
+    sim.add(2, SimPeer::honest(&a));
+    sim.settle();
+    assert_eq!(sim.status().scan, ScanMode::Filters);
+    assert_eq!(sim.status().decided, Some(40));
+    // The chain grows; peer 2's answers to the round that follows are held back, and it leaves
+    // while the round waits for them.
+    for id in [1, 2] {
+        sim.peers.get_mut(&id).unwrap().chain = Arc::clone(&b);
+    }
+    sim.peers.get_mut(&2).unwrap().hold = true;
+    for id in [1, 2] {
+        sim.feed(Input::Message {
+            id,
+            msg: Message::Headers(b.headers(41, 80)),
+        });
+    }
+    assert!(
+        sim.peers[&2]
+            .held
+            .iter()
+            .any(|m| matches!(m, Message::CFHeaders { .. })),
+        "a round is under way"
+    );
+    disconnect(&mut sim, 2);
+    assert_eq!(sim.status().decided, Some(40), "nothing is decided at once");
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!(st.decided, Some(80));
+    assert_eq!(
+        st.filter_headers,
+        Some(40),
+        "peer 1's answer alone was not taken"
+    );
+    for h in 0..=40 {
+        assert!(
+            !sim.engine.scan.is_whole(h),
+            "{h} was decided by its filter"
+        );
+    }
+    for h in 41..=80 {
+        assert!(sim.engine.scan.is_whole(h), "{h}");
+        assert!(
+            asked_block(&sim, 1, b.hash(h)),
+            "{h} was decided by its block"
+        );
+    }
+    assert!(sim.engine.is_matched(10) && sim.engine.is_matched(60));
+    assert!(pays(&sim.engine.block(60).unwrap(), &lock(10)));
+}
+
+#[test]
+fn a_second_filter_peer_takes_the_scan_back_to_filters_where_blocks_left_it() {
+    let a = chain(
+        40,
+        &Spec {
+            pays: vec![(10, lock(10))],
+            spend_at: None,
+        },
+    );
+    let b = Arc::new(grow(
+        Some(&a),
+        40,
+        80,
+        &Spec {
+            pays: vec![(60, lock(10))],
+            spend_at: None,
+        },
+        1,
+    ));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&a));
+    sim.settle();
+    assert_eq!(sim.status().scan, ScanMode::Blocks);
+    assert_eq!(sim.status().decided, Some(40));
+    sim.peers.get_mut(&1).unwrap().chain = Arc::clone(&b);
+    sim.add(2, SimPeer::honest(&b));
+    assert_eq!(sim.status().scan, ScanMode::Filters, "at once");
+    sim.feed(Input::Message {
+        id: 1,
+        msg: Message::Headers(b.headers(41, 80)),
+    });
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::Filters);
+    assert_eq!(st.filter_headers, Some(80));
+    assert_eq!(st.decided, Some(80));
+    for h in 0..=40 {
+        assert!(sim.engine.scan.is_whole(h), "{h} was decided by its block");
+    }
+    for h in 41..=80 {
+        assert!(
+            !sim.engine.scan.is_whole(h),
+            "{h} was decided by its filter"
+        );
+    }
+    assert!(sim.engine.is_matched(60));
+    assert!(!sim.engine.is_matched(50));
+    for id in [1, 2] {
+        assert!(
+            !asked_block(&sim, id, b.hash(50)),
+            "filter mode fetches no other block"
+        );
+    }
+    assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
+}
+
+#[test]
+fn a_reorg_in_block_mode_scans_the_new_blocks() {
+    let a = chain(
+        40,
+        &Spec {
+            pays: vec![(10, lock(10)), (30, lock(10))],
+            spend_at: None,
+        },
+    );
+    let b = Arc::new(grow(
+        Some(&a),
+        20,
+        45,
+        &Spec {
+            pays: vec![(44, lock(10))],
+            spend_at: None,
+        },
+        2,
+    ));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(4, plain(&a));
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(40));
+    assert!(pays(&sim.engine.block(30).unwrap(), &lock(10)));
+    sim.peers.get_mut(&4).unwrap().chain = Arc::clone(&b);
+    sim.feed(Input::Message {
+        id: 4,
+        msg: Message::Headers(b.headers(21, 45)),
+    });
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.reorgs, 1);
+    assert_eq!(st.tip.unwrap().hash, b.hash(45));
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!(st.decided, Some(45));
+    for h in 21..=45 {
+        assert_eq!(sim.engine.block(h).unwrap().hash(), b.hash(h), "{h}");
+        assert!(sim.engine.scan.is_whole(h), "{h}");
+    }
+    assert!(
+        !pays(&sim.engine.block(30).unwrap(), &lock(10)),
+        "a's block 30 is gone"
+    );
+    assert!(pays(&sim.engine.block(44).unwrap(), &lock(10)));
+    assert!(
+        pays(&sim.engine.block(10).unwrap(), &lock(10)),
+        "below the fork, kept"
+    );
+    assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
+}
+
+#[test]
+fn a_heavier_chain_without_the_checkpoint_block_decides_nothing() {
+    let a = chain(30, &Spec::default());
+    // More work than `a`, forking below the checkpoint.
+    let b = Arc::new(grow(Some(&a), 10, 60, &Spec::default(), 2));
+    let cp = ScanCheckpoint {
+        height: 20,
+        hash: a.hash(20),
+        work: U256::ZERO,
+    };
+    let mut sim = Sim::new(|cfg| cfg.scan_checkpoint = Some(cp));
+    sim.add(4, plain(&b));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.tip.unwrap().hash, b.hash(60));
+    assert_eq!(st.decided, None);
+    assert_eq!(st.scan, ScanMode::WaitingForCheckpoint);
+    assert!(
+        !sim.peers[&4]
+            .sent
+            .iter()
+            .any(|m| matches!(m, Message::GetData(_))),
+        "no block is fetched for it"
+    );
+    // In filter mode as well.
+    let mut sim = Sim::new(|cfg| cfg.scan_checkpoint = Some(cp));
+    sim.add(1, SimPeer::honest(&b));
+    sim.add(2, SimPeer::honest(&b));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.filter_headers, Some(60));
+    assert_eq!(st.decided, None);
+    assert_eq!(st.scan, ScanMode::WaitingForCheckpoint);
+    // The chain holding the checkpoint block, with its work, is scanned.
+    let mut sim = Sim::new(|cfg| cfg.scan_checkpoint = Some(cp));
+    sim.add(4, plain(&a));
+    sim.settle();
+    assert_eq!(sim.status().scan, ScanMode::Blocks);
+    assert_eq!(sim.status().decided, Some(30));
+    // Holding the block is not enough without the work.
+    let mut sim = Sim::new(|cfg| {
+        cfg.scan_checkpoint = Some(ScanCheckpoint {
+            work: ltr_consensus::pow::u256(u64::MAX),
+            ..cp
+        });
+    });
+    sim.add(4, plain(&a));
+    sim.settle();
+    assert_eq!(sim.status().decided, None);
+    assert_eq!(sim.status().scan, ScanMode::WaitingForCheckpoint);
+}
+
+#[test]
+fn main_has_its_own_scan_checkpoint_and_the_other_networks_none() {
+    let cp = scan_checkpoint(Network::Main).unwrap();
+    assert_eq!(cp.height, 640);
+    assert_eq!(
+        cp.hash.to_string(),
+        "aeec757434c4a2c58dab2ff3489a7f4dd14f7b20f51aa63fc214aead2b4e66f7"
+    );
+    assert_eq!(cp.work, U256::from(0x064a_f806_u64));
+    assert_eq!(scan_checkpoint(Network::Devnet), None);
+    assert_eq!(scan_checkpoint(Network::Regtest), None);
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = LightConfig::new(Network::Main, dir.path());
+    assert_eq!(cfg.scan_checkpoint, Some(cp));
+    assert!(cfg.block_scan);
+    assert_eq!(cfg.min_filter_peers, 2);
+}
+
+#[test]
+fn with_block_scan_off_one_filter_peer_decides_nothing() {
+    let c = chain(
+        30,
+        &Spec {
+            pays: vec![(5, lock(10))],
+            spend_at: None,
+        },
+    );
+    let mut sim = Sim::new(|cfg| cfg.block_scan = false);
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(4, plain(&c));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::WaitingForFilterPeers);
+    assert_eq!(st.decided, None);
+    for id in [1, 4] {
+        assert!(
+            !sim.peers[&id]
+                .sent
+                .iter()
+                .any(|m| matches!(m, Message::GetData(_))),
+            "{id}"
+        );
+    }
+    sim.add(2, SimPeer::honest(&c));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::Filters);
+    assert_eq!(st.decided, Some(30));
+    assert!(!sim.engine.scan.is_whole(6));
+}
+
+#[test]
+fn grown_locks_with_no_filter_peer_left_are_read_whole() {
+    let c = chain(
+        50,
+        &Spec {
+            pays: vec![(5, lock(10)), (30, lock(11))],
+            spend_at: None,
+        },
+    );
+    // Only the latest filter is kept: a re-check would need the others downloaded again.
+    let mut sim = Sim::new(|cfg| cfg.filter_cache_bytes = 1);
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&c));
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(50));
+    disconnect(&mut sim, 1);
+    disconnect(&mut sim, 2);
+    sim.add(4, plain(&c));
+    sim.feed(Input::Watch(vec![enc(10), enc(11)]));
+    assert_eq!(sim.status().decided, None, "the re-check holds the scan");
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!(st.decided, Some(50), "the wait ends without filters");
+    assert!(!sim.engine.rechecking());
+    assert_eq!(
+        sim.engine.take_late(),
+        Some(0),
+        "the wallet reads again from 0"
+    );
+    assert!(sim.engine.is_matched(30));
+    sim.feed(Input::WantBlock(30));
+    assert!(pays(&sim.engine.block(30).unwrap(), &lock(11)));
+}
+
+#[test]
+fn block_mode_runs_at_most_half_the_block_cache_ahead_of_the_wallet() {
+    let c = chain(60, &Spec::default());
+    let size = c.blocks.iter().map(block_size).max().unwrap();
+    let budget = size * 40;
+    let mut sim = Sim::new(|cfg| cfg.block_cache_bytes = budget);
+    sim.add(4, plain(&c));
+    sim.settle();
+    let first = sim.status().decided.unwrap();
+    assert!(first < 60, "it waits for the wallet at {first}");
+    // The wallet reads every decided height in turn, as the light source does.
+    for h in 0..=60 {
+        for _ in 0..20 {
+            if sim.status().decided >= Some(h) {
+                break;
+            }
+            sim.tick(1);
+        }
+        assert!(sim.status().decided >= Some(h), "{h}");
+        sim.feed(Input::WantBlock(h));
+        assert_eq!(
+            sim.engine.block(h).map(|b| b.hash()),
+            Some(c.hash(h)),
+            "{h} {:?} {:?} {:?}",
+            sim.status(),
+            sim.engine.blocks.keys().collect::<Vec<_>>(),
+            sim.engine.fetch.keys().collect::<Vec<_>>()
+        );
+        let ahead: usize = sim
+            .engine
+            .blocks
+            .range(h + 1..)
+            .map(|(_, b)| block_size(b))
+            .sum();
+        let most = budget / 2 + BLOCK_SCAN_AHEAD as usize * size;
+        assert!(ahead <= most, "{h}: {ahead} bytes ahead");
+    }
+    assert_eq!(sim.status().decided, Some(60));
 }

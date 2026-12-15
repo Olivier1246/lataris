@@ -1,9 +1,10 @@
 //! [`ChainSource`] over the light client, so a wallet built for a full node runs on it.
 //!
 //! The chain it shows ends at the last height the client has *decided*: every height up to there
-//! has had its filter checked against every lock the wallet watches. A height whose filter matched
-//! comes as its verified block; any other as its header with no transactions, which is all the
-//! wallet needs of a block that holds nothing of its own. Before deciding a height the source asks
+//! has had its filter checked against every lock the wallet watches, or (block mode) its whole
+//! block checked against its header. A height whose filter matched, or that was decided by its
+//! block, comes as its verified block; any other as its header with no transactions, which is all
+//! the wallet needs of a block that holds nothing of its own. Before deciding a height the source asks
 //! the wallet for its locks again (through the provider it was given) whenever the wallet may
 //! have learned new ones, so a payment to an address the window just reached is seen.
 
@@ -31,10 +32,13 @@ const REMEMBERED: usize = 64;
 const MAX_TIP_AGE: u64 = 24 * 60 * 60;
 
 /// The height a new wallet is born at, read from `s` without waiting: the last decided height,
-/// never above the header tip; `None` (birth 0) while nothing is decided. What protects a decided
-/// height is that at least two filter peers in different network groups agreed on its filter
-/// headers (the network's minimum chain work is 0 on main today, so it adds nothing yet). The
-/// header tip alone is not used: a single peer can show it.
+/// never above the header tip; `None` (birth 0) while nothing is decided. In filter mode a decided
+/// height is protected by filter peers in at least two network groups agreeing on its filter
+/// headers; in block mode (fewer filter peers than that) by its block, checked against a header
+/// chain held to proof of work. Either way the chain must hold the scan checkpoint with its work
+/// on main ([`crate::LightConfig::scan_checkpoint`]); the network's minimum chain work is 0 on
+/// main today, so it adds nothing yet. The header tip alone is not used: it can run ahead of
+/// what was checked.
 pub fn known_height(s: &Status) -> Option<u32> {
     let tip = s.tip.as_ref()?.height;
     s.decided.map(|d| d.min(tip))
@@ -232,17 +236,35 @@ impl ChainSource for LightSource {
     }
 
     fn caught_up(&self) -> Result<bool, String> {
-        let s = self.light.status();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        Ok(s.tip.is_some_and(|t| {
-            s.decided == Some(t.height)
-                && s.filter_headers == Some(t.height)
-                && now.saturating_sub(t.time) <= MAX_TIP_AGE
-        }) && s.conflict.is_none()
-            && s.filter_peers >= self.light.config().min_filter_peers)
+        Ok(caught_up(
+            &self.light.status(),
+            self.light.config().min_filter_peers,
+            now,
+        ))
     }
+}
+
+/// Whether the client stands at the network's tip at unix time `now`: every height up to a tip
+/// less than a day old is decided, and the scan that decided them is done: in block mode, by
+/// blocks checked against their headers; in filter mode, with every filter header verified, by
+/// at least `min_filter_peers` filter peers and no conflict.
+fn caught_up(s: &Status, min_filter_peers: usize, now: u64) -> bool {
+    let Some(t) = s.tip else {
+        return false;
+    };
+    let at_tip = s.decided == Some(t.height) && now.saturating_sub(t.time) <= MAX_TIP_AGE;
+    let scan = match s.scan {
+        crate::ScanMode::Blocks => true,
+        _ => {
+            s.filter_headers == Some(t.height)
+                && s.conflict.is_none()
+                && s.filter_peers >= min_filter_peers
+        }
+    };
+    at_tip && scan
 }
 
 #[cfg(test)]
@@ -272,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_header_tip_alone_gives_no_height() {
-        // One filter peer: headers arrive, nothing is decided.
+        // Headers arrive before anything is decided.
         assert_eq!(known_height(&status(Some(1_000), None)), None);
     }
 
@@ -300,5 +322,71 @@ mod tests {
         let t = Instant::now();
         assert_eq!(src.known_height(), None);
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn caught_up_in_filter_mode_and_in_block_mode() {
+        let now = 1_000_000;
+        let mut s = status(Some(100), Some(100));
+        s.tip.as_mut().unwrap().time = now - 60;
+        s.filter_headers = Some(100);
+        s.filter_peers = 2;
+        assert!(caught_up(&s, 2, now));
+        // Filter mode needs every filter header, enough filter peers and no conflict.
+        assert!(!caught_up(
+            &Status {
+                filter_headers: Some(99),
+                ..s.clone()
+            },
+            2,
+            now
+        ));
+        assert!(!caught_up(
+            &Status {
+                filter_peers: 1,
+                ..s.clone()
+            },
+            2,
+            now
+        ));
+        assert!(!caught_up(
+            &Status {
+                conflict: Some(50),
+                ..s.clone()
+            },
+            2,
+            now
+        ));
+        // Block mode: the blocks were checked, with one filter peer or none.
+        let blocks = Status {
+            scan: crate::ScanMode::Blocks,
+            filter_headers: None,
+            filter_peers: 0,
+            ..s.clone()
+        };
+        assert!(caught_up(&blocks, 2, now));
+        // Either way: every height decided, and a tip less than a day old.
+        assert!(!caught_up(
+            &Status {
+                decided: Some(99),
+                ..blocks.clone()
+            },
+            2,
+            now
+        ));
+        assert!(!caught_up(&blocks, 2, now + MAX_TIP_AGE + 61));
+        for mode in [
+            crate::ScanMode::WaitingForFilterPeers,
+            crate::ScanMode::WaitingForCheckpoint,
+        ] {
+            assert!(!caught_up(
+                &Status {
+                    scan: mode,
+                    ..blocks.clone()
+                },
+                2,
+                now
+            ));
+        }
     }
 }

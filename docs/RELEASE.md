@@ -233,7 +233,10 @@ example `v0.1.1-desktop`), deleted afterwards: `repro.yml` builds the whole rele
 files, `release-desktop.yml` builds the macOS installers. Only the installers are taken: their lines replace the
 old ones in the published `SHA256SUMS`, every other line stays, `SHA256SUMS.macos` is the new one, and both
 lists are signed again by both keys. The helper tag is not a version, so `release-android.yml` stops on it at
-its version check, and `check.yml` and `rehearsal.yml` need not run for it. When the programs are replaced too, the whole set is taken from that one build: the published `SHA256SUMS` is
+its version check, and `check.yml` and `rehearsal.yml` need not run for it. When only the Linux installers are
+replaced (`.deb` and AppImage), no tag is needed: `repro.yml` started by hand on `main` builds and keeps them,
+and their two lines replace the old ones in `SHA256SUMS`; `scripts/desktop_smoke.sh` is run on those files
+before they are published. When the programs are replaced too, the whole set is taken from that one build: the published `SHA256SUMS` is
 then the build's own, `SHA256SUMS.wallet` and `SHA256SUMS.wallet-testnet` are signed again, and the servers are
 moved to the new files in the same hour, because the browser wallet they serve is checked against those lists.
 `provision.sh` keeps a release directory that is already installed: move the installed one aside first

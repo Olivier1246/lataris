@@ -106,7 +106,7 @@ test("Download: an Android visitor gets the Android door first, the APK as the k
   const door = main.locator("section#android");
   await expect(door).toHaveClass(/locker-here/);
   await expect(door.getByRole("link", { name: "Download for Android" })).toHaveAttribute("href", downloadUrl("androidArm64"));
-  await expect(door.getByRole("link", { name: "For emulators and Chromebooks: the x86_64 file" })).toHaveAttribute("href", downloadUrl("androidX86_64"));
+  await expect(door.getByRole("link", { name: "For emulators and Chromebooks: the x86_64 file", exact: true })).toHaveAttribute("href", downloadUrl("androidX86_64"));
   await expect(door.getByRole("link", { name: "wallet in your browser" })).toHaveAttribute("href", WEB_WALLET_URL);
   // The sideload steps are the visitor's own first run.
   const steps = main.locator("#first-run .firstrun-os.is-here");

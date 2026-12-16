@@ -564,7 +564,7 @@ jobs:
         include:
           - id: chain
             shard: consensus, chain, node, mining
-            packages: -p ltr-primitives -p ltr-crypto -p ltr-consensus -p ltr-randomx -p ltr-json -p ltr-storage -p ltr-chain -p ltr-mempool -p ltr-node -p ltr-windows -p ltr-miner -p ltr-pool
+            packages: -p ltr-primitives -p ltr-crypto -p ltr-consensus -p ltr-randomx -p ltr-json -p ltr-storage -p ltr-chain -p ltr-mempool -p ltr-node -p ltr-windows -p ltr-miner -p ltr-light-miner -p ltr-pool
             randomx_timings: true
           - id: network
             shard: P2P, RPC, light client, latarisd
@@ -738,6 +738,24 @@ jobs:
         with:
           name: windows-package
           path: ${{ runner.temp }}/pkg
+      # What Microsoft Defender does with the miner on a plain Windows (information for the release notes, never a
+      # failure): the zip is unpacked outside any exclusion, and after 30 s the step says whether ltr-miner.exe is
+      # still there and what Defender reported. Then the smoke's own folders are excluded, so the app's accept path
+      # and mining are tested whatever Defender's signatures say that day.
+      - name: Microsoft Defender and ltr-miner.exe (information)
+        shell: pwsh
+        run: |
+          $miner = Get-ChildItem "$env:RUNNER_TEMP\pkg\lataris-miner-*.zip" | Select-Object -First 1
+          $probe = Join-Path $env:RUNNER_TEMP "defender-probe"
+          New-Item -ItemType Directory -Force $probe | Out-Null
+          try { $s = Get-MpComputerStatus; "real-time protection: $($s.RealTimeProtectionEnabled), signatures $($s.AntivirusSignatureVersion)" } catch { "Defender status not available: $_" }
+          try { Expand-Archive -LiteralPath $miner.FullName -DestinationPath $probe -Force } catch { "unpacking failed: $_" }
+          Start-Sleep -Seconds 30
+          $left = Get-ChildItem $probe -Recurse -Filter ltr-miner.exe
+          if ($left) { "ltr-miner.exe is still there after 30 s: $($left.FullName)" } else { "ltr-miner.exe is GONE after 30 s" }
+          try { Get-MpThreatDetection | Select-Object -Last 5 | Format-List ThreatID, ActionSuccess, Resources, InitialDetectionTime } catch { "no detection list: $_" }
+          try { Get-MpThreat | Format-List ThreatName, SeverityID, Resources } catch { "no threat list: $_" }
+          try { Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP\smoke", "$env:LOCALAPPDATA\Programs\Lataris"; "excluded: the smoke's folder and the installation" } catch { "no exclusion: $_" }
       - name: smoke (apps/desktop/scripts/smoke.mjs)
         shell: pwsh
         run: |

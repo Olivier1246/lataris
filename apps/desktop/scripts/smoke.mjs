@@ -274,7 +274,10 @@ async function minerStep(pages, address) {
   const r = spawnSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${path.resolve(minerZip)}' -DestinationPath '${unpack}' -Force`], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`the miner zip could not be unpacked: ${r.stderr || r.stdout}`);
   const found = fs.readdirSync(unpack, { recursive: true }).filter((f) => path.basename(String(f)) === "ltr-miner.exe");
-  if (found.length !== 1) throw new Error(`the miner zip holds ${found.length} ltr-miner.exe files`);
+  if (found.length !== 1) {
+    const all = fs.readdirSync(unpack, { recursive: true }).map(String).join(", ");
+    throw new Error(`the miner zip holds ${found.length} ltr-miner.exe files once unpacked (antivirus may have removed it); unpacked: ${all || "nothing"}`);
+  }
   const downloaded = path.join(unpack, String(found[0]));
   const want = sha256(downloaded);
   const installed = path.join(binDir, "ltr-miner.exe");

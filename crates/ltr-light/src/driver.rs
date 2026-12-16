@@ -322,6 +322,32 @@ impl Light {
         Ok(wtxid)
     }
 
+    /// This device's clock minus the network's, in seconds ([`Engine::clock_offset`]).
+    pub fn clock_offset(&self) -> Result<Option<i64>, LightError> {
+        self.query(|e| e.clock_offset())
+    }
+
+    /// Send `block` (a miner's), if it builds on the header tip, to every connected peer that has
+    /// that tip, each followed by `getheaders` ([`Input::SubmitBlock`]): once a node takes it, its
+    /// header comes back and the header tip moves to it. Returns how many peers it went to (0: the
+    /// tip had moved, or no peer has shown it).
+    pub fn submit_block(&self, block: Block) -> Result<usize, LightError> {
+        let hash = block.hash();
+        self.cmd(Cmd::Input(Input::SubmitBlock(Box::new(block))))?;
+        // Commands run in the order sent: this reads what the engine did with it.
+        Ok(self.query(move |e| e.submitted(&hash))?.unwrap_or(0))
+    }
+
+    /// What a block on top of the header tip must carry ([`crate::headers::NextBlock`]).
+    pub fn next_block(&self) -> Result<crate::headers::NextBlock, LightError> {
+        Ok(self.query(Engine::next_block)??)
+    }
+
+    /// The highest height a connected peer announced or has shown since.
+    pub fn best_peer_height(&self) -> Result<Option<u32>, LightError> {
+        self.query(|e| e.best_peer_height())
+    }
+
     /// A broadcast's progress.
     pub fn broadcast_state(&self, wtxid: &Wtxid) -> Result<Option<BroadcastState>, LightError> {
         let w = *wtxid;

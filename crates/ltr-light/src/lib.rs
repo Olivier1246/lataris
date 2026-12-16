@@ -28,5 +28,6 @@ pub use driver::Light;
 pub use engine::{BroadcastState, LightConfig, ScanCheckpoint, ScanMode, Status, scan_checkpoint};
 pub use error::{HeaderError, LightError, StoreError};
 pub use fees::{FeeOracle, FeePolicy};
+pub use headers::NextBlock;
 pub use node::LightNode;
 pub use source::LightSource;

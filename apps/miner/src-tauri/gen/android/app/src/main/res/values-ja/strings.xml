@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">マイニング</string>
+    <string name="notification_starting">開始しています</string>
+    <string name="notification_syncing">チェーンを読み取り中</string>
+    <string name="notification_mining">マイニング中：%1$s</string>
+    <string name="notification_paused_not_charging">待機中：充電されていません</string>
+    <string name="notification_paused_hot">待機中：スマートフォンが熱くなっています</string>
+    <string name="notification_paused_battery_saver">待機中：バッテリーセーバーがオンです</string>
+    <string name="notification_clock_wrong">待機中：スマートフォンの時計が合っていません</string>
+    <string name="notification_error">停止：マイナーを実行できませんでした</string>
+    <string name="notification_stop">停止</string>
+</resources>

@@ -90,4 +90,4 @@ There are no internal ticket numbers and no command lines in everyday screens.
 `exports/` holds the favicons, the app icons and the link-preview card, rendered from `logo/` and
 `tools/og-card.html` by `tools/export.sh`; the desktop app's icons in `apps/desktop/src-tauri/icons/` come
 from the same run, and `tools/export.sh --android` renders the Android app's launcher icons (the adaptive icon's
-layers, and the square and round icons for each density) into `apps/mobile/`. The retired identity's images are removed.
+layers, and the square and round icons for each density) into `apps/mobile/` and, in the key-tag red tile of the miner tone (`lataris-app-icon-miner*.svg`, so that a phone with both apps shows two icons), those of Lataris Miner into `apps/miner/`. The retired identity's images are removed.

@@ -16,6 +16,8 @@ pub const FAQ: &str = "https://lataris.com/faq";
 pub const DISCUSSIONS: &str = "https://github.com/lataris-network/lataris/discussions";
 /// The page to open a bug report.
 pub const NEW_ISSUE: &str = "https://github.com/lataris-network/lataris/issues/new";
+/// The project's releases.
+pub const RELEASES: &str = "https://github.com/lataris-network/lataris/releases";
 /// Where test coins are given out.
 pub const FAUCET: &str = "https://faucet.lataris.com/";
 /// The main network's block explorer.
@@ -52,6 +54,14 @@ pub enum Link {
     ExplorerTx {
         /// The transaction id (64 hex digits).
         txid: String,
+    },
+    /// The release file that holds the Windows miner (`lataris-miner-VERSION-x86_64-pc-windows-gnu.zip`
+    /// of this app's version), which is not in the installer.
+    MinerDownload,
+    /// A block in the network's explorer (main or the testnet; none on regtest).
+    ExplorerBlock {
+        /// The block's hash (64 hex digits).
+        hash: String,
     },
     /// An address in the network's explorer, for that network's addresses.
     ExplorerAddress {
@@ -132,6 +142,7 @@ pub fn url(link: &Link, facts: &Facts, network: Option<Network>) -> Result<Strin
         Link::Discussions => Ok(DISCUSSIONS.to_owned()),
         Link::Download => Ok(crate::update::DOWNLOAD_URL.to_owned()),
         Link::ReportBug => Ok(report_url(facts)),
+        Link::MinerDownload => miner_url(&facts.version),
         Link::Faucet { address } => {
             if !on_testnet {
                 return Err("the faucet gives out test coins on Testnet only".to_owned());
@@ -150,6 +161,15 @@ pub fn url(link: &Link, facts: &Facts, network: Option<Network>) -> Result<Strin
             }
             Ok(format!("{explorer}/tx/{}", t.to_ascii_lowercase()))
         }
+        Link::ExplorerBlock { hash } => {
+            let Some((explorer, _)) = explorer_of(network) else {
+                return Err("there is no public explorer for this network".to_owned());
+            };
+            if !txid(hash) {
+                return Err("that is not a block hash".to_owned());
+            }
+            Ok(format!("{explorer}/block/{}", hash.to_ascii_lowercase()))
+        }
         Link::ExplorerAddress { address } => {
             let Some((explorer, of_network)) = explorer_of(network) else {
                 return Err("there is no public explorer for this network".to_owned());
@@ -160,6 +180,21 @@ pub fn url(link: &Link, facts: &Facts, network: Option<Network>) -> Result<Strin
             Ok(format!("{explorer}/address/{}", percent_encode(address)))
         }
     }
+}
+
+/// The release's download of the Windows miner, for `version` (the app's own, which is the release's):
+/// the file on GitHub's release page of the tag `v<version>`.
+pub fn miner_url(version: &str) -> Result<String, String> {
+    let ok = !version.is_empty()
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b'-' || b.is_ascii_lowercase());
+    if !ok {
+        return Err("this app's version is not one a release has".to_owned());
+    }
+    Ok(format!(
+        "{RELEASES}/download/v{version}/lataris-miner-{version}-x86_64-pc-windows-gnu.zip"
+    ))
 }
 
 /// The new-issue page with a body that holds the version, the system and the network, and a place
@@ -280,6 +315,44 @@ mod tests {
             }
         }
         String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn the_windows_miner_is_the_release_file_of_this_version() {
+        let url = url(&Link::MinerDownload, &facts(), None).unwrap();
+        assert_eq!(
+            url,
+            format!(
+                "https://github.com/lataris-network/lataris/releases/download/v{0}/lataris-miner-{0}-x86_64-pc-windows-gnu.zip",
+                facts().version
+            )
+        );
+        assert!(allowed(&url));
+        assert!(miner_url("").is_err());
+        assert!(miner_url("0.1.1/../x").is_err());
+        assert!(miner_url("0.1.1 ").is_err());
+    }
+
+    #[test]
+    fn a_block_opens_in_the_networks_explorer_by_its_hash() {
+        let hash = "AB".repeat(32);
+        let lower = hash.to_ascii_lowercase();
+        let link = Link::ExplorerBlock { hash: hash.clone() };
+        assert_eq!(
+            url(&link, &facts(), Some(Network::Main)).unwrap(),
+            format!("https://explorer.lataris.com/block/{lower}")
+        );
+        assert_eq!(
+            url(&link, &facts(), Some(Network::Devnet)).unwrap(),
+            format!("https://testnet-explorer.lataris.com/block/{lower}")
+        );
+        assert!(url(&link, &facts(), Some(Network::Regtest)).is_err());
+        assert!(url(&link, &facts(), None).is_err());
+        for bad in ["", "ab", "../x", &format!("{}?", &hash[..63])] {
+            let link = Link::ExplorerBlock { hash: bad.into() };
+            assert!(url(&link, &facts(), Some(Network::Main)).is_err(), "{bad}");
+        }
+        assert!(allowed(&url(&link, &facts(), Some(Network::Main)).unwrap()));
     }
 
     #[test]

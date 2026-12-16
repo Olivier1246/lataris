@@ -32,6 +32,8 @@ use crate::args;
 use crate::config::{self, Mode, Ports, Programs, SearchPath, Settings};
 use crate::deeplink;
 use crate::miner;
+use crate::minerinstall::{self, Guard, Installed, MinerFile, Refusal};
+use crate::minerstats::{self, FoundBlock, Header, MinerReport};
 use crate::payments::{self, Payment};
 use crate::peers::{self, PeerView};
 use crate::ports;
@@ -88,6 +90,10 @@ pub enum Phase {
 pub enum ProblemKind {
     /// The settings cannot work (or the settings file is unreadable).
     Settings,
+    /// The data folder already holds the person's own files, so the app will not take it over
+    /// (Windows: that would rewrite the permissions of everything in it). The problem's message is
+    /// the folder's path; the screen has the sentence, in the person's language.
+    FolderNotOurs,
     /// A port is held by another program.
     PortInUse,
     /// A program or the web wallet was not found.
@@ -228,6 +234,29 @@ pub struct MiningView {
     pub threads: usize,
     /// Why it is off when it stopped by itself or could not start.
     pub note: Option<String>,
+    /// The miner's hash rate in hashes a second, from its last report (none before the first).
+    pub hashrate: Option<u64>,
+    /// The blocks it found this session and the node accepted, newest first, at most 20.
+    pub found: Vec<FoundBlock>,
+    /// The app's own node's height.
+    pub height: Option<u64>,
+    /// The network's hash rate in hashes a second (the explorer's estimate over the last 120
+    /// blocks), once the node has caught up with the network.
+    pub network_hashrate: Option<u64>,
+    /// The hashes a block takes on average over those blocks, for the expected time to a block.
+    pub block_hashes: Option<u64>,
+    /// The launch period, on a network that has one.
+    pub launch: Option<minerstats::Launch>,
+    /// The target time between blocks, in seconds.
+    pub block_seconds: u64,
+    /// Blocks after which a block's reward can be spent.
+    pub maturity: u64,
+    /// The miner's file: ready, or why the person has to choose it (Windows, where it is not in the
+    /// installer; always ready elsewhere).
+    pub miner_file: MinerFile,
+    /// Why the last file the person chose was not taken (the copy in the app's folder, if any, is
+    /// judged apart, in `miner_file`).
+    pub refused: Option<MinerFile>,
 }
 
 /// The versions the programs print for `--version`.
@@ -292,6 +321,9 @@ pub struct Env {
     pub cores: fn() -> usize,
     /// Where the log is also written on disk (none: only in memory).
     pub log_dir: Option<PathBuf>,
+    /// A build whose miner is not in the app's folder from the start (Windows): the person chooses
+    /// it, and the app accepts only the file with the expected hash (`minerinstall.rs`).
+    pub miner_guard: Option<Guard>,
 }
 
 impl Env {
@@ -310,6 +342,7 @@ impl Env {
             power_every: Duration::from_secs(30),
             cores: || thread::available_parallelism().map_or(1, usize::from),
             log_dir: None,
+            miner_guard: minerinstall::guard(),
         }
     }
 }
@@ -332,6 +365,12 @@ enum Cmd {
         percent: u8,
     },
     LinkProblem(Option<deeplink::Problem>),
+    AcceptMiner {
+        /// What [`Supervisor::accept_miner`] made of the chosen file, off this thread; none when the
+        /// build has no hash to check against.
+        file: Option<Result<minerinstall::Accepted, Refusal>>,
+        reply: Sender<Result<MinerFile, String>>,
+    },
     WalletCall {
         method: &'static str,
         params: Value,
@@ -345,6 +384,7 @@ const WALLET_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The handle the Tauri commands use.
 pub struct Supervisor {
+    miner_guard: Option<Guard>,
     tx: Mutex<Sender<Cmd>>,
     status: Arc<Mutex<Status>>,
     logs: Arc<Logs>,
@@ -384,6 +424,7 @@ impl Supervisor {
                 log_tail: Vec::new(),
             });
         }
+        let miner_guard = env.miner_guard.clone();
         let mut worker = Worker {
             env,
             ui,
@@ -411,6 +452,13 @@ impl Supervisor {
             mine_address: None,
             on_battery: None,
             last_power: None,
+            report: MinerReport::default(),
+            miner_seq: 0,
+            net_rate: None,
+            miner_file: MinerFile::Ready,
+            miner_seen: false,
+            miner_refused: None,
+            caught_up: false,
         };
         // Whether the latarisd that would run offers --prune, for the first-run screen.
         let probe = probe_settings(settings.as_ref(), defaults);
@@ -428,6 +476,7 @@ impl Supervisor {
             logs.push(Source::App, "cannot start the supervisor thread");
         }
         Self {
+            miner_guard,
             tx: Mutex::new(tx),
             status,
             logs,
@@ -488,6 +537,26 @@ impl Supervisor {
     /// Start or stop "Mine testnet coins", with `percent` of the cores.
     pub fn set_mining(&self, on: bool, percent: u8) {
         self.send(Cmd::SetMining { on, percent });
+    }
+
+    /// Take the `ltr-miner.exe` the person chose, if it is the one this build expects, and copy it
+    /// into the app's folder (Windows). Blocks until done; the answer is what the card shows.
+    ///
+    /// The file is read and hashed here, on the caller's thread, not on the supervisor's (which
+    /// also watches the node and the wallet): a path on another computer, anything but a regular
+    /// file, and a file over 64 MiB are refused unread. The supervisor stops a running miner only
+    /// when the file is accepted.
+    pub fn accept_miner(&self, path: PathBuf) -> Result<MinerFile, String> {
+        let Some(guard) = self.miner_guard.clone() else {
+            return Err("this app carries its own miner".to_owned());
+        };
+        let file = guard
+            .expected
+            .map(|expected| minerinstall::vet(&path, &expected));
+        let (tx, rx) = mpsc::channel();
+        self.send(Cmd::AcceptMiner { file, reply: tx });
+        rx.recv_timeout(Duration::from_secs(60))
+            .map_err(|_| "The app did not answer in time".to_owned())?
     }
 
     /// Show (or, with none, clear) why a `lataris:` link was not opened.
@@ -570,6 +639,10 @@ impl Child {
     }
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the worker's own flags: what is wanted, confirmed or seen"
+)]
 struct Worker {
     env: Env,
     ui: Box<dyn Ui>,
@@ -603,6 +676,22 @@ struct Worker {
     mine_address: Option<String>,
     on_battery: Option<bool>,
     last_power: Option<Instant>,
+    /// What the miner's output said this session (its hash rate, the blocks it found).
+    report: MinerReport,
+    /// The last log line of the miner that was read.
+    miner_seq: u64,
+    /// The network's rate and the tip it was measured at.
+    net_rate: Option<(String, minerstats::NetRate)>,
+    /// The miner's file, when the app does not carry one itself.
+    miner_file: MinerFile,
+    /// Whether the miner was in the app's folder, accepted or found: if it is gone later,
+    /// something removed it.
+    miner_seen: bool,
+    /// Why the last file the person chose was not taken, until they choose again or start mining.
+    miner_refused: Option<MinerFile>,
+    /// Whether the node has caught up with a peer (the network figures and the launch period are
+    /// read from a chain that is complete).
+    caught_up: bool,
 }
 
 /// How long an RPC call from the supervisor may take.
@@ -629,6 +718,9 @@ impl Worker {
                 Ok(Cmd::OpenLink { path, confirmed }) => self.open_link(path, confirmed),
                 Ok(Cmd::SetMining { on, percent }) => self.set_mining(on, percent),
                 Ok(Cmd::LinkProblem(p)) => self.update(|s| s.link_problem = p),
+                Ok(Cmd::AcceptMiner { file, reply }) => {
+                    let _ = reply.send(self.accept_miner(file));
+                }
                 Ok(Cmd::WalletCall {
                     method,
                     params,
@@ -890,9 +982,17 @@ impl Worker {
         self.settings.as_ref().map_or(Mode::Local, |s| s.mode)
     }
 
-    /// [`config::check_private`], with what it changed in the log.
-    fn check_private(&self, settings: &Settings) -> Result<(), String> {
-        for changed in config::check_private(settings)? {
+    /// [`config::check_private`], with what it changed in the log; on Windows first the rule that
+    /// the folder is the app's to make private ([`config::datadir_is_ours`]).
+    fn check_private(&self, settings: &Settings) -> Result<(), (ProblemKind, String)> {
+        if cfg!(windows) && !config::datadir_is_ours(&settings.datadir).unwrap_or(true) {
+            self.log(&config::foreign_folder_text(&settings.datadir));
+            return Err((
+                ProblemKind::FolderNotOurs,
+                settings.datadir.display().to_string(),
+            ));
+        }
+        for changed in config::check_private(settings).map_err(|e| (ProblemKind::Settings, e))? {
             self.log(&changed);
         }
         Ok(())
@@ -914,6 +1014,11 @@ impl Worker {
         // wallet's payments is a new baseline.
         self.mine_wanted = false;
         self.mine_address = None;
+        self.report = MinerReport::default();
+        self.net_rate = None;
+        self.caught_up = false;
+        self.miner_refused = None;
+        self.miner_seq = self.logs.after(0, 1).last().map_or(0, |l| l.seq);
         self.watcher.reset();
         self.update(|s| {
             s.settings = Some(settings.clone());
@@ -980,21 +1085,23 @@ impl Worker {
             wallet: self.version_of(&programs.wallet),
         };
         self.update(|s| s.versions = versions);
+        self.miner_seen = programs.miner.is_some();
         self.programs = Some(programs.clone());
+        self.refresh_miner_file();
         self.publish_mining(None);
         let ports = (self.env.ports)(settings.network);
         if let Some(e) = ports::first_taken(&ports::needed_for(settings.mode, ports)) {
             return self.fail(ProblemKind::PortInUse, e, None);
         }
-        if let Err(e) = config::create_datadir(&settings.datadir) {
+        if let Err(e) = config::claim_datadir(&settings.datadir) {
             return self.fail(
                 ProblemKind::StartFailed,
                 format!("Cannot create {}: {e}", settings.datadir.display()),
                 None,
             );
         }
-        if let Err(e) = self.check_private(&settings) {
-            return self.fail(ProblemKind::Settings, e, None);
+        if let Err((kind, e)) = self.check_private(&settings) {
+            return self.fail(kind, e, None);
         }
         let Some(node) = programs.node else {
             // A remote node: only the wallet service runs here.
@@ -1026,15 +1133,15 @@ impl Worker {
             Ok(p) => p,
             Err(e) => return self.fail(ProblemKind::ProgramMissing, e, None),
         };
-        if let Err(e) = config::create_datadir(&settings.datadir) {
+        if let Err(e) = config::claim_datadir(&settings.datadir) {
             return self.fail(
                 ProblemKind::StartFailed,
                 format!("Cannot create {}: {e}", settings.datadir.display()),
                 None,
             );
         }
-        if let Err(e) = self.check_private(settings) {
-            return self.fail(ProblemKind::Settings, e, None);
+        if let Err((kind, e)) = self.check_private(settings) {
+            return self.fail(kind, e, None);
         }
         self.log(&format!(
             "offline signer: no node and no wallet service run, and nothing listens; {} reviews \
@@ -1243,11 +1350,64 @@ impl Worker {
             peer_height,
             pruned: info.get("pruned").and_then(Value::as_bool).unwrap_or(false),
         };
+        self.measure_network(&c, &info, &chain);
         self.update(|s| {
             s.chain = Some(chain);
             s.peers = peer_list;
         });
         true
+    }
+
+    /// The network's hash rate for the mining card, by the explorer's formula over the node's
+    /// recent headers: the work of the last 120 blocks over the seconds they took. Only where the
+    /// card is offered, only once the node has caught up with a peer (an old tip says nothing of
+    /// the network now), and read again only when the tip changed.
+    fn measure_network(&mut self, c: &Client, info: &Value, chain: &Chain) {
+        let wanted = miner::offered()
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|s| s.mode == Mode::Local && miner::network_allowed(s.network));
+        let caught_up = chain.headers <= chain.blocks + 2
+            && chain.peer_height.is_some_and(|p| chain.blocks + 2 >= p);
+        let tip_hash = info
+            .get("bestblockhash")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        self.caught_up = wanted && caught_up;
+        let (true, true, Some(tip_hash)) = (wanted, caught_up, tip_hash) else {
+            self.net_rate = None;
+            return;
+        };
+        if self.net_rate.as_ref().is_some_and(|(h, _)| *h == tip_hash) {
+            return;
+        }
+        let header_of = |v: &Value| -> Option<Header> {
+            Some(Header {
+                time: v.get("time").and_then(Value::as_u64)?,
+                chainwork: minerstats::Work::parse(v.get("chainwork").and_then(Value::as_str)?)?,
+            })
+        };
+        let measured = (|| {
+            let base_height = minerstats::rate_base_height(chain.blocks)?;
+            let tip = header_of(info)?;
+            let base_hash = c.call("getblockhash", &json!([base_height])).ok()?;
+            let base_header = c.call("getblockheader", &json!([base_hash, true])).ok()?;
+            let base = header_of(&base_header)?;
+            minerstats::network_rate(chain.blocks, &tip, base_height, &base)
+        })();
+        self.net_rate = measured.map(|r| (tip_hash, r));
+    }
+
+    /// Read the miner's new output lines: its hash rate and the blocks it found.
+    fn read_miner_output(&mut self) {
+        let lines = self.logs.after(self.miner_seq, 1_000);
+        if let Some(last) = lines.last() {
+            self.miner_seq = last.seq;
+        }
+        for line in lines.iter().filter(|l| l.source == Source::Miner) {
+            self.report.take(&line.text);
+        }
     }
 
     fn status_chain(&self) -> Option<Chain> {
@@ -1493,7 +1653,9 @@ impl Worker {
             (Some(s), _) if !miner::network_allowed(s.network) => {
                 Some("mining is for Testnet only")
             }
-            (_, Some(p)) if p.miner.is_none() => Some("this app has no miner"),
+            (_, Some(p)) if p.miner.is_none() && self.env.miner_guard.is_none() => {
+                Some("this app has no miner")
+            }
             (Some(_), Some(_)) => None,
             _ => Some("mining needs the settings first"),
         };
@@ -1502,6 +1664,15 @@ impl Worker {
             self.mine_wanted = false;
             self.publish_mining(Some(why.to_owned()));
             return;
+        }
+        if self.env.miner_guard.is_some() {
+            self.refresh_miner_file();
+            if self.miner_file != MinerFile::Ready {
+                self.log("mining needs the miner's file: choose ltr-miner.exe first");
+                self.mine_wanted = false;
+                self.publish_mining(None);
+                return;
+            }
         }
         self.mine_wanted = true;
         self.log(&format!(
@@ -1515,10 +1686,13 @@ impl Worker {
 
     /// Start or stop the miner as the wish, the network and the power say.
     fn drive_miner(&mut self) {
+        self.read_miner_output();
         if let Some(status) = self.miner.as_mut().and_then(Proc::exited) {
             self.miner = None;
             self.mine_wanted = false;
             self.log(&format!("ltr-miner exited ({status}): mining is off"));
+            // Antivirus software that removes or blocks a running miner ends it too.
+            self.refresh_miner_file();
             self.publish_mining(Some(format!("The miner stopped ({status}). See the log.")));
             return;
         }
@@ -1579,10 +1753,24 @@ impl Worker {
         let (total, free) = miner::memory();
         let mode = miner::mode(total, free);
         let miner_args = miner::args(&settings, ports, self.mine_threads(), &address, mode);
+        // The copy in the app's folder is hashed again immediately before it is started (Windows),
+        // after everything slow above, so what is checked is what runs.
+        if self.env.miner_guard.is_some() {
+            self.refresh_miner_file();
+            if self.miner_file != MinerFile::Ready {
+                self.mine_wanted = false;
+                self.log("not starting ltr-miner: its file is missing or is not the expected one");
+                self.publish_mining(None);
+                return;
+            }
+        }
         self.log(&format!(
             "running {} (mining to this wallet, RandomX {mode} mode)",
             program.display()
         ));
+        // The last run's rate is not this run's: the card shows none until the new miner reports.
+        self.report.hashrate = None;
+        self.miner_refused = None;
         match Proc::spawn(
             "ltr-miner",
             &program,
@@ -1597,6 +1785,12 @@ impl Worker {
             Err(e) => {
                 self.mine_wanted = false;
                 self.log(&format!("cannot start {}: {e}", program.display()));
+                if self.env.miner_guard.is_some()
+                    && (minerinstall::antivirus_error(&e)
+                        || e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    self.miner_file = MinerFile::Blocked;
+                }
                 self.publish_mining(Some(format!("The miner did not start: {e}")));
             }
         }
@@ -1622,7 +1816,10 @@ impl Worker {
                 .settings
                 .as_ref()
                 .is_some_and(|s| s.mode == Mode::Local && miner::network_allowed(s.network))
-            && self.programs.as_ref().is_some_and(|p| p.miner.is_some());
+            && self
+                .programs
+                .as_ref()
+                .is_some_and(|p| p.miner.is_some() || self.env.miner_guard.is_some());
         let state = if self.miner.as_mut().is_some_and(|p| p.exited().is_none()) {
             miner::State::Running
         } else if self.mine_wanted {
@@ -1631,12 +1828,38 @@ impl Worker {
             miner::State::Off
         };
         let threads = self.mine_threads();
+        self.read_miner_output();
+        let network = self.settings.as_ref().map(|s| s.network);
+        let height = self.status_chain().map(|c| c.blocks);
+        let rules = network.map(minerstats::rules);
+        let hashrate = (state == miner::State::Running)
+            .then_some(self.report.hashrate)
+            .flatten();
+        let found = self.report.found.clone();
+        let net = self.net_rate.as_ref().map(|(_, r)| *r);
+        let miner_file = self.miner_file;
+        // The height is the chain's only once the node has caught up with a peer: before, "blocks left"
+        // would count from a height the network passed long ago.
+        let launch = network
+            .zip(height.filter(|_| self.caught_up))
+            .and_then(|(n, h)| minerstats::launch(n, h));
+        let refused = self.miner_refused;
         self.update(|s| {
             let keep = s.mining.note.take();
             s.mining = MiningView {
                 offered,
                 state,
                 threads,
+                hashrate,
+                found,
+                height,
+                network_hashrate: net.map(|r| r.hashes_per_second),
+                block_hashes: net.map(|r| r.hashes_per_block),
+                launch,
+                block_seconds: rules.map_or(0, |r| r.block_seconds),
+                maturity: rules.map_or(0, |r| r.maturity),
+                miner_file,
+                refused,
                 // A note stays until mining is asked for again.
                 note: note.or_else(|| {
                     if state == miner::State::Off {
@@ -1647,6 +1870,122 @@ impl Worker {
                 }),
             };
         });
+    }
+
+    /// Where the miner goes in the app's folder: the first directory the programs are searched in.
+    fn miner_target(&self) -> Option<PathBuf> {
+        let dir = self
+            .env
+            .search
+            .bin_dirs(self.settings.as_ref()?)
+            .into_iter()
+            .next()?;
+        Some(dir.join(format!(
+            "{}{}",
+            config::MINER_BIN,
+            std::env::consts::EXE_SUFFIX
+        )))
+    }
+
+    /// Read the miner's file again (its hash, when the build checks one): at the start, after a
+    /// file was chosen, and before every start of the miner. Builds that carry their miner are
+    /// always ready.
+    fn refresh_miner_file(&mut self) {
+        let Some(guard) = self.env.miner_guard.clone() else {
+            self.miner_file = MinerFile::Ready;
+            return;
+        };
+        let target = self.miner_target();
+        let state = match (&guard.expected, &target) {
+            (None, _) => MinerFile::NotAvailable,
+            (_, None) => MinerFile::Missing,
+            (Some(expected), Some(path)) => match minerinstall::check(path, expected) {
+                Installed::Ready => {
+                    self.miner_seen = true;
+                    MinerFile::Ready
+                }
+                Installed::Missing if self.miner_seen => MinerFile::Blocked,
+                Installed::Missing => MinerFile::Missing,
+                Installed::Changed => MinerFile::Changed,
+                Installed::Blocked => MinerFile::Blocked,
+                Installed::Unreadable(why) => {
+                    self.log(&format!("cannot read {}: {why}", path.display()));
+                    MinerFile::Blocked
+                }
+            },
+        };
+        if state != self.miner_file {
+            self.log(&format!("the miner's file: {state:?}"));
+        }
+        self.miner_file = state;
+        if let Some(p) = self.programs.as_mut() {
+            p.miner = target.filter(|_| state == MinerFile::Ready);
+        }
+    }
+
+    /// The person chose a file as the miner. [`Supervisor::accept_miner`] has already read it and
+    /// compared its SHA-256 (off this thread): copy it if it was the expected one.
+    fn accept_miner(
+        &mut self,
+        file: Option<Result<minerinstall::Accepted, Refusal>>,
+    ) -> Result<MinerFile, String> {
+        if self.env.miner_guard.is_none() {
+            return Err("this app carries its own miner".to_owned());
+        }
+        let Some(file) = file else {
+            // No hash in this build: nothing can be accepted.
+            self.refresh_miner_file();
+            self.publish_mining(None);
+            return Ok(self.miner_file);
+        };
+        let accepted = match file {
+            Ok(accepted) => accepted,
+            Err(refusal) => {
+                // The copy that was there (if any) is as it was, and a running miner runs on. The
+                // log says only that a file was not taken, not what the path was or why.
+                self.log("the chosen file was not taken");
+                self.refresh_miner_file();
+                self.miner_refused = Some(refusal.file());
+                let detail = match &refusal {
+                    Refusal::CopyFailed(e) => Some(e.clone()),
+                    Refusal::Unreadable(_) | Refusal::Blocked | Refusal::WrongFile => None,
+                };
+                self.publish_mining(detail);
+                return Ok(refusal.file());
+            }
+        };
+        let Some(target) = self.miner_target() else {
+            return Err("the app has no folder for the miner yet: start the app first".to_owned());
+        };
+        // The file is the miner. A running miner is a file Windows will not replace: stop it now.
+        self.mine_wanted = false;
+        self.stop_miner();
+        match minerinstall::install(&accepted, &target) {
+            Ok(()) => {
+                self.log(&format!(
+                    "ltr-miner.exe accepted and copied to {}",
+                    target.display()
+                ));
+                self.miner_seen = true;
+                self.miner_refused = None;
+                self.refresh_miner_file();
+                self.update(|s| s.mining.note = None);
+                self.publish_mining(None);
+                Ok(self.miner_file)
+            }
+            Err(refusal) => {
+                self.log("the chosen file is the miner, but it could not be copied");
+                self.refresh_miner_file();
+                self.miner_refused = Some(refusal.file());
+                let detail = match &refusal {
+                    Refusal::CopyFailed(e) => Some(e.clone()),
+                    Refusal::Unreadable(_) | Refusal::Blocked | Refusal::WrongFile => None,
+                };
+                self.update(|s| s.mining.note = None);
+                self.publish_mining(detail);
+                Ok(refusal.file())
+            }
+        }
     }
 
     /// Stop the wallet service, then the node.
@@ -1922,6 +2261,11 @@ def answer(m, params):
         return {"keys": len(params[0]["keys"])}, None
     if m == "listtransactions":
         return (from_file("transactions.json") or []), None
+    if m == "getblockhash":
+        return "%064x" % params[0], None
+    if m == "getblockheader":
+        h = int(params[0], 16)
+        return {"time": 1700000000 + 60 * h, "chainwork": "%064x" % (6000 * (h + 1))}, None
     r = {"getblockchaininfo": from_file("chaininfo.json") or {"chain": net, "blocks": 12, "headers": 15, "pruned": False},
          "getconnectioncount": 2,
          "getreceiveaddress": "tlt1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
@@ -2058,6 +2402,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             power_every: Duration::from_millis(100),
             cores: || 8,
             log_dir: None,
+            miner_guard: None,
         };
         Fixture { dir, settings, env }
     }
@@ -2240,6 +2585,11 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             !pid_alive(old_node),
             "the old node was stopped before the new one started"
         );
+        // The window opens just after the phase says Running, so wait for it rather than race it.
+        let end = Instant::now() + Duration::from_secs(20);
+        while lock(&ui.urls).len() < 2 && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
         assert_eq!(lock(&ui.urls).len(), 2, "a new token for the new window");
         // The restarted children's ports were checked again.
         let data = &f.settings.datadir;
@@ -2775,6 +3125,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
 
     static PAYMENT_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static MINER_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static STATS_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static NO_MINER_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static LINK_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static BATTERY: AtomicBool = AtomicBool::new(false);
@@ -2938,6 +3289,262 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         sup.set_mining(false, 25);
         wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    /// The main network at height 3,000: blocks of 6,000 hashes a minute apart (100 H/s) from
+    /// block 0, as the fake node's `getblockhash` and `getblockheader` make them.
+    #[test]
+    fn the_mining_card_knows_the_miners_rate_its_blocks_the_networks_rate_and_the_launch() {
+        need_python();
+        let mut f = miner_fixture("miner-stats", |_| *STATS_PORTS, Network::Main);
+        let bin = f.settings.bin_dir.clone().unwrap();
+        let hash = format!("{:064x}", 3_001u128);
+        // A miner that prints what `ltr-miner` prints, one block and one report, and waits.
+        write_program(
+            &bin.join(config::MINER_BIN),
+            &format!(
+                "#!/bin/sh\necho \"2026-12-16T10:00:00Z  INFO ltr_miner::miner: block accepted height=3001 hash={hash}\"\n\
+                 echo \"2026-12-16T10:00:00Z  WARN ltr_miner::miner: block not accepted height=3002 hash={hash} result=\\\"stale\\\"\"\n\
+                 echo \"2026-12-16T10:00:30Z  INFO ltr_miner::miner: progress hashrate=\\\"1.25 kH/s\\\" accepted=1 rejected=1\"\n\
+                 exec sleep 300\n"
+            ),
+        );
+        write_json(
+            &f.settings.datadir,
+            "chaininfo.json",
+            &json!({
+                "chain": "main", "blocks": 3_000, "headers": 3_000, "pruned": false,
+                "bestblockhash": format!("{:064x}", 3_000u128),
+                "time": 1_700_000_000u64 + 60 * 3_000,
+                "chainwork": format!("{:064x}", 6_000u128 * 3_001),
+            }),
+        );
+        f.env.power = || Some(false);
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        // Before mining: the network and the launch period are already shown.
+        let s = wait_until(&sup, "the network's rate", |s| {
+            s.mining.offered && s.mining.network_hashrate.is_some()
+        });
+        assert_eq!(s.mining.network_hashrate, Some(100));
+        assert_eq!(s.mining.block_hashes, Some(6_000));
+        assert_eq!(s.mining.height, Some(3_000));
+        let launch = s.mining.launch.expect("main has a launch period");
+        assert_eq!(
+            (launch.last_free_height, launch.first_paid_height),
+            (4_320, 4_321)
+        );
+        assert_eq!(launch.blocks_left, 1_320);
+        assert_eq!(launch.seconds_left, 1_321 * 60);
+        assert_eq!((s.mining.block_seconds, s.mining.maturity), (60, 1_000));
+        assert_eq!(s.mining.hashrate, None);
+        assert!(s.mining.found.is_empty());
+        sup.set_mining(true, 25);
+        let s = wait_until(&sup, "the miner's report", |s| {
+            s.mining.hashrate.is_some() && !s.mining.found.is_empty()
+        });
+        assert_eq!(s.mining.hashrate, Some(1_250));
+        assert_eq!(
+            s.mining.found.len(),
+            1,
+            "a block not accepted is not listed"
+        );
+        assert_eq!(
+            (s.mining.found[0].height, s.mining.found[0].hash.as_str()),
+            (3_001, hash.as_str())
+        );
+        // Stopped: no hash rate any more, the block stays for the session.
+        sup.set_mining(false, 25);
+        let s = wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        assert_eq!(s.mining.hashrate, None);
+        assert_eq!(s.mining.found.len(), 1);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    static BEHIND_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+
+    #[test]
+    fn the_launch_period_and_the_networks_rate_wait_for_a_node_that_has_caught_up() {
+        need_python();
+        let mut f = miner_fixture("miner-behind", |_| *BEHIND_PORTS, Network::Main);
+        // The node knows of headers far past its blocks: its height is not the chain's.
+        write_json(
+            &f.settings.datadir,
+            "chaininfo.json",
+            &json!({
+                "chain": "main", "blocks": 3_000, "headers": 3_900, "pruned": false,
+                "bestblockhash": format!("{:064x}", 3_000u128),
+                "time": 1_700_000_000u64 + 60 * 3_000,
+                "chainwork": format!("{:064x}", 6_000u128 * 3_001),
+            }),
+        );
+        f.env.power = || Some(false);
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        let s = wait_until(&sup, "the card", |s| {
+            s.phase == Phase::Running && s.mining.offered && s.mining.height == Some(3_000)
+        });
+        assert_eq!(
+            s.mining.launch, None,
+            "blocks left would count from a stale height"
+        );
+        assert_eq!(s.mining.network_hashrate, None);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    static CHOOSE_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static NO_HASH_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static CARRIED_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+
+    /// The Windows way (`minerinstall.rs`), with the build's hash injected: the miner is not in the
+    /// app's folder, the person chooses a file, and only the one with the expected SHA-256 is taken.
+    #[test]
+    fn the_miner_is_chosen_checked_and_checked_again_before_every_start() {
+        need_python();
+        let miner_script = "#!/bin/sh\necho \"$@\" > \"$0.args\"\necho miner up\nexec sleep 300\n";
+        let mut f = miner_fixture("miner-choose", |_| *CHOOSE_PORTS, Network::Devnet);
+        let target = f.settings.bin_dir.clone().unwrap().join(config::MINER_BIN);
+        std::fs::remove_file(&target).unwrap();
+        let downloads = f.dir.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        let right = downloads.join("ltr-miner");
+        std::fs::write(&right, miner_script).unwrap();
+        let wrong = downloads.join("other.exe");
+        std::fs::write(&wrong, "not the miner").unwrap();
+        f.env.power = || Some(false);
+        f.env.miner_guard = Some(Guard {
+            expected: Some(minerinstall::sha256_hex(miner_script.as_bytes())),
+        });
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        // Offered with no miner in the folder: the card asks for the file.
+        let s = wait_until(&sup, "the card", |s| {
+            s.phase == Phase::Running && s.mining.offered
+        });
+        assert_eq!(s.mining.miner_file, MinerFile::Missing);
+        // Mining asked for anyway does not start, and says why.
+        sup.set_mining(true, 25);
+        let s = wait_until(&sup, "still off", |s| s.mining.state == miner::State::Off);
+        assert_eq!(s.mining.miner_file, MinerFile::Missing);
+        assert!(!target.exists());
+        // Another file is refused, and nothing is copied. The card keeps judging the copy in the folder
+        // (none: missing) and says what was wrong with the pick.
+        assert_eq!(sup.accept_miner(wrong.clone()), Ok(MinerFile::WrongFile));
+        let s = sup.status();
+        assert_eq!(s.mining.miner_file, MinerFile::Missing);
+        assert_eq!(s.mining.refused, Some(MinerFile::WrongFile));
+        assert!(!target.exists());
+        // A folder, a file that is not there and a path on another computer are refused the same way.
+        for bad in [
+            downloads.clone(),
+            downloads.join("none.exe"),
+            PathBuf::from("\\\\server\\share\\ltr-miner.exe"),
+        ] {
+            assert_eq!(sup.accept_miner(bad), Ok(MinerFile::Unreadable));
+        }
+        assert!(!target.exists());
+        // The right file is copied (atomically) and mining works as with a bundled miner.
+        assert_eq!(sup.accept_miner(right.clone()), Ok(MinerFile::Ready));
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), miner_script);
+        assert!(!target.with_extension("part").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            // Windows needs no execute bit; the test's own system does.
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        sup.set_mining(true, 25);
+        let s = wait_until(&sup, "mining", |s| s.mining.state == miner::State::Running);
+        assert_eq!(s.mining.miner_file, MinerFile::Ready);
+        assert_eq!(s.mining.refused, None, "starting clears the last refusal");
+        // A wrong pick while it mines changes nothing: the miner runs on, the copy stays ready, and
+        // the card says the pick was refused.
+        assert_eq!(sup.accept_miner(wrong.clone()), Ok(MinerFile::WrongFile));
+        let s = sup.status();
+        assert_eq!(s.mining.state, miner::State::Running);
+        assert_eq!(s.mining.miner_file, MinerFile::Ready);
+        assert_eq!(s.mining.refused, Some(MinerFile::WrongFile));
+        sup.set_mining(false, 25);
+        wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        // The copy is changed by something else: it is not run.
+        std::fs::write(&target, "#!/bin/sh\necho changed\n").unwrap();
+        sup.set_mining(true, 25);
+        let s = wait_until(&sup, "refused", |s| {
+            s.mining.miner_file == MinerFile::Changed
+        });
+        assert_eq!(s.mining.state, miner::State::Off);
+        // The copy is gone (antivirus software): the card says it was blocked, not just missing.
+        std::fs::remove_file(&target).unwrap();
+        sup.set_mining(true, 25);
+        let s = wait_until(&sup, "blocked", |s| {
+            s.mining.miner_file == MinerFile::Blocked
+        });
+        assert_eq!(s.mining.state, miner::State::Off);
+        // Choosing the file again puts things right.
+        assert_eq!(sup.accept_miner(right), Ok(MinerFile::Ready));
+        assert_eq!(sup.status().mining.miner_file, MinerFile::Ready);
+        assert_eq!(sup.status().mining.refused, None);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_build_without_a_hash_says_the_miner_is_not_available() {
+        need_python();
+        let mut f = miner_fixture("miner-no-hash", |_| *NO_HASH_PORTS, Network::Devnet);
+        std::fs::remove_file(f.settings.bin_dir.clone().unwrap().join(config::MINER_BIN)).unwrap();
+        let file = f.dir.path().join("ltr-miner.exe");
+        std::fs::write(&file, "anything").unwrap();
+        f.env.miner_guard = Some(Guard { expected: None });
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        let s = wait_until(&sup, "the card", |s| {
+            s.phase == Phase::Running && s.mining.offered
+        });
+        assert_eq!(s.mining.miner_file, MinerFile::NotAvailable);
+        assert_eq!(sup.accept_miner(file), Ok(MinerFile::NotAvailable));
+        sup.set_mining(true, 25);
+        let s = wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        assert_eq!(s.mining.miner_file, MinerFile::NotAvailable);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_build_that_carries_its_miner_takes_no_file() {
+        need_python();
+        let f = miner_fixture("miner-carried", |_| *CARRIED_PORTS, Network::Devnet);
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        let s = wait_until(&sup, "the card", |s| {
+            s.phase == Phase::Running && s.mining.offered
+        });
+        assert_eq!(s.mining.miner_file, MinerFile::Ready);
+        assert!(sup.accept_miner(PathBuf::from("ltr-miner.exe")).is_err());
         assert!(sup.quit(Duration::from_secs(30)));
     }
 

@@ -5,7 +5,8 @@
 # MinGW-w64, NSIS, 7-Zip and network (CI's windows-package job) it builds the same installer from that
 # system's tools, which is a test of the app, not a release.
 #
-#   bash apps/desktop/scripts/bundle-windows.sh --from-release dist/lataris-VERSION-x86_64-pc-windows-gnu.zip --out DIR
+#   bash apps/desktop/scripts/bundle-windows.sh --from-release dist/lataris-VERSION-x86_64-pc-windows-gnu.zip \
+#     [--miner-zip dist/lataris-miner-VERSION-x86_64-pc-windows-gnu.zip] --out DIR
 #
 # Writes DIR/Lataris_<version>_x64-setup.exe (<version>: the desktop app's, src-tauri/tauri.conf.json):
 # 1. scripts/stage.mjs --target x86_64-pc-windows-gnu --from-release: latarisd.exe, ltr-walletd.exe,
@@ -17,6 +18,11 @@
 #    (release_build_windows); scripts/release.sh runs this from RELEASE_WINDOWS_DIR. webview2-com-sys puts
 #    WebView2Loader.dll beside it (a windows-gnu program cannot link the loader statically), and the
 #    bundler installs it next to lataris-desktop.exe.
+#    With --miner-zip the app is built with the `windows-miner` feature and the SHA-256 of the zip's
+#    ltr-miner.exe (LATARIS_WINDOWS_MINER_SHA256, read by minerinstall.rs): the mining card then offers
+#    "Choose ltr-miner.exe" and accepts only that file. The miner itself is not staged and not installed
+#    (antivirus software quarantines an unsigned one); without --miner-zip the app has no miner and the
+#    card says mining is not available in the build.
 # 3. The DLL gate (release_pe_check): the app and the three programs import only Windows' own DLLs, the app
 #    WebView2Loader.dll besides, and none carries a link time stamp.
 # 4. The installer's contents: 7-Zip unpacks it, and every file it installs must be one of the expected files
@@ -43,18 +49,45 @@ fail() {
   exit 1
 }
 
-zip="" out=""
+zip="" out="" miner_zip=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --from-release) zip="${2:-}"; shift 2 ;;
+    --miner-zip) miner_zip="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
     --) shift ;;
-    *) fail "unknown argument '$1' (usage: bundle-windows.sh --from-release <zip> --out <dir>)" ;;
+    *) fail "unknown argument '$1' (usage: bundle-windows.sh --from-release <zip> [--miner-zip <zip>] --out <dir>)" ;;
   esac
 done
 [ -n "$zip" ] && [ -n "$out" ] || fail "usage: bundle-windows.sh --from-release <zip> --out <dir>"
 [ -f "$zip" ] || fail "$zip not found"
 zip="$(cd "$(dirname "$zip")" && pwd -P)/$(basename "$zip")"
+# The miner is not installed: only its SHA-256 goes into the app (windows-miner feature, minerinstall.rs).
+miner_features=()
+if [ -n "$miner_zip" ]; then
+  [ -f "$miner_zip" ] || fail "$miner_zip not found"
+  LATARIS_WINDOWS_MINER_SHA256="$(python3 -I -c '
+import hashlib, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+names = [n for n in z.namelist() if n.endswith("/ltr-miner.exe")]
+if len(names) != 1:
+    sys.exit("the miner zip must hold exactly one ltr-miner.exe, it holds: " + repr(names))
+print(hashlib.sha256(z.read(names[0])).hexdigest())
+' "$miner_zip")" || fail "cannot read ltr-miner.exe from $miner_zip"
+  [[ "$LATARIS_WINDOWS_MINER_SHA256" =~ ^[0-9a-f]{64}$ ]] || fail "bad miner hash '$LATARIS_WINDOWS_MINER_SHA256'"
+  export LATARIS_WINDOWS_MINER_SHA256
+  # The app's link to the miner's download names the app's own version (links.rs, CARGO_PKG_VERSION); the zip
+  # of the release has the release's. They must be one version, or the link points at no file.
+  app_version="$(json_field "$tauri/tauri.conf.json" version)"
+  crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$tauri/Cargo.toml" | head -1)"
+  [ "$app_version" = "$crate_version" ] || fail "the app's version differs between tauri.conf.json ($app_version) and src-tauri/Cargo.toml ($crate_version): its link to the miner's download would not be the release's"
+  [ "$(basename "$miner_zip")" = "lataris-miner-$app_version-$triple.zip" ] ||
+    fail "$(basename "$miner_zip") is not lataris-miner-$app_version-$triple.zip: the miner's zip and the app are of one version (the app links to that name)"
+  miner_features=(--features windows-miner)
+  echo "==> the app accepts ltr-miner.exe with SHA-256 $LATARIS_WINDOWS_MINER_SHA256 (from $(basename "$miner_zip"))"
+else
+  unset LATARIS_WINDOWS_MINER_SHA256
+fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd -P)"
 epoch="${SOURCE_DATE_EPOCH:-}"
@@ -85,7 +118,7 @@ rm -rf "$release/bundle"
   RUSTFLAGS="--remap-path-prefix=$repo=/lataris --remap-path-prefix=$cargo_home=/cargo -C link-arg=-Wl,--no-insert-timestamp -C dlltool=$repo/scripts/release-dlltool.sh" \
     CFLAGS="${CFLAGS:+$CFLAGS }-ffile-prefix-map=$repo=/lataris -ffile-prefix-map=$cargo_home=/cargo" \
     CI=true pnpm exec tauri build --ci --target "$triple" --config src-tauri/tauri.bundle.windows.conf.json \
-    --bundles nsis -- --locked
+    --bundles nsis -- --locked ${miner_features[@]+"${miner_features[@]}"}
 )
 installer="$release/bundle/nsis/$name"
 [ -f "$installer" ] || fail "tauri build wrote no $installer"
@@ -113,6 +146,18 @@ for s in $schemes; do
     fail "$nsi does not register and remove the $s: scheme"
   echo "  $s: registered for the user under Software\\Classes\\$s, removed on uninstall"
 done
+
+# The installer carries no miner, but the app copies the person's chosen one into bin\ (minerinstall.rs): the
+# uninstaller must remove it (and a half-copied .part), or bin\ and the installation folder stay behind.
+for f in ltr-miner.exe ltr-miner.exe.part; do
+  grep -qF "Delete \"\$INSTDIR\\bin\\$f\"" "$nsi" || fail "$nsi does not delete bin\\$f when it uninstalls"
+done
+echo "  the uninstaller also removes bin\\ltr-miner.exe (and .part), which the app copies there"
+
+if [ -n "$miner_zip" ]; then
+  echo "==> the installer and the miner's zip are a pair"
+  release_windows_pair_check "$installer" "$miner_zip" || fail "the app in $name does not match $(basename "$miner_zip")"
+fi
 
 echo "==> what $name installs"
 # The app as the installer carries it: the bundler marks the binary with the kind of package it ships in

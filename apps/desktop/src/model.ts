@@ -7,6 +7,7 @@ import type {
   Defaults,
   LinkProblem,
   LogLine,
+  MinerFile,
   Mining,
   Mode,
   NativeText,
@@ -324,21 +325,116 @@ export interface SavedRemote {
   passwordSaved: boolean;
 }
 
-function checkPath(p: string): string | undefined {
-  if (!p) return t("model.enter_a_file");
-  if (!p.startsWith("/") && !p.startsWith("~/")) return t("model.enter_a_full_path_starting_with");
-  if (p.split("/").includes("..")) return t("model.the_path_may_not_contain");
+/** How this system writes a path: Windows (`C:\\Users\\you`, `\\\\server\\share`) or macOS and Linux (`/home/you`). */
+export type PathStyle = "windows" | "unix";
+
+/** The style of the system `AppInfo.os` names ("windows x86_64", "linux x86_64", "macos aarch64"). */
+export function pathStyleOf(os: string): PathStyle {
+  return /^windows/i.test(os.trim()) ? "windows" : "unix";
+}
+
+export type PathProblem = "relative" | "parent" | "root" | "device" | "name";
+
+/** What follows the root of a full path (`/`; `C:\` or `C:/`; `\\server\share\`), or null when there is no such root. */
+function afterRoot(p: string, style: PathStyle): string | null {
+  if (style === "unix") return p.startsWith("/") ? p.slice(1) : null;
+  const drive = (t: string) => (/^[A-Za-z]:[\\/]/.test(t) ? t.slice(3) : null);
+  const unc = (t: string) => {
+    const m = /^([^\\/?.][^\\/]*|\.[^\\/]+)[\\/]([^\\/]+)(?:[\\/]|$)/.exec(t);
+    return m ? t.slice(m[0].length) : null;
+  };
+  if (p.startsWith("\\\\") || p.startsWith("//")) return unc(p.slice(2));
+  return drive(p);
+}
+
+const RESERVED_NAMES = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9\u00b9\u00b2\u00b3])$/i;
+
+/** Whether Windows refuses this as a file or folder name: a trailing dot or space, a reserved device name, or a character it bars. */
+function isBadStep(step: string): boolean {
+  if (step === "" || step === "." || step === "..") return false;
+  const stem = (step.split(".")[0] ?? "").replace(/ +$/, "");
+  // eslint-disable-next-line no-control-regex
+  return /[. ]$/.test(step) || RESERVED_NAMES.test(stem) || /[\u0000-\u001f<>:"|?*]/.test(step);
+}
+
+/** The first name in the path that Windows does not allow (the drive and the share are not names); undefined on other systems and when all are fine. */
+export function badName(text: string, style: PathStyle): string | undefined {
+  if (style !== "windows") return undefined;
+  const rest = text.startsWith("~/") || text.startsWith("~\\") ? text.slice(2) : afterRoot(text, style);
+  return rest?.split(/[\\/]/).find(isBadStep);
+}
+
+/**
+ * What is wrong with `text` as the full path of a folder (or file), judged as this system writes
+ * paths; undefined when it is fine. `~` and `~/…` (on Windows also `~\…`) start in the home folder.
+ * The app checks the same rules again (`path_problem` in src-tauri/src/config.rs).
+ */
+export function pathProblem(text: string, style: PathStyle): PathProblem | undefined {
+  const sep = style === "windows" ? /[\\/]/ : /\//;
+  let rest: string | null;
+  if (text === "~") return undefined;
+  if (style === "windows" && /^[\\/]{2}[?.][\\/]/.test(text)) return "device";
+  if (text.startsWith("~/") || (style === "windows" && text.startsWith("~\\"))) rest = text.slice(2);
+  else rest = afterRoot(text, style);
+  if (rest === null) return "relative";
+  const steps = rest.split(sep);
+  if (steps.includes("..")) return "parent";
+  if (!text.startsWith("~") && steps.every((s) => s === "" || s === ".")) return "root";
+  if (badName(text, style) !== undefined) return "name";
   return undefined;
 }
 
-function checkRemote(f: SetupForm, saved: SavedRemote, errors: SetupErrors): void {
+/**
+ * The folder the app uses after the system's folder dialog returned `chosen`: always a folder named
+ * Lataris, so a broad folder (Documents, the profile, a drive) is never the data folder itself; one
+ * already named Lataris is taken as it is.
+ */
+export function pickedFolder(style: PathStyle, chosen: string): string {
+  const trimmed = chosen.trim().replace(style === "windows" ? /[\\/]+$/ : /\/+$/, "");
+  const last = trimmed.split(style === "windows" ? /[\\/]/ : /\//).pop() ?? "";
+  const named = style === "windows" ? last.toLowerCase() === "lataris" : last === "Lataris";
+  return named ? trimmed : joinPath(style, chosen, "Lataris");
+}
+
+/** A folder under another, written with this system's separator (the shown form of a typed path keeps the typed separators). */
+export function joinPath(style: PathStyle, base: string, ...parts: string[]): string {
+  const sep = style === "windows" ? "\\" : "/";
+  let out = base.trim();
+  for (const part of parts) out = out.endsWith("/") || (style === "windows" && out.endsWith("\\")) ? out + part : `${out}${sep}${part}`;
+  return out;
+}
+
+/** The sentence for a path that is not a full path, with an example the person recognises. */
+export function fullPathText(style: PathStyle, what: "folder" | "file"): string {
+  if (style === "unix") return t("model.enter_a_full_path_starting_with");
+  return t("model.enter_a_full_path_such_as", { example: what === "folder" ? "C:\\Users\\you\\Lataris" : "C:\\Users\\you\\node.cookie" });
+}
+
+function pathText(problem: PathProblem, style: PathStyle, what: "folder" | "file", text: string): string {
+  if (problem === "relative") return fullPathText(style, what);
+  if (problem === "parent") return t("model.the_path_may_not_contain");
+  if (problem === "device") return t("model.device_paths_are_not_accepted", { example: what === "folder" ? "C:\\Users\\you\\Lataris" : "C:\\Users\\you\\node.cookie" });
+  if (problem === "name") return t("model.name_is_not_allowed_in_a_path", { name: badName(text, style) ?? "" });
+  return t("model.choose_a_folder_not_the_root");
+}
+
+function checkPath(p: string, style: PathStyle): string | undefined {
+  if (!p) return t("model.enter_a_file");
+  if (p === "~") return fullPathText(style, "file");
+  const problem = pathProblem(p, style);
+  // A file: the root of a disk is no file name either, but "choose a folder" would mislead, so it reads as not a full path.
+  if (problem === "root") return fullPathText(style, "file");
+  return problem && pathText(problem, style, "file", p);
+}
+
+function checkRemote(f: SetupForm, saved: SavedRemote, errors: SetupErrors, style: PathStyle): void {
   const host = f.remoteHost.trim();
   if (!host) errors.remoteHost = t("model.enter_the_node_s_address");
   else if (!hostOk(host)) errors.remoteHost = t("model.host_is_not_a_host_name", { host });
   const port = f.remotePort.trim();
   if (!portOk(port) || port === "") errors.remotePort = t("model.enter_the_node_s_rpc_port");
   if (f.remoteAuth === "cookie") {
-    const e = checkPath(f.remoteCookie.trim());
+    const e = checkPath(f.remoteCookie.trim(), style);
     if (e) errors.remoteCookie = e;
   } else {
     const user = f.remoteUser.trim();
@@ -357,17 +453,18 @@ export function checkSetup(
   d: Defaults,
   pruneSupported: boolean | null,
   saved: SavedRemote = { passwordSaved: false },
+  style: PathStyle = "unix",
 ): SetupErrors {
   const errors: SetupErrors = {};
   // A watch-only box ticked in another mode does not stop an offline signer: the box is hidden in
   // that mode and `choiceFromForm` sends watch_only false for it.
-  if (f.mode === "remote") checkRemote(f, saved, errors);
+  if (f.mode === "remote") checkRemote(f, saved, errors, style);
   const dir = f.datadir.trim();
   if (!dir) errors.datadir = t("model.enter_a_folder");
-  else if (!dir.startsWith("/") && dir !== "~" && !dir.startsWith("~/"))
-    errors.datadir = t("model.enter_a_full_path_starting_with");
-  else if (dir.split("/").includes("..")) errors.datadir = t("model.the_path_may_not_contain");
-  else if (dir === "/") errors.datadir = t("model.choose_a_folder_not_the_root");
+  else {
+    const problem = pathProblem(dir, style);
+    if (problem) errors.datadir = pathText(problem, style, "folder", dir);
+  }
   // The wallet service reads Bitcoin for swaps in the local and remote modes; the offline signer runs none.
   if (f.mode !== "cold") {
     const servers = parseSwapServers(swapServersText(f, d));
@@ -441,11 +538,23 @@ export function syncState(
   return { label: t("model.up_to_date_with_its_peers"), tone: "ok" };
 }
 
+/** The headline of a problem: its message, or for a folder that is not the app's, the sentence in the person's language. */
+export function problemTitle(kind: ProblemKind, message: string): string {
+  return kind === "folder_not_ours" ? t("model.already_holds_other_files", { path: message }) : message;
+}
+
+/** Whether a problem is mended in Settings (no Restart beside it). */
+export function problemIsSettings(kind: ProblemKind): boolean {
+  return kind === "settings" || kind === "folder_not_ours";
+}
+
 /** What the operator can do about a problem. */
 export function advice(kind: ProblemKind): string {
   switch (kind) {
     case "settings":
       return t("model.change_the_settings_and_start_again");
+    case "folder_not_ours":
+      return t("model.choose_an_empty_or_new_folder");
     case "port_in_use":
       return t("model.stop_the_other_program_that_uses");
     case "program_missing":
@@ -764,6 +873,75 @@ export function miningText(m: Pick<Mining, "state">): string {
   if (m.state === "running") return t("model.mining_running");
   if (m.state === "paused_on_battery") return t("model.mining_paused");
   return t("model.mining_off");
+}
+
+const HASHRATE_UNITS = ["H/s", "kH/s", "MH/s", "GH/s", "TH/s", "PH/s", "EH/s"] as const;
+
+/** A hash rate in the unit that keeps it short: "263 H/s", "1.25 kH/s". */
+export function hashrateText(hashesPerSecond: number): string {
+  let v = Math.max(0, hashesPerSecond);
+  let i = 0;
+  // A value that rounds to 1000 in its unit is shown in the next one: 999.999 kH/s is 1.00 MH/s.
+  while (i < HASHRATE_UNITS.length - 1 && (i === 0 ? v >= 1000 : Math.round(v * 100) >= 100_000)) {
+    v /= 1000;
+    i += 1;
+  }
+  return `${i === 0 ? num(Math.round(v)) : decimal(v, 2)}\u00a0${HASHRATE_UNITS[i]}`;
+}
+
+/** How long a miner at `hashrate` takes to find a block on average: the hashes a block takes over the rate. Null when either is not known. */
+export function expectedBlockSeconds(m: Pick<Mining, "hashrate" | "block_hashes">): number | null {
+  if (m.hashrate === null || m.block_hashes === null || m.hashrate <= 0 || m.block_hashes <= 0) return null;
+  return m.block_hashes / m.hashrate;
+}
+
+/** The expected time to a block in words: "about 3 hours". */
+export function expectedBlockText(secs: number): string {
+  return durationRange(secs, secs);
+}
+
+/** The notice while the next block is one of the first blocks that pay no reward; null once it is not (and on a network without them). */
+export function launchNotice(m: Pick<Mining, "launch" | "height">): string | null {
+  const l = m.launch;
+  if (l === null || m.height === null || m.height >= l.last_free_height) return null;
+  return t("model.mining_launch", {
+    last: num(l.last_free_height),
+    first: num(l.first_paid_height),
+    time: durationRange(l.seconds_left, l.seconds_left),
+  });
+}
+
+/** When a block's reward can be spent, in words. */
+export function maturityText(m: Pick<Mining, "maturity">): string | null {
+  if (m.maturity <= 0) return null;
+  return t("model.mining_maturity", { count: m.maturity, shown: num(m.maturity) });
+}
+
+/** What the card says when the miner's file is not ready (Windows: it is not in the installer); null when it is. */
+export function minerFileText(file: MinerFile): string | null {
+  switch (file) {
+    case "ready":
+      return null;
+    case "missing":
+      return t("model.mining_miner_missing");
+    case "not_available":
+      return t("model.mining_miner_unavailable");
+    case "wrong_file":
+      return t("model.mining_miner_wrong");
+    case "changed":
+      return t("model.mining_miner_changed");
+    case "blocked":
+      return t("model.mining_miner_blocked");
+    case "copy_failed":
+      return t("model.mining_miner_copy_failed");
+    case "unreadable":
+      return t("model.mining_miner_unreadable");
+  }
+}
+
+/** Whether the person can choose the miner's file (not where the build cannot check one). */
+export function minerFileChoosable(file: MinerFile): boolean {
+  return file !== "ready" && file !== "not_available";
 }
 
 /** The shares of the processor mining may use. */

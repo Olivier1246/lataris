@@ -607,6 +607,8 @@ export const tr: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 veya 11, 64 bit. Yönetici hakları olmadan, kullanıcı hesabınız için kurulur.",
   "download.windows.programs": "Komut satırı programları (.zip)",
+  "download.windows.miner": "Masaüstü uygulaması için madenci (.zip)",
+  "download.windows.miner.note": "Madenci ayrı bir indirmedir, çünkü virüsten koruma programları herhangi bir CPU madencisini işaretleyebilir; masaüstü uygulaması madenciliğe başladığınızda onu ister.",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} veya üzeri. Apple menüsünde, Bu Mac Hakkında Apple silicon için bir Çip, Intel için bir İşlemci gösterir.",
   "download.mac.arm": "Apple silicon için indir",
@@ -615,6 +617,9 @@ export const tr: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} veya üzeri, 64 bit ARM işlemcili (arm64) bir telefonda ya da tablette.",
   "download.android.apk": "Android için indir",
   "download.android.x86": "Emülatörler ve Chromebooks için: x86_64 dosyası",
+  "download.android.miner": "Android için Lataris Miner (arm64)",
+  "download.android.miner.x86": "Emülatörler ve Chromebooks için Lataris Miner: x86_64 dosyası",
+  "download.android.miner.note": "Lataris Miner, telefonda madencilik yapan ayrı bir uygulamadır. Google Play’de ya da App Store’da yoktur, çünkü bu mağazalar cihazda madenciliğe izin vermez.",
   "download.android.browser": "Ya da hiçbir şey yüklemeden [tarayıcınızdaki cüzdanı](url:wallet) kullanın.",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const tr: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Windows yükleyicisi",
   "download.file.windowsPrograms": "Windows komut satırı programları",
+  "download.file.windowsMiner": "Masaüstü uygulaması için Windows madencisi",
   "download.file.macArm": "macOS, Apple silicon",
   "download.file.macIntel": "macOS, Intel",
   "download.file.linuxDeb": "Debian ve Ubuntu",
@@ -642,6 +648,8 @@ export const tr: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "Linux komut satırı programları",
   "download.file.androidArm64": "Android telefonlar ve tabletler (arm64)",
   "download.file.androidX86_64": "Android emülatörleri ve Chromebooks (x86_64)",
+  "download.file.androidMinerArm64": "Android telefonlar ve tabletler için Lataris Miner (arm64)",
+  "download.file.androidMinerX86_64": "Android emülatörleri ve Chromebooks için Lataris Miner (x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const tr: Readonly<Record<string, string>> = {
   "node.features.li2": "Eş bağlantılarını şifreler (ML-KEM-768 ve X25519) ve bir eşin kimliğini `--addnode <address>#<fingerprint>` ile sabitleyebilir.",
   "node.features.li3": "Tüm gelen yuvalar dolduğunda yer açar. En hızlı eşler ve yakın zamanda işlem ya da blok getirenler korunur. Bırakılan eş, en çok bağlantıyı tutan ağ aralığından veya otonom sistemden gelir.",
   "node.features.li4": "Hafif istemcilere kompakt blok filtreleri sunar (`--blockfilterindex`), istenirse bir işlem dizini tutar (`--txindex`) ve bir işlemin bir blokta olduğunu kanıtlar (`gettxoutproof`, `verifytxoutproof`).",
-  "node.features.li5": "Ayarları `~/.lataris/lataris.toml` dosyasından okur; ağ başına bir tablo vardır (`[testnet]`, `[main]`, `[regtest]`).",
+  "node.features.li5": "Ayarları veri klasöründeki `lataris.toml` dosyasından okur ([nerede olduğu](/run-a-node#data)); ağ başına bir tablo vardır (`[testnet]`, `[main]`, `[regtest]`).",
+
+  "node.data.title": "Düğüm verilerini nerede tutar",
+  "node.data.p1": "`--datadir` verilmediğinde programlar düğümün verilerini Windows’ta `%LOCALAPPDATA%\\Lataris` içinde (`C:\\Users\\<kullanıcı>\\AppData\\Local\\Lataris`), Linux ve macOS’ta `~/.lataris` içinde tutar. Hiçbir şey yazmanız gerekmez. Her ağın bunun içinde kendi klasörü vardır ve `lataris.toml` ayar dosyası da bunun içindedir.",
+  "node.data.p2": "`--datadir \"<klasör>\"` onu taşır; yolda boşluk varsa yolu tırnak içine alın. `lataris-cli` ve `ltr-miner` aynı klasörü kullandıklarında düğümün cookie’sini orada kendileri bulur, `ltr-wallet-cli` ise cüzdan hizmetinin cookie’sini bulur.",
+  "node.data.p3": "Masaüstü uygulaması kendi verilerini ayrı tutar: Windows’ta `%LOCALAPPDATA%\\Lataris Desktop`, macOS’ta `~/Library/Application Support/Lataris Desktop`, Linux’ta `~/.lataris-desktop` içinde. İlk çalıştırmada bu klasörü önerir ve onu koruyabilirsiniz.",
 
   "node.pruning.title": "Budama ve disk alanı",
   "node.pruning.p1": "Blok ağırlığı bir üst sınır koyar: her bir dakikalık blok dolu olsaydı zincir yılda yaklaşık {gb} GB büyürdü. `--prune <MiB>`, eski blok ve geri alma dosyaları bundan fazlasını kapladığında onları siler. En az değer ana ağda ve test ağında {least} MiB’dir; varsayılan 0 her şeyi tutar. Düğüm yine de her bloğu denetler ve harcanmamış coinlerin tüm kümesini tutar. Her zaman son {kept} bloğu tutar ve eşlere yalnızca yakın zamandaki blokları sunduğunu bildirir.",
@@ -792,6 +805,13 @@ export const tr: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "Test ağının herkese açık hizmetlerini kendiniz çalıştırmak için bkz. [Test ağı](/testnet#deploy).",
   "mining.lede": "Lataris madenciliği, sıradan işlemciler için tasarlanmış bir iş kanıtı olan RandomX ile, tek başına ya da bir havuz üzerinden yapılır.",
 
+  "mining.pays.title": "Bir blok ne zaman ödeme yapar",
+  "mining.pays.p1": "1 ile {free} arasındaki bloklar blok ödülü ödemez, yalnızca ücret öder: bu [başlangıç dönemidir](/monetary-policy#launch). {first}. blok, {coins} LTR ödeyen ilk bloktur.",
+  "mining.pays.p2": "Bir bloğun ödülü, o bloktan {blocks} blok sonra harcanabilir. Gezginin [arz sayfası](https://explorer.lataris.com/supply), başlangıç döneminden kaç blok kaldığını gösterir.",
+  "mining.odds.title": "Ne sıklıkla blok bulursunuz",
+  "mining.odds.p1": "Ağ yaklaşık her dakika bir blok bulur. Blokların içindeki beklenen payınız, hash hızınızın ağın hash hızına bölünmesiyle bulunur. Örneğin, {network} H/s’lik bir ağda {mine} H/s, yaklaşık {ratio} bloktan birini bulur; bu da yaklaşık {minutes} dakikada bir eder.",
+  "mining.odds.p2": "Gezginin [madencilik sayfası](https://explorer.lataris.com/mining) ağın hash hızını gösterir. Bir [havuz](/mining#pool) daha küçük tutarları daha sık öder.",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "İş kanıtı olarak RandomX kullanılır: 2 GiB’lık bir veri kümesi üzerinde tamsayı ve kayan nokta komutlarından oluşan rastgele programlar; sıradan işlemcilerin en iyi yaptığı iş türü. Lataris, kendine ait bir salt ile sürüm 2’yi kullanır; bu nedenle veri kümesi de kendine aittir. Veri kümesi önceki bir bloğun kimliğinden oluşturulur ve ana ağda yaklaşık her üç günde bir değişir; değişiklik yaklaşık iki saat önceden duyurulur.",
   "mining.randomx.p2": "**Hızlı madencilik, veri kümesi için yaklaşık 2 GB bellek gerektirir.** Daha az belleği olan bir bilgisayar, 256 MB önbellekle light modda birkaç kat daha yavaş madencilik yapar. Düğümler blokları light modda denetler.",
@@ -800,13 +820,20 @@ export const tr: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**İşlemcide `ltr-miner`.** Yeni iş için düğüme long-poll yapar, her iş parçacığına kendi extranonce’unu ve kendi RandomX sanal makinesini verir, anahtar değiştiğinde veri kümesini yeniden oluşturur. `--mode` fast veya light modunu seçer (varsayılan olarak otomatik); `--large-pages` sistem izin verdiğinde büyük bellek sayfalarını kullanır.",
   "mining.software.pool": "**Havuz protokolü, sürüm 2, ve başvuru havuzu** `ltr-pool`. İşleri 120 baytlık başlığı ve RandomX anahtarını taşır; PPLNS payları ve bağlantı başına zorluk kullanır (`ltr-miner --pool`).",
   "mining.software.api": "**Düğümün madencilik API’si:** uzun yoklamalı `getblocktemplate` ve `submitblock`.",
-  "mining.software.desktop": "**Masaüstü uygulaması**, en az 8 GB belleği ve 3 GB boş belleği olan bilgisayarlarda ana ağda ve test ağında hızlı modda, diğer durumlarda hafif modda madencilik yapar.",
+  "mining.software.desktop": "**Masaüstü uygulaması** Windows’ta, macOS’ta ve Linux’ta ana ağda ve test ağında madencilik yapar: en az 8 GB belleği ve 3 GB boş belleği olan bilgisayarlarda hızlı modda, diğer durumlarda hafif modda. Windows’ta [ayrı bir indirmedeki](/mining#windows) madenciyi kullanır.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<bir {hrp}1... adresi>",
   "mining.cli.your_address": "<{hrp}1... adresiniz>",
   "mining.cli.solo": "tek başına",
   "mining.cli.bench": "bu makinenin hash hızı, düğüm gerekmez",
+
+  "mining.windows.title": "Windows’ta",
+  "mining.windows.p1": "Windows masaüstü uygulaması madenciyi içermez, çünkü virüsten koruma programları herhangi bir CPU madencisini işaretleyebilir. [{file}]({url}) dosyasını indirin, `ltr-miner.exe` dosyasını çıkarın ve madenciliğe başlarken uygulama istediğinde onu seçin. Uygulama onu yalnızca kendi sürümünün dosyasıyla tıpatıp aynıysa kullanır.",
+  "mining.windows.p2": "Virüsten koruma yazılımı dosyayı yine de silebilir ya da engelleyebilir. Kullanmadan önce zip’in SHA-256 değerini, imzalı `SHA256SUMS` içindeki satırıyla karşılaştırın: [İndirme sayfası](/download#check) nasıl yapılacağını gösterir.",
+  "mining.phone.title": "Telefonda",
+  "mining.phone.p1": "**Lataris Miner**, cüzdandan ayrı, kendi başına bir Android uygulamasıdır. Yapıştırdığınız bir ödeme adresine tek başına madencilik yapar; uygulamada cüzdan da anahtar da yoktur. Google Play’de ya da App Store’da yoktur, çünkü bu mağazalar cihazda madenciliğe izin vermez. Dosyalar [İndirme sayfasında](/download#android) bulunur.",
+  "mining.phone.p2": "Ağ büyükken bir telefon nadiren blok bulur. Varsayılan olarak Lataris Miner yalnızca telefon şarj olurken madencilik yapar; telefon ısındığında ya da pil tasarrufu açıkken duraklar.",
 
   "mining.rates.title": "Ölçülen hash hızları",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -857,10 +884,10 @@ export const tr: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "parolayı yazın, Enter, Ctrl-D; 24 kelime, bir kez",
   "testnet.join.password": "`createwallet -` parolayı standart girdiden okur: kendinize ait uzun bir parola yazın (içinde harf olsun: yalnızca rakamlardan oluşan bir parola sayı olarak okunur), ardından Enter ve Ctrl-D. Bu, parolayı kabuk geçmişinizden ve işlem listesinden uzak tutar. 24 kurtarma kelimesini bir kez yazdırır. Onları not alın.",
-  "testnet.join.build": "`--build`, `latarisd` ve `ltr-walletd` dosyalarını derler. Sonraki çalıştırmalarda atlanabilir. Düğüm verileri `~/.lataris/devnet` içinde olacak şekilde arka planda çalışır (`--datadir` onları taşır).",
+  "testnet.join.build": "`--build`, `latarisd` ve `ltr-walletd` programlarını derler. Sonraki çalıştırmalarda atlanabilir. Düğüm arka planda çalışır; verileri betiğin veri klasörü olan `~/.lataris` içindeki `devnet` klasöründedir (`--datadir` onu taşır).",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` bildiğiniz bir eşi ekler ve tekrarlanabilir. `--listen` her adreste gelen eşleri kabul eder (varsayılan yalnızca loopback’tir). `--foreground` düğümü terminalde tutar.",
-  "testnet.join.config": "Eşler `~/.lataris/lataris.toml` içinde, bir `[testnet]` tablosunda da olabilir; böylece düz bir `latarisd --network testnet` onları bulur.",
+  "testnet.join.config": "Eşler, düğümün veri klasöründeki `lataris.toml` dosyasında ([nerede olduğu](/run-a-node#data)) bir `[testnet]` tablosuna da yazılabilir; böylece düz bir `latarisd --network testnet` onları bulur.",
   "testnet.join.desktop": "Masaüstü uygulaması ayarlarında ek eşleri yalnızca IP adresi olarak kabul eder (`ip` veya `ip:port`, ana makine adı değil).",
 
   "testnet.params.title": "Parametreler",

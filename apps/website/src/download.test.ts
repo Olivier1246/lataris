@@ -39,10 +39,16 @@ describe("the release", () => {
 
   it("names the files the page links (the Android ones only while the release has them), as direct links under the tag's folder", () => {
     const v = VERSION;
-    const android = [`lataris-${v}-arm64.apk`, `lataris-${v}-x86_64.apk`];
+    const android = [
+      `lataris-${v}-arm64.apk`,
+      `lataris-${v}-x86_64.apk`,
+      `lataris-miner-${v}-arm64.apk`,
+      `lataris-miner-${v}-x86_64.apk`,
+    ];
     expect(FILES.map((f) => f.name)).toEqual([
       `Lataris_${v}_x64-setup.exe`,
       `lataris-${v}-x86_64-pc-windows-gnu.zip`,
+      `lataris-miner-${v}-x86_64-pc-windows-gnu.zip`,
       `Lataris_${v}_aarch64.dmg`,
       `Lataris_${v}_x64.dmg`,
       `Lataris_${v}_amd64.deb`,
@@ -51,7 +57,9 @@ describe("the release", () => {
       ...(ANDROID_RELEASED ? android : []),
     ]);
     // The Android files keep their names either way, so that switching them on changes nothing else.
-    expect([file("androidArm64").name, file("androidX86_64").name]).toEqual(android);
+    expect([file("androidArm64").name, file("androidX86_64").name, file("androidMinerArm64").name, file("androidMinerX86_64").name]).toEqual(
+      android,
+    );
     expect(DOWNLOAD_BASE).toBe(`${RELEASE}/v${v}/`);
     for (const f of FILES) expect(downloadUrl(f.id)).toBe(`${RELEASE}/v${v}/${f.name}`);
     expect(SHA256SUMS_URL).toBe(`${RELEASE}/v${v}/SHA256SUMS`);
@@ -68,13 +76,32 @@ describe("the release", () => {
     expect(conf.version).toBe(VERSION);
     expect(repoText("Cargo.toml")).toContain(`version = "${VERSION}"`);
     for (const abi of ["arm64", "x86_64"]) {
-      expect(repoText(".github/workflows/release-android.yml")).toContain(`lataris-$VERSION-$abi.apk`);
-      expect(repoText("scripts/publish_release.sh")).toContain(`lataris-$version-$abi.apk`);
+      // The wallet's and Lataris Miner's APKs, each in both ABIs, are signed and listed by the same workflow.
+      expect(repoText(".github/workflows/release-android.yml")).toContain(`lataris-$VERSION-${abi}.apk`);
+      expect(repoText(".github/workflows/release-android.yml")).toContain(`lataris-miner-$VERSION-${abi}.apk`);
     }
+    // publish_release.sh builds each name from the app and the ABI: "$app-$version-$abi.apk", app lataris or lataris-miner.
+    expect(repoText("scripts/publish_release.sh")).toContain("$app-$version-$abi.apk");
+    expect(repoText("scripts/publish_release.sh")).toContain("lataris-miner");
     expect(repoText("scripts/publish_release.sh")).toContain("SHA256SUMS.android");
     expect(conf.bundle.android.minSdkVersion).toBe(26);
     expect(ANDROID_MINIMUM).toBe("8");
     if (ANDROID_RELEASED) expect(pageText("/download")).toContain("Android 8 or newer");
+  });
+
+  it("names the Windows miner zip as release-env.sh builds it, and the Android miner as its own app, at the release's version", () => {
+    const v = VERSION;
+    expect(file("windowsMiner").name).toBe(`lataris-miner-${v}-x86_64-pc-windows-gnu.zip`);
+    expect(repoText("scripts/release-env.sh")).toContain("lataris-miner-$version-$RELEASE_WINDOWS_TRIPLE.zip");
+    expect(repoText("scripts/release-env.sh")).toContain('RELEASE_WINDOWS_TRIPLE=x86_64-pc-windows-gnu');
+    const miner = JSON.parse(readFileSync(new URL("apps/miner/src-tauri/tauri.conf.json", REPO), "utf8")) as {
+      version: string;
+      identifier: string;
+      productName: string;
+    };
+    expect(miner.version).toBe(v);
+    expect(miner.identifier).toBe("org.lataris.miner");
+    expect(miner.productName).toBe("Lataris Miner");
   });
 
   it("states the macOS minimum the app's bundle sets", () => {
@@ -176,6 +203,22 @@ describe("the page", () => {
     expect(door.indexOf(downloadUrl("androidArm64"))).toBeLessThan(door.indexOf(downloadUrl("androidX86_64")));
   });
 
+  it("offers the Windows miner under the Windows door as a link, not a button, with the reason it is separate", () => {
+    const door = html.match(/<section\b[^>]*\bid="windows"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(door).toContain(`href="${downloadUrl("windowsMiner")}"`);
+    expect(door).toContain("antivirus programs may flag any CPU miner");
+    expect(door.match(/button button-primary|button button-secondary/g)).toHaveLength(1);
+  });
+
+  it("offers Lataris Miner under the Android door as links, arm64 first, with the reason it is not in the stores", () => {
+    if (!ANDROID_RELEASED) return;
+    const door = html.match(/<section\b[^>]*\bid="android"[\s\S]*?<\/section>/)?.[0] ?? "";
+    expect(door).toContain(`href="${downloadUrl("androidMinerArm64")}"`);
+    expect(door).toContain(`href="${downloadUrl("androidMinerX86_64")}"`);
+    expect(door.indexOf(downloadUrl("androidMinerArm64"))).toBeLessThan(door.indexOf(downloadUrl("androidMinerX86_64")));
+    expect(door).toContain("It is not on Google Play or the App Store");
+  });
+
   it("checks the Android files with SHA256SUMS.android, and says how to sideload them, with the buttons Android shows", () => {
     if (!ANDROID_RELEASED) return;
     expect(text).toContain("sha256sum -c --ignore-missing SHA256SUMS.android");
@@ -247,5 +290,28 @@ describe("no page confines the app to Linux", () => {
     ];
     const bad = words.filter((w) => /Linux only|only (on|for) Linux|\bruns?\b[^.]{0,80}\bon Linux\b|for Linux, or/i.test(w.text)).map((w) => w.file);
     expect(bad).toEqual([]);
+  });
+});
+
+describe("the Mining page's Windows and phone sections", () => {
+  const html = siteHtml("/mining");
+  const text = pageText("/mining");
+
+  it("sends a Windows miner to the release's zip, and says the app asks for ltr-miner.exe and what to check", () => {
+    expect(html).toContain(`href="${downloadUrl("windowsMiner")}"`);
+    expect(text).toContain("On Windows");
+    expect(text).toContain("antivirus programs may flag any CPU miner");
+    expect(text).toContain("SHA-256");
+    expect(text).toContain("SHA256SUMS");
+    expect(text).toContain("The desktop app mines on Windows, macOS and Linux");
+  });
+
+  it("describes Lataris Miner as its own app that mines solo to a pasted address, only while charging by default", () => {
+    if (!ANDROID_RELEASED) return;
+    expect(text).toContain("On a phone");
+    expect(text).toContain("Lataris Miner");
+    expect(text).toContain("no keys");
+    expect(text).toContain("only while the phone is charging");
+    expect(html).toContain('href="/download#android"');
   });
 });

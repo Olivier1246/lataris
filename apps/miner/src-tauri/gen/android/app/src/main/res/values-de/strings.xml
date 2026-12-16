@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">Mining-Dienst</string>
+    <string name="notification_starting">Wird gestartet</string>
+    <string name="notification_syncing">Die Chain wird gelesen</string>
+    <string name="notification_mining">Mining läuft: %1$s</string>
+    <string name="notification_paused_not_charging">Wartet: lädt nicht</string>
+    <string name="notification_paused_hot">Wartet: Das Telefon ist warm</string>
+    <string name="notification_paused_battery_saver">Wartet: Der Energiesparmodus ist an</string>
+    <string name="notification_clock_wrong">Wartet: Die Uhr des Telefons geht falsch</string>
+    <string name="notification_error">Beendet: Der Miner konnte nicht laufen</string>
+    <string name="notification_stop">Beenden</string>
+</resources>

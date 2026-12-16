@@ -1,0 +1,138 @@
+/* Lataris Miner's own styles on "The Deposit Room" (@ltr/ui-kit's styles.css): tokens only, no family names, no raw
+   colours, no radius or shadow of its own. One column, steel plates, the one red key tag per view for Start mining
+   (or Save), the state on a lamp and a word. Every target is at least 48 px (3 rem), above the kit's 44. */
+
+.miner-page {
+  display: grid;
+  gap: var(--s-4);
+  align-content: start;
+  padding-block: var(--s-4) var(--s-12);
+  max-width: 40rem;
+}
+.page-title {
+  font-size: var(--t-h2);
+  line-height: var(--lh-h2);
+  margin: 0;
+}
+
+/* The header: the settings link is at the end of the rail, as wide as a thumb. */
+.miner-top {
+  margin-inline-start: auto;
+}
+.miner-top,
+.miner-button,
+.miner-settings select,
+.miner-settings input[type="text"] {
+  min-height: 3rem;
+}
+
+/* State */
+.miner-state {
+  display: grid;
+  gap: var(--s-3);
+}
+.miner-status {
+  font-size: var(--t-lead);
+  line-height: var(--lh-lead);
+}
+.miner-status .badge {
+  font-size: var(--t-lead);
+  line-height: var(--lh-lead);
+  white-space: normal;
+}
+.miner-progress {
+  width: 100%;
+  height: 0.5rem;
+  accent-color: var(--c-text);
+}
+.miner-actions {
+  margin-block-start: var(--s-2);
+}
+.miner-detail {
+  overflow-wrap: anywhere;
+}
+
+/* Figures: the hash rate large, the rest on a ledger. */
+.miner-figures {
+  display: grid;
+  gap: var(--s-4);
+}
+.miner-figures .ledger-sub {
+  white-space: normal;
+  max-width: 28ch;
+  text-align: end;
+}
+
+.miner-notes {
+  display: grid;
+  gap: var(--s-2);
+}
+.miner-notes .hint {
+  max-width: var(--measure);
+}
+
+/* Blocks found */
+.found-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.found-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  min-height: 3rem;
+  padding: var(--s-2) var(--s-3);
+  border-block-end: 1px solid var(--c-seam);
+}
+.found-row:last-child {
+  border-block-end: 0;
+}
+.found-height {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.found-link {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 3rem;
+  color: var(--c-text);
+}
+
+/* Settings */
+.miner-settings {
+  max-width: 36rem;
+}
+.miner-settings .mono {
+  font-size: var(--t-small);
+  overflow-wrap: anywhere;
+}
+.miner-check {
+  min-height: 3rem;
+  align-items: center;
+}
+.miner-check input {
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  flex: none;
+}
+.choice {
+  min-height: 3rem;
+  align-items: center;
+}
+.choice input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+}
+.miner-saved {
+  color: var(--c-ok);
+  font-weight: 600;
+}
+.lang-menu select {
+  min-height: 3rem;
+}

@@ -1,7 +1,7 @@
 ; The desktop app's Windows installer (NSIS), a Handlebars template the Tauri CLI fills in and compiles
 ; (src-tauri/tauri.windows.conf.json, bundle.windows.nsis.template; apps/desktop/scripts/bundle-windows.sh).
 ; It is the template of tauri-bundler 2.11.0 (the bundler of @tauri-apps/cli 2.13.0; MIT or Apache-2.0, The
-; Tauri Programme within The Commons Conservancy), changed in four places, each marked "Lataris:":
+; Tauri Programme within The Commons Conservancy), changed in five places, each marked "Lataris:":
 ;   1. SetDateSave off: the installer stores no file dates, so two builds of one commit are the same bytes;
 ;      installed files are dated by the installation.
 ;   2. A per-user installation goes to %LOCALAPPDATA%\Programs\Lataris (where Windows puts per-user programs),
@@ -10,7 +10,9 @@
 ;      build image's NSIS (3.08) has no Include\Win\RestartManager.nsh.
 ;   4. The install folders are created in a sorted order (resources_ancestors), not in the bundler's
 ;      HashSet order (resources_dirs), which differs from run to run.
-; When the Tauri CLI is upgraded, take its bundler's installer.nsi again and repeat the four changes.
+;   5. The uninstaller also deletes bin\ltr-miner.exe and bin\ltr-miner.exe.part: the installer carries no miner, but the app
+;      copies the one the person chose into bin\ (docs/DESKTOP.md, "Mining"), and the folder cannot go while it is there.
+; When the Tauri CLI is upgraded, take its bundler's installer.nsi again and repeat the five changes.
 
 Target {{installer_target}}
 Unicode {{unicode}}
@@ -614,6 +616,10 @@ Section Uninstall
 
   ; Delete uninstaller
   Delete "$INSTDIR\uninstall.exe"
+
+  ; Lataris: the miner is not installed, the app copies the chosen one here (and a half-copied one is .part)
+  Delete "$INSTDIR\bin\ltr-miner.exe"
+  Delete "$INSTDIR\bin\ltr-miner.exe.part"
 
   {{#each resources_ancestors}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"

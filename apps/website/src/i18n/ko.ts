@@ -607,6 +607,8 @@ export const ko: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 또는 11, 64비트. 관리자 권한 없이 내 사용자 계정용으로 설치됩니다.",
   "download.windows.programs": "명령줄 프로그램(.zip)",
+  "download.windows.miner": "데스크톱 앱용 채굴기(.zip)",
+  "download.windows.miner.note": "채굴기는 별도 다운로드입니다. 백신 프로그램이 어떤 CPU 채굴기든 탐지할 수 있기 때문이며, 데스크톱 앱은 채굴을 시작할 때 이 파일을 요청합니다.",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} 이상. Apple 메뉴의 '이 Mac에 관하여'에서 Apple 실리콘은 '칩', Intel은 '프로세서'로 표시됩니다.",
   "download.mac.arm": "Apple 실리콘용 다운로드",
@@ -615,6 +617,9 @@ export const ko: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} 이상, 64비트 ARM 프로세서(arm64)가 탑재된 휴대전화 또는 태블릿에서 사용하세요.",
   "download.android.apk": "Android용 다운로드",
   "download.android.x86": "에뮬레이터와 Chromebooks용: x86_64 파일",
+  "download.android.miner": "Android용 Lataris Miner(arm64)",
+  "download.android.miner.x86": "에뮬레이터와 Chromebooks용 Lataris Miner: x86_64 파일",
+  "download.android.miner.note": "Lataris Miner는 휴대폰에서 채굴하는 별도의 앱입니다. 이 스토어들은 기기에서의 채굴을 허용하지 않기 때문에 Google Play와 App Store에는 없습니다.",
   "download.android.browser": "또는 설치할 필요 없이 [브라우저의 지갑](url:wallet)을 사용하세요.",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const ko: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Windows 설치 프로그램",
   "download.file.windowsPrograms": "Windows 명령줄 프로그램",
+  "download.file.windowsMiner": "데스크톱 앱용 Windows 채굴기",
   "download.file.macArm": "macOS, Apple 실리콘",
   "download.file.macIntel": "macOS, Intel",
   "download.file.linuxDeb": "Debian과 Ubuntu",
@@ -642,6 +648,8 @@ export const ko: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "Linux 명령줄 프로그램",
   "download.file.androidArm64": "Android 휴대전화 및 태블릿(arm64)",
   "download.file.androidX86_64": "Android 에뮬레이터 및 Chromebooks(x86_64)",
+  "download.file.androidMinerArm64": "Android 휴대폰과 태블릿용 Lataris Miner(arm64)",
+  "download.file.androidMinerX86_64": "Android 에뮬레이터와 Chromebooks용 Lataris Miner(x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const ko: Readonly<Record<string, string>> = {
   "node.features.li2": "피어 연결을 암호화하고(ML-KEM-768과 X25519), `--addnode <address>#<fingerprint>`로 피어의 신원을 고정할 수 있습니다.",
   "node.features.li3": "모든 인바운드 슬롯이 찼을 때 자리를 만듭니다. 가장 빠른 피어와 최근 거래나 블록을 가져온 피어는 보호됩니다. 끊는 피어는 연결이 가장 많은 네트워크 범위나 자율 시스템에서 고릅니다.",
   "node.features.li4": "경량 클라이언트에 컴팩트 블록 필터를 제공하고(`--blockfilterindex`), 요청 시 거래 인덱스를 유지하며(`--txindex`), 거래가 블록에 있음을 증명합니다(`gettxoutproof`, `verifytxoutproof`).",
-  "node.features.li5": "설정을 `~/.lataris/lataris.toml`에서 읽으며 네트워크마다 테이블이 있습니다(`[testnet]`, `[main]`, `[regtest]`).",
+  "node.features.li5": "설정을 데이터 폴더의 `lataris.toml`에서 읽으며([위치](/run-a-node#data)) 네트워크마다 테이블이 있습니다(`[testnet]`, `[main]`, `[regtest]`).",
+
+  "node.data.title": "노드가 데이터를 보관하는 곳",
+  "node.data.p1": "`--datadir`가 없으면 프로그램은 노드의 데이터를 Windows에서는 `%LOCALAPPDATA%\\Lataris`(`C:\\Users\\<사용자>\\AppData\\Local\\Lataris`)에, Linux와 macOS에서는 `~/.lataris`에 보관합니다. 아무것도 입력할 필요가 없습니다. 각 네트워크는 그 안에 자신의 폴더를 가지며, 설정 파일 `lataris.toml`도 그 안에 있습니다.",
+  "node.data.p2": "`--datadir \"<폴더>\"`로 옮길 수 있으며, 경로에 공백이 있으면 따옴표로 묶으세요. `lataris-cli`와 `ltr-miner`는 같은 폴더를 사용하면 그곳에서 노드의 cookie를 스스로 찾고, `ltr-wallet-cli`는 지갑 서비스의 cookie를 찾습니다.",
+  "node.data.p3": "데스크톱 앱은 자신의 데이터를 따로 보관합니다. Windows에서는 `%LOCALAPPDATA%\\Lataris Desktop`, macOS에서는 `~/Library/Application Support/Lataris Desktop`, Linux에서는 `~/.lataris-desktop`입니다. 첫 실행 때 이 폴더를 제안하며, 그대로 유지해도 됩니다.",
 
   "node.pruning.title": "프루닝과 디스크 공간",
   "node.pruning.p1": "블록 무게가 상한을 정합니다. 1분 블록이 모두 가득 찬다면 체인은 1년에 약 {gb} GB씩 늘어납니다. `--prune <MiB>`는 오래된 블록 및 undo 파일이 그 크기를 넘으면 삭제합니다. 최솟값은 메인넷과 테스트넷에서 {least} MiB이고, 기본값 0은 모두 보관합니다. 노드는 여전히 모든 블록을 검사하고 사용되지 않은 코인 전체를 유지합니다. 항상 최근 {kept}개 블록은 보관하며, 피어에게 최근 블록만 제공한다고 알립니다.",
@@ -792,6 +805,13 @@ export const ko: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "테스트넷의 공개 서비스를 직접 운영하려면 [테스트넷](/testnet#deploy)을 참고하세요.",
   "mining.lede": "Lataris는 일반 프로세서용으로 설계된 작업 증명 알고리즘인 RandomX를 사용해 채굴하며, 단독으로 또는 풀을 통해 채굴할 수 있습니다.",
 
+  "mining.pays.title": "블록이 보상을 지급하는 때",
+  "mining.pays.p1": "블록 1부터 {free}까지는 블록 보상이 없고 수수료만 있습니다. 이것이 [출시 기간](/monetary-policy#launch)입니다. {first}번 블록은 {coins} LTR을 지급하는 첫 블록입니다.",
+  "mining.pays.p2": "블록의 보상은 그 블록으로부터 {blocks}개 블록 뒤에 사용할 수 있습니다. 탐색기의 [공급량 페이지](https://explorer.lataris.com/supply)에서 출시 기간이 몇 블록 남았는지 볼 수 있습니다.",
+  "mining.odds.title": "블록을 찾는 빈도",
+  "mining.odds.p1": "네트워크는 약 1분마다 블록 하나를 찾습니다. 블록에 대한 내 예상 몫은 내 해시레이트를 네트워크의 해시레이트로 나눈 값입니다. 예를 들어 {network} H/s의 네트워크에서 {mine} H/s는 약 {ratio}개 블록 중 하나를 찾으며, 약 {minutes}분에 한 번입니다.",
+  "mining.odds.p2": "탐색기의 [채굴 페이지](https://explorer.lataris.com/mining)에서 네트워크의 해시레이트를 볼 수 있습니다. [풀](/mining#pool)은 더 적은 금액을 더 자주 지급합니다.",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "작업 증명은 RandomX입니다. 2 GiB 데이터셋에서 정수 및 부동소수점 명령으로 이루어진 무작위 프로그램을 실행합니다. 일반 목적 프로세서가 가장 잘 처리하는 종류의 작업입니다. Lataris는 자체 솔트를 사용하는 버전 2를 사용하므로 데이터셋도 고유합니다. 데이터셋은 더 앞선 블록의 ID로 만들며, 메인넷에서 약 3일마다 바뀌고 약 2시간 전에 공지됩니다.",
   "mining.randomx.p2": "**빠른 채굴에는 데이터셋을 위한 약 2 GB의 메모리가 필요합니다.** 메모리가 더 적은 컴퓨터는 256 MB 캐시를 사용하는 라이트 모드로 채굴하며, 속도는 몇 배 느립니다. 노드는 라이트 모드로 블록을 검증합니다.",
@@ -800,13 +820,20 @@ export const ko: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**프로세서의 `ltr-miner`.** 노드에 롱 폴링으로 새 작업을 요청하고, 각 스레드에 고유한 엑스트라 논스와 RandomX 가상 머신을 할당하며, 키가 바뀌면 데이터셋을 다시 만듭니다. `--mode`는 빠른 모드 또는 라이트 모드를 선택합니다(기본값은 자동). 시스템이 허용하면 `--large-pages`가 대용량 메모리 페이지를 사용합니다.",
   "mining.software.pool": "**버전 2 풀 프로토콜과 참조 풀** `ltr-pool`. 작업에는 120바이트 헤더와 RandomX 키가 포함되며, PPLNS 셰어와 연결별 난이도를 사용합니다(`ltr-miner --pool`).",
   "mining.software.api": "**노드의 채굴 API:** 롱 폴링이 있는 `getblocktemplate`와 `submitblock`.",
-  "mining.software.desktop": "**데스크톱 앱**은 메모리가 8 GB 이상이고 여유 메모리가 3 GB인 컴퓨터에서 메인 네트워크와 테스트넷을 빠른 모드로 채굴하고, 그렇지 않으면 라이트 모드로 채굴합니다.",
+  "mining.software.desktop": "**데스크톱 앱**은 Windows, macOS, Linux에서 메인 네트워크와 테스트넷을 채굴하며, 메모리가 8 GB 이상이고 여유 메모리가 3 GB인 컴퓨터에서는 빠른 모드로, 그렇지 않으면 라이트 모드로 채굴합니다. Windows에서는 [별도 다운로드](/mining#windows)의 채굴기를 사용합니다.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<{hrp}1... 주소>",
   "mining.cli.your_address": "<내 {hrp}1... 주소>",
   "mining.cli.solo": "단독 채굴",
   "mining.cli.bench": "이 기계의 해시레이트, 노드 불필요",
+
+  "mining.windows.title": "Windows에서",
+  "mining.windows.p1": "Windows용 데스크톱 앱에는 채굴기가 들어 있지 않습니다. 백신 프로그램이 어떤 CPU 채굴기든 탐지할 수 있기 때문입니다. [{file}]({url})을 다운로드해 `ltr-miner.exe`를 압축 해제하고, 채굴을 시작할 때 앱이 요청하면 그 파일을 선택하세요. 앱은 자신의 버전에 해당하는 파일과 정확히 같을 때만 그 파일을 사용합니다.",
+  "mining.windows.p2": "백신 소프트웨어가 그래도 파일을 삭제하거나 차단할 수 있습니다. 사용하기 전에 zip의 SHA-256을 서명된 `SHA256SUMS`의 해당 줄과 대조하세요. 방법은 [다운로드 페이지](/download#check)에 나와 있습니다.",
+  "mining.phone.title": "휴대폰에서",
+  "mining.phone.p1": "**Lataris Miner**는 지갑과 별개인 독립된 Android 앱입니다. 붙여 넣은 수령 주소로 단독 채굴하며, 앱에는 지갑도 키도 없습니다. 이 스토어들은 기기에서의 채굴을 허용하지 않기 때문에 Google Play와 App Store에는 없습니다. 파일은 [다운로드 페이지](/download#android)에 있습니다.",
+  "mining.phone.p2": "네트워크가 크면 휴대폰이 블록을 찾는 일은 드뭅니다. 기본적으로 Lataris Miner는 휴대폰이 충전 중일 때만 채굴하고, 휴대폰이 뜨겁거나 절전 모드가 켜져 있으면 일시 중지합니다.",
 
   "mining.rates.title": "측정한 해시레이트",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -854,10 +881,10 @@ export const ko: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "비밀번호 입력, Enter, Ctrl-D. 24개 단어를 한 번만 출력",
   "testnet.join.password": "`createwallet -`은 표준 입력에서 비밀번호를 읽습니다. 나만의 긴 비밀번호를 입력하고(글자를 포함하세요. 숫자만으로 된 것은 숫자로 읽힙니다), Enter와 Ctrl-D를 누르세요. 이렇게 하면 쉘 기록과 프로세스 목록에 남지 않습니다. 24개 복구 단어를 한 번만 출력합니다. 적어 두세요.",
-  "testnet.join.build": "`--build`는 `latarisd`와 `ltr-walletd`를 컴파일합니다. 이후 실행에서는 생략할 수 있습니다. 노드는 데이터를 `~/.lataris/devnet`에 두고 백그라운드에서 실행됩니다(`--datadir`로 옮길 수 있습니다).",
+  "testnet.join.build": "`--build`는 `latarisd`와 `ltr-walletd`를 컴파일합니다. 이후 실행에서는 생략할 수 있습니다. 노드는 백그라운드에서 실행되며, 데이터는 스크립트의 데이터 폴더 `~/.lataris`의 `devnet` 폴더에 있습니다(`--datadir`로 옮길 수 있습니다).",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}`는 아는 피어를 추가하며 반복해서 쓸 수 있습니다. `--listen`은 모든 주소에서 인바운드 피어를 받습니다(기본은 루프백만). `--foreground`는 노드를 터미널에 유지합니다.",
-  "testnet.join.config": "피어는 `~/.lataris/lataris.toml`의 `[testnet]` 테이블에 넣을 수도 있어, 평범한 `latarisd --network testnet`으로도 찾을 수 있습니다.",
+  "testnet.join.config": "피어는 노드의 데이터 폴더에 있는 `lataris.toml`([위치](/run-a-node#data))의 `[testnet]` 테이블에도 넣을 수 있으므로, 단순한 `latarisd --network testnet`으로도 찾을 수 있습니다.",
   "testnet.join.desktop": "데스크톱 앱은 설정에서 추가 피어를 IP 주소(`ip` 또는 `ip:port`)로만 받으며, 호스트 이름은 받지 않습니다.",
 
   "testnet.params.title": "매개변수",

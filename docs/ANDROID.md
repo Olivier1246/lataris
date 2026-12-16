@@ -433,6 +433,109 @@ certificate against `contrib/android-release-cert.sha256` and writes `SHA256SUMS
 and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed APKs; `publish_release.sh` attaches them
 (docs/RELEASE.md, "Android").
 
+## Lataris Miner (`apps/miner`)
+
+A second Android app, "Lataris Miner" (`org.lataris.miner`), that mines Lataris on a phone. It has **no wallet and no
+keys**: the user pastes the address that rewards are paid to (`lt1...` on main, `tlt1...` on the testnet), and the app
+mines solo to it. The mining core is the crate `ltr-light-miner` ([LIGHT.md](LIGHT.md)): the light client follows the
+chain by its headers, the work is built from that header chain, RandomX-LTR runs on the phone's CPU, and a found block
+is sent to the connected full nodes. The app is its own Tauri 2 project and Cargo workspace, built like the wallet
+("Build" above); its screens are `apps/miner/src` (React on `@ltr/ui-kit`, in 13 languages).
+
+**Why a separate app.** The stores' rules do not allow mining on the device (Google Play's policy on cryptocurrency
+mining, Apple's App Store rule 3.1.5(b)), so the wallet, which belongs in the stores, cannot carry a miner, and the
+miner is not offered there. It is distributed as an APK only, from the GitHub release and the website, signed with the
+same release key as the wallet. Keeping them apart also keeps the wallet's permission list as short as it is: the
+foreground service, the wake lock and the notification belong to the miner alone, and `check-apk.sh` refuses them in
+the wallet (and the wallet's biometric permissions in the miner).
+
+```
+Lataris Miner (one process)
+ ├─ webview "main"   apps/miner/src, embedded (local origin), no network of its own
+ │                    └─ IPC: miner_status / miner_start / miner_stop / miner_save_settings / miner_open_block
+ ├─ Kotlin           MiningService.kt (the foreground service and its rules, MiningRules.kt),
+ │                   MinerPlugin.kt (the phone's facts, start and stop of the service, the explorer link)
+ └─ Rust (src-tauri/src)
+      ├─ controller.rs  what the page sees (Snapshot), the settings, the core's life
+      ├─ adapter.rs     the one place that knows ltr-light-miner (its Config, Status and Found)
+      ├─ native.rs      the JNI functions the service calls (start, stop, pause, state, hash rate)
+      └─ settings.rs, device.rs   the saved settings and the limits of this phone
+```
+
+**The service.** Mining runs in a foreground service (`foregroundServiceType="specialUse"`: `dataSync` has a six-hour
+limit on Android 15, and an APK that is not in a store needs no store justification), with an ongoing notification that
+shows the state and the hash rate and carries a Stop action, so it goes on with the screen off. A partial wake lock is
+held only while the miner is starting, reading headers or hashing, and the phone does not hold it (10 minutes, renewed
+every 5 seconds; released at once when the phone holds the miner, when it is stopped, and when the core fails). A core
+that fails for good ends the service too: the page keeps the reason, mining is turned off, and one plain notification
+(not ongoing, so it can be swiped away) says so. The notification goes with the service, and each run of the service has a
+number, so an old service that ends late after a quick Stop then Start stops nothing of the new run. The service owns
+the miner: starting it is slow, so it happens on a thread of its own. Permissions: `INTERNET`, `FOREGROUND_SERVICE`,
+`FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `POST_NOTIFICATIONS` (asked once, when mining is first started; without it
+mining goes on and the page says the Stop button is hidden). No boot receiver, no `RECEIVE_BOOT_COMPLETED`.
+
+**A wrong clock.** The core compares the phone's clock with the peers' median and, from 100 minutes of difference, hashes
+nothing (blocks it found would be refused as too far in the future, or the chain's newest headers refused as too far
+behind). The page and the notification say "Waiting: the phone's clock is wrong", ahead or behind by about how much, and
+to turn on automatic date and time; the service holds no wake lock meanwhile (native state 6), and mining goes on by
+itself once the clock is right.
+
+**When it mines** (`MiningRules.kt`, unit-tested; priority in this order):
+
+| It waits | When |
+|---|---|
+| Hot | the thermal status is moderate or worse (Android 10 and newer), or the battery is at 40.0 C or more; it goes on when both have cooled (below 38.0 C) |
+| Battery saver | the phone's power-saving mode is on |
+| Not charging | "Mine only while charging" is on (the default) and the phone is not charging |
+
+It resumes by itself when the reason is gone. Threads: 1 up to the phone's fast cores (those whose maximum frequency is at
+least 65 % of the fastest; half the cores if the phone does not say), 2 by default. **Fast mode** (the 2 GiB dataset,
+several times the hash rate) is offered only on a phone with at least 7 GiB of memory (what a phone sold as 8 GB
+reports) and is off by default; the light mode needs 256 MiB. Nothing starts by itself after a reboot or an update: the
+service is not sticky, and if the user left mining on, it goes on when the app is next opened (the one automatic resume).
+Stop (the page's or the notification's) turns it off until the user starts it again. **Closing the app from the recent
+apps list stops mining** (Tauri ends the process when its window is closed, and the app ends the miner with it, leaving
+mining "on" so the next open continues): the Settings text says so in the 13 languages ("Mining stops when you close the
+app from the recent apps list; open it again to continue."). Keeping the miner alive without the window (`prevent_exit`
+while mining) is not done: it cannot be checked on an emulator here, and a half-working version would be worse than the
+plain rule.
+
+**The screen** is one page and Settings. The page shows the state (and why it waits), the phone's hash rate, the
+network's, the expected time to a block (the network finds one a minute: expected time = 60 s over the phone's share,
+said as "about N minutes, hours or days"), the blocks found with a link to the explorer (`explorer.lataris.com/block/<hash>`,
+`testnet-explorer.lataris.com` on the testnet; the app's own command checks the hash and the Kotlin side opens only those
+two addresses), while the next block is within the launch period "Blocks up to 4,320 pay no reward. Rewards start at
+block 4,321, in about ...", always that a reward can be spent 1,000 blocks after its block (100 on the testnet), and
+an honest line that a phone rarely finds a block when the network is large. Settings: the payout address (checked by the
+core when it starts, and at once by the app), the network (Main, or Testnet), threads, charging only, fast mode and the
+language. There is no QR scanner (it needs the camera permission, which the miner does without).
+
+**Limits.** A phone hashes tens of hashes a second per thread in light mode: on a network of any size it will rarely, if
+ever, find a block, and the page says so. Heat and battery wear are the user's to weigh; the defaults (charging only, two
+threads, a stop at 40 C) are the cautious ones. The notification's words follow the phone's language; the page's follow its
+own choice (Settings), and both come from the same catalogues (`apps/miner/src/i18n`, `android.test.ts` keeps the
+`res/values-*/strings.xml` in step). The rules for charging and heat are exercised on the emulator by the smoke test (`dumpsys battery`) once it has run (it has not yet), and not yet on a phone.
+
+**Checks.** `apps/miner/scripts/icons_test.sh` (the launcher icon is the mark on the key-tag red tile of the miner tone,
+`brand/tools/make_marks.py`, so that a phone with both apps shows two different icons; `brand/tools/export.sh --android`
+writes both apps' icons), the host tests of `src-tauri`, the JUnit tests of the service's rules, `vitest` for the page
+and the 13 catalogues, `scripts/check-apk.sh` on its APKs, and `apps/miner/scripts/smoke.mjs`, the emulator test: a
+regtest node, the smoke build (`build-apk.sh --smoke 10.0.2.2:38701`, the same test-only Cargo feature `smoke` and the same
+marker `LATARIS-SMOKE-OVERRIDE` as the wallet's; never in the release UI), and the page driven through the payout address,
+Start on the battery (the first Start asks for the notification, the test taps "Allow" on the system dialog, and the page
+must not call notifications off afterwards; the service waits for the charger and holds no wake lock), Stop, then Start on
+the charger, which must mine (a pause of the earlier run must not stick); then the foreground service, wake lock and
+notification, the blocks the node accepted paying that address, the rules for charging and heat (`dumpsys battery`), a
+quick Stop then Start that must go on mining after the old service has ended, Stop, and no start by itself after a kill.
+**It has not run yet**: the first run is `rehearsal.yml` by hand with `only` set to `miner-smoke` (Actions, "rehearsal",
+Run workflow), which skips the other jobs; it is also part of the full rehearsal. `check.yml`'s `android` job builds
+both apps (clippy, tests, the APKs debug-signed, the JUnit tests); `rehearsal.yml`'s `miner-smoke` job runs the emulator
+test beside the wallet's (weekly, on `v*` tags, by hand; by hand it can run alone, see above). `release-android.yml` builds the miner's unsigned APKs after the
+wallet's in the same build job, and the sign and check jobs treat the four APKs alike; the file names are
+`lataris-miner-VERSION-arm64.apk` and `lataris-miner-VERSION-x86_64.apk`, and `SHA256SUMS.android` lists all four
+([RELEASE.md](RELEASE.md), "Android"). `apps/mobile/scripts/sign-release.sh` signs the miner's unsigned APKs with the
+wallet's when they are in the directory.
+
 ## Open points
 
 - **Release key**: until the owner makes it and adds the four secrets ("Release signing"), the release workflow refuses to build and only debug-signed test builds exist (`--debug-sign`). Google Play needs an `.aab` and an account.
@@ -455,8 +558,8 @@ and `-x86_64.apk`; a third job runs `check-apk.sh` in release mode on the signed
   (block mode, [LIGHT.md](LIGHT.md)): about 175 kB on main today, but 1.44 GB for each day of 1 MB blocks. After a
   restart of the app the scan normally starts at the wallet's next height, so only the blocks since its last sync are
   read again; while a swap is open (or a swap restore is pending) the swap's index reads again from ten blocks below
-  the wallet's birth, and the scan then reads from there once; and a start can also read from the first block, when
-  the wallet gives no starting height before the scan decides its first height. Creating a wallet never waits for the network: its birth height is the light client's last scanned height
+  the wallet's birth, and the scan then reads from there once; and a start reads from the first block only when the
+  scan has already gone past the wallet's next height before the wallet gives it. Creating a wallet never waits for the network: its birth height is the light client's last scanned height
   that filters in two networks or the scan checkpoint back (in block mode on main at most block 640), or 0 while
   nothing is scanned yet, which only makes the wallet scan more. With one node reachable the app trusts that node for
   everything above block 640, a heavier chain forking below it makes the wallet roll back to the fork, and the app

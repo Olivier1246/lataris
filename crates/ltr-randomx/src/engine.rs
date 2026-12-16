@@ -136,6 +136,13 @@ impl RandomxEngine {
         slots.into_iter().map(|(_, k)| k).collect()
     }
 
+    /// The cache of `key`, built if need be under the rules a hash under `key` follows (a key the chain has not
+    /// pinned waits its turn: [`PowError::Busy`]), for a miner in the same process to hash with: one cache serves
+    /// both. The engine may drop it from its slots later; the caller's `Arc` keeps it alive while it hashes.
+    pub fn cache(&self, key: &BlockHash) -> Result<Arc<Cache>, PowError> {
+        self.cache_for(key)
+    }
+
     fn held(&self, key: &BlockHash) -> Option<Arc<Cache>> {
         let mut st = self.lock();
         let slot = st.slots.iter_mut().find(|s| s.key == *key)?;

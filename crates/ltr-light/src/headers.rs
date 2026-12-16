@@ -48,6 +48,24 @@ pub struct Tip {
     pub time: u64,
 }
 
+/// What a block on top of the active tip must carry: what [`HeaderChain::connect`] demands of the
+/// tip's child, from the same walk that checks every header. A miner's work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextBlock {
+    /// Its height.
+    pub height: u32,
+    /// Its parent: the active tip.
+    pub prev_hash: BlockHash,
+    /// The `bits` it must have ([DIFF-1]).
+    pub bits: u32,
+    /// The median time past of its parent: its time must be later ([BLK-7]).
+    pub parent_mtp: u64,
+    /// Its RandomX key ([POW-2]).
+    pub seed: BlockHash,
+    /// The next epoch's key, once its block is on the active chain.
+    pub next_seed: Option<BlockHash>,
+}
+
 /// What [`HeaderChain::connect`] did with a batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Connected {
@@ -131,6 +149,19 @@ impl Walker {
         }
     }
 
+    /// What the header after this one must meet: the context [`check_header_contextual`] checks it in (its
+    /// height, `bits` and the median time past before it), and its key ([POW-2]) if the walk knows it.
+    fn child(&self, params: &Params) -> Option<(HeaderContext, Option<BlockHash>)> {
+        let height = self.height.checked_add(1)?;
+        let times: Vec<u64> = self.times.iter().copied().collect();
+        let ctx = HeaderContext {
+            height,
+            expected_bits: next_bits(params, self.height, self.time, self.anchor(params)),
+            parent_mtp: median_time_past(&times),
+        };
+        Some((ctx, self.seeds.key_for(height)))
+    }
+
     /// Check `h` as the next header (everything but RandomX, which [`crate::powcheck`] decides) and move to it.
     /// Returns its height and key ([POW-2]).
     fn step(
@@ -143,13 +174,8 @@ impl Walker {
             return Err(HeaderError::NotAChain);
         }
         check_bits(h, params).map_err(HeaderError::Invalid)?;
-        let times: Vec<u64> = self.times.iter().copied().collect();
-        let height = self.height.checked_add(1).ok_or(HeaderError::NotAChain)?;
-        let ctx = HeaderContext {
-            height,
-            expected_bits: next_bits(params, self.height, self.time, self.anchor(params)),
-            parent_mtp: median_time_past(&times),
-        };
+        let (ctx, key) = self.child(params).ok_or(HeaderError::NotAChain)?;
+        let height = ctx.height;
         check_header_contextual(h, &ctx, now).map_err(|e| {
             if e.is_permanent() {
                 HeaderError::Invalid(e)
@@ -157,7 +183,7 @@ impl Walker {
                 HeaderError::TooNew(e)
             }
         })?;
-        let key = self.seeds.key_for(height).ok_or(HeaderError::NotAChain)?;
+        let key = key.ok_or(HeaderError::NotAChain)?;
         // Every chain passes through the release's checkpoint.
         if let Some(cp) = params.light_checkpoint
             && height == cp.height
@@ -470,6 +496,28 @@ impl HeaderChain {
             times,
             work,
             seeds: SeedTracker::resume(self.params, height, latest, previous),
+        })
+    }
+
+    /// What a block on top of the active tip must carry ([`NextBlock`]): what [`HeaderChain::connect`] would
+    /// demand of the tip's child, from the same walk.
+    pub fn next_block(&mut self) -> Result<NextBlock, HeaderError> {
+        let tip = self.tip;
+        let (ctx, key) = self
+            .walker_at(tip.height)?
+            .child(self.params)
+            .ok_or(HeaderError::NotAChain)?;
+        let next_seed = match self.params.next_seed_height(tip.height) {
+            Some(h) => self.hash_at(h)?,
+            None => None,
+        };
+        Ok(NextBlock {
+            height: ctx.height,
+            prev_hash: tip.hash,
+            bits: ctx.expected_bits,
+            parent_mtp: ctx.parent_mtp,
+            seed: key.ok_or(HeaderError::NotAChain)?,
+            next_seed,
         })
     }
 
@@ -989,5 +1037,124 @@ mod tests {
         let loc = c.locator().unwrap();
         assert_eq!(loc[0].0, a[29].hash());
         assert_eq!(loc.last().unwrap().0, params().genesis_hash);
+    }
+
+    #[test]
+    fn next_block_is_what_connect_demands_of_the_tip_s_child_across_a_key_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = open(dir.path());
+        let p = params();
+        let payee = TestKey::new(3).lock();
+        let mut held = vec![genesis()];
+        for i in 0..80u32 {
+            let nb = c.next_block().unwrap();
+            let tip = c.tip();
+            let parent = *held.last().unwrap();
+            assert_eq!((nb.height, nb.prev_hash), (tip.height + 1, tip.hash));
+            assert_eq!(nb.bits, p.pow_limit_bits, "regtest does not retarget");
+            let times: Vec<u64> = held.iter().map(|h| h.time).collect();
+            assert_eq!(nb.parent_mtp, median_time_past(&times));
+            // [POW-2]: the id at the seed height; regtest's key changes at 73 (epoch 64, lag 8),
+            // and the next key is known from block 64 to block 71.
+            let seed_at = p.seed_height(nb.height) as usize;
+            assert_eq!(nb.seed, held[seed_at].hash(), "height {}", nb.height);
+            let next = p
+                .next_seed_height(tip.height)
+                .map(|h| held[h as usize].hash());
+            assert_eq!(nb.next_seed, next, "height {}", nb.height);
+            if nb.height == 73 {
+                assert_ne!(nb.seed, p.genesis_hash);
+            }
+            if nb.height == 66 {
+                assert!(nb.next_seed.is_some());
+            }
+            // Its time: the earliest it allows on every other block, so the median matters.
+            let time = if i % 2 == 0 {
+                nb.parent_mtp + 1
+            } else {
+                parent.time + 600
+            };
+            let early = build_block(
+                p,
+                &parent,
+                nb.height,
+                nb.parent_mtp,
+                &payee,
+                Amount::ZERO,
+                vec![],
+            );
+            assert!(matches!(
+                c.connect(&[early.header], &mut Branch::default(), &[], NOW),
+                Err(HeaderError::Invalid(ConsensusError::TimeTooOld { .. }))
+            ));
+            let child = build_block(p, &parent, nb.height, time, &payee, Amount::ZERO, vec![]);
+            assert_eq!(child.header.bits, nb.bits);
+            assert_eq!(
+                c.connect(&[child.header], &mut Branch::default(), &[], NOW)
+                    .unwrap(),
+                Connected::Extended {
+                    from: nb.height,
+                    to: nb.height
+                }
+            );
+            held.push(child.header);
+        }
+    }
+
+    #[test]
+    fn next_block_bits_follow_asert_from_block_1_on_the_testnet() {
+        // [DIFF-1] where it retargets: the testnet (30 s blocks, 1,800 s half-life), anchored at
+        // block 1. Each header carries the bits `next_block` gives, checked against the formula
+        // with the anchor taken by hand, and the chain takes it.
+        let net = Network::Devnet;
+        let p = ltr_consensus::params(net);
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = HeaderChain::open(dir.path(), net).unwrap();
+        let payee = TestKey::new(4).lock();
+        let start = ltr_consensus::params::TEST_GENESIS_TIME + 1_000;
+        let now = start + 1_000_000;
+        let gaps = [10u64, 90, 31, 7, 200, 45, 30, 1, 120, 60];
+        let mut parent = p.genesis.header;
+        let mut anchor_time = 0;
+        let mut seen = HashSet::new();
+        for i in 0..30usize {
+            let nb = c.next_block().unwrap();
+            let want = if nb.height == 1 {
+                p.genesis.header.bits
+            } else {
+                next_bits(
+                    p,
+                    nb.height - 1,
+                    parent.time,
+                    Anchor {
+                        time: anchor_time,
+                        bits: p.genesis.header.bits,
+                    },
+                )
+            };
+            assert_eq!(nb.bits, want, "height {}", nb.height);
+            seen.insert(nb.bits);
+            let time = if i == 0 {
+                start
+            } else {
+                parent.time + gaps[i % gaps.len()]
+            };
+            let mut b = build_block(p, &parent, nb.height, time, &payee, Amount::ZERO, vec![]);
+            b.header.bits = nb.bits;
+            mine(&mut b);
+            assert_eq!(
+                c.connect(&[b.header], &mut Branch::default(), &[], now)
+                    .unwrap(),
+                Connected::Extended {
+                    from: nb.height,
+                    to: nb.height
+                }
+            );
+            if nb.height == 1 {
+                anchor_time = time;
+            }
+            parent = b.header;
+        }
+        assert!(seen.len() >= 3, "the difficulty moved: {seen:?}");
     }
 }

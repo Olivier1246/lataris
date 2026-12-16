@@ -203,6 +203,27 @@ class Services(Base):
         self.assertLess(time.monotonic() - start, 1.2, "the probe waited past its timeout")
         self.assertEqual((e["status"], e["message"], e["latency_ms"]), ("down", "no answer within 0.3 s", None))
 
+    def test_a_hung_check_is_down_and_the_round_ends_in_time(self):
+        # A check stuck where no socket timeout reaches (a name lookup): the round reports it down after its
+        # timeout and the grace, keeps the other targets' answers, and keeps the config's order.
+        self.stub.routes[("GET", "/stats")] = (200, {"job": {"height": 3}, "workers": {"connected": 1}}, 0)
+        release = threading.Event()
+        hung = dict(probe.CHECKS)
+        hung["http"] = lambda t: (release.wait(30), ("up", "", None, 0.0))[1]
+        saved, probe.CHECKS = probe.CHECKS, hung
+        try:
+            start = time.monotonic()
+            services = probe.probe_all([
+                {"name": "Hung", "kind": "http", "url": "https://hung.invalid/", "timeout": 0.2},
+                {"name": "Pool", "kind": "pool", "url": self.stub.url, "timeout": 2},
+            ], grace=0.3)
+            self.assertLess(time.monotonic() - start, 2.0, "the round waited for the hung check")
+        finally:
+            probe.CHECKS = saved
+            release.set()
+        self.assertEqual([(s["name"], s["status"]) for s in services], [("Hung", "down"), ("Pool", "up")])
+        self.assertEqual(services[0]["message"], "no answer within 0.5 s")
+
     def test_nothing_listening_is_down(self):
         s = socket.socket()
         s.bind(("127.0.0.1", 0))

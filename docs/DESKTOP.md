@@ -251,8 +251,8 @@ yet, and the desktop app has not been run on either system.
 - **What compiles.** macOS: CI builds the Rust workspace and runs its tests there; cross-compiled from Linux,
   everything passes `cargo check` for `aarch64-apple-darwin` except `ltr-walletd`, whose `ring` dependency
   needs the macOS SDK. Windows: the node, the wallet service, the wallet CLI and the desktop app build for
-  the MinGW target (`x86_64-pc-windows-gnu`); `ltr-explorer`, `ltr-faucet`, `ltr-pool` and `ltr-miner` stay
-  Unix-only (they use Unix signals).
+  the MinGW target (`x86_64-pc-windows-gnu`); `ltr-explorer`, `ltr-faucet` and `ltr-pool` stay
+  Unix-only (they use Unix signals); `ltr-miner` builds for it too and is released as a file of its own.
 - **Installers** come from `.github/workflows/release-desktop.yml`, on macOS and Windows runners (on `v*`
   tags and by hand). The Windows installer is an NSIS one (installing for the current user, no
   administrator rights, no MSI); the macOS files are `Lataris_<version>_aarch64.dmg` and `.app.zip`
@@ -301,7 +301,7 @@ restarts both programs.
 | How the app runs | node and wallet on this computer | or wallet here with the node on another computer (`"mode": "remote"`, with `"remote"`), or offline signer (`"mode": "cold"`); see "Modes". A `settings.json` from before the modes is read as the default |
 | Watch-only wallet | off | `"watch_only": true`: the wallet lives in `<dir>/<network>/watch-only/` (see "Modes"); not with the offline signer |
 | Network | main | main is the first choice, Testnet the second; regtest is under **Developer**, a disclosure below them (open when regtest is the saved choice). A saved choice wins, so a Testnet install stays on Testnet |
-| Data directory | `%LOCALAPPDATA%\Lataris Desktop` (Windows), `~/Library/Application Support/Lataris Desktop` (macOS), `~/.lataris-desktop` (Linux) | the node uses `<dir>/<network>/`, the wallet `<dir>/<network>/wallet/`; created with mode 0700 when new (on Windows, an owner-only ACL). An existing directory must be private (see "Another local user" below) |
+| Data directory | `%LOCALAPPDATA%\Lataris Desktop` (Windows), `~/Library/Application Support/Lataris Desktop` (macOS), `~/.lataris-desktop` (Linux) | the node uses `<dir>/<network>/`, the wallet `<dir>/<network>/wallet/`; created with mode 0700 when new (on Windows, an owner-only ACL). An existing directory must be private (see "Another local user" below). The screen shows it as a plain line ("The app keeps its data in …") with the real node and wallet folders under it, a **Change…** button (the system's folder dialog) and, once changed, **Use the default folder**; a path can also be typed behind **Type a path instead**. See "Data folder and logs" |
 | Peers | none | up to 8 addresses, `ip` or `ip:port`, each passed as `--addnode` |
 | Storage | full node | or pruned: `--prune <MiB>`, at least 3,072 MiB on Testnet (1 on regtest); the newest 2,880 blocks are always kept |
 
@@ -580,12 +580,46 @@ changes the node's command line, "Accept incoming connections", is in `settings.
 
 ### Data folder and logs
 A first run proposes `%LOCALAPPDATA%\Lataris Desktop` on Windows, `~/Library/Application Support/Lataris
-Desktop` on macOS and `~/.lataris-desktop` on Linux (`config::default_datadir`). A saved `settings.json`
-keeps the folder it names. The log is also written to `<default data folder>/logs/`: `lataris-desktop.log`,
+Desktop` on macOS and `~/.lataris-desktop` on Linux (`config::default_datadir`), and most people never change it:
+the setup screen shows it as a line, "The app keeps its data in <folder>", with the folders the node and the
+wallet will really use under it (`<folder>\main` and `<folder>\main\wallet` on Windows). **Change…** opens the
+system's folder dialog (whatever is picked goes into a folder named `Lataris` under it, unless it is already named
+`Lataris`: `D:\` becomes `D:\Lataris`, `Documents` becomes `Documents\Lataris`); **Use the default folder** goes
+back; **Type a path instead** opens the text field. A saved `settings.json` keeps the folder it names.
+
+On Windows the app gives the data folder an owner-only ACL, which covers everything under it, so it takes over only a
+folder that is its own: one it made (it writes `.lataris-datadir` in it), an empty one, or one that already holds
+`lataris.toml`, a network's folder, or its own `logs` folder (only `lataris-desktop*.log` files in it; the app opens
+its log there at every launch, so a fresh install's default folder holds nothing else before setup, and the app marks
+it when it makes it). Everything else the app keeps before setup (settings, preferences, the update store) is in its
+config folder, not in the data folder. A typed path, or `~`, that names a folder with other files in it (Documents, the
+user profile) is refused with "<folder> already holds other files…" and nothing in it is changed; the person picks an
+empty or new folder in Settings.
+
+*What a typed folder may be* (the screen and the app check the same rules, `pathProblem` in `model.ts` and
+`path_problem` in `config.rs`, so a hand-edited `settings.json` gets no further than the screen):
+- Windows: a full path with a drive, `C:\Users\you\Lataris` or `C:/Users/you/Lataris`; a network path,
+  `\\server\share\Lataris`; or the home folder, `~`, `~\...`, `~/...` (the user's profile folder).
+  A bare drive (`C:\`) or share (`\\server\share`), a relative path (`Lataris`, `.\Lataris`, `C:Lataris`, `\Lataris`)
+  and any `..` step, with either separator, are refused. The message gives an example: "Enter a full path, such
+  as C:\Users\you\Lataris." Device paths (`\\?\...`, `\\.\...`) are refused with their own message, since they
+  skip the system's name rules. So is a name Windows does not allow, naming it: one that ends with a dot or a space, a
+  reserved name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`, with or without an extension) or one
+  with `:` (outside the drive letter), `<`, `>`, `"`, `|`, `?` or `*` in it. None of these is a rule on macOS or Linux.
+- macOS and Linux: a path starting with `/`, or `~`, `~/...`; `/` itself, relative paths and `..` are refused. A
+  backslash is an ordinary character in a file name there.
+
+The log is also written to `<default data folder>/logs/`: `lataris-desktop.log`,
 then `.1.log` to `.4.log`, newest first, each at most 2 MiB (`applog.rs`; at most about 10 MiB in all, mode
 0600 on Unix). Every line of the in-memory log (the app's, the node's, the wallet service's, the miner's) goes
 there as `2026-12-11T10:20:30.123Z node text`. The log view shows the lines of earlier runs from these files
 first, then this run's.
+
+*Programs run by hand on Windows* (the Windows program zip, `WINDOWS.txt` in it): `latarisd.exe`,
+`lataris-cli.exe`, `ltr-walletd.exe`, `ltr-wallet-cli.exe` and `ltr-miner.exe` all default to
+`%LOCALAPPDATA%\Lataris` (not the app's `Lataris Desktop`, so the two never share a node's files or ports), and find
+the node's cookie in `<folder>\main\.cookie` by themselves; `--datadir` (or `LTR_DATADIR`) gives the same other
+folder to all of them.
 
 ### Tray, background, start at login
 A tray icon (Tauri's own, with the menu Show Lataris, Open the wallet, Quit) exists wherever the system has a
@@ -694,13 +728,47 @@ can connect to the P2P port (Testnet 47473, regtest 47573); the screen lists the
 TCP port to this computer). Without it the node only connects out.
 
 ### Mining
-On main and on Testnet, when the bundled `ltr-miner` is in the app's `bin` directory, the dashboard offers a card that
-runs it against the app's own node, paying a receive address of this wallet: CPU only, 25 % of the cores by
-default (a preference: 25, 50, 75 or 100 %, at least one thread), paused while the computer runs on battery
-(Linux `/sys/class/power_supply`, macOS `pmset`; Windows does not say, so it is not paused). It starts only
-when asked, never again by itself after a restart, stops with the node and with the app, and is never offered
-on regtest (which mines on demand). The same rules hold on both networks. It is hidden on Windows unless the build has the `windows-miner` Cargo feature
-(set once the miner is code-signed).
+On main and on Testnet, when `ltr-miner` is in the app's `bin` directory, the dashboard offers a card that runs it
+against the app's own node, paying a receive address of this wallet: CPU only, 25 % of the cores by default (a
+preference: 25, 50, 75 or 100 %, at least one thread), paused while the computer runs on battery (Linux
+`/sys/class/power_supply`, macOS `pmset`; Windows does not say, so it is not paused). It starts only when asked,
+never again by itself after a restart, stops with the node and with the app, and is never offered on regtest (which
+mines on demand). The same rules hold on both networks.
+
+**What the card shows** while it mines:
+- the state and the thread count, and the chain height of the node;
+- *Your hash rate*, read from the miner's own report (`progress hashrate=...`, every 30 seconds);
+- *Network hash rate*, by the explorer's formula over the node's recent headers (the work between the tip and the
+  header 120 blocks below it, never below block 1, divided by the time between them); it is left out until the node
+  has caught up with a peer, and while the headers are not known;
+- *Expected time to a block*: the work one block takes on average at the network's hash rate, divided by your hash
+  rate, as "about N minutes/hours/days". It is an average: a block can come much sooner or much later;
+- *Blocks you found in this session* (the last 20, from the miner's `block accepted height=N hash=H` lines), each
+  with a link to `/block/<hash>` of the network's explorer (`https://explorer.lataris.com`, on Testnet
+  `https://testnet-explorer.lataris.com`). A `block not accepted` line is not listed;
+- the launch period: while the next block's height is at most the last free height, "Blocks up to 4,320 pay no
+  reward. Rewards start at block 4,321, in about <time>.", the time from the blocks left and the network's block
+  time (Main only: Testnet has no launch period; the numbers come from the consensus parameters of the network);
+- always, that a block's reward can be spent 1,000 blocks after the block (100 on Testnet).
+
+Whatever is not known is not shown. The figures are the node's and the miner's own; nothing is sent anywhere.
+
+**Windows.** The installer carries no miner: antivirus programs may flag any CPU miner, and a miner of a program
+that is not code-signed is quarantined often enough to break an installation. The miner is a release file of its own,
+`lataris-miner-<version>-x86_64-pc-windows-gnu.zip` (`ltr-miner.exe` and a README; `docs/RELEASE.md`, "Windows").
+The app is built (`apps/desktop/scripts/bundle-windows.sh --miner-zip`, `windows-miner` Cargo feature) with the
+SHA-256 of that `ltr-miner.exe` (`LATARIS_WINDOWS_MINER_SHA256`, read when the app is compiled). When mining is
+asked and `bin\ltr-miner.exe` is not there, the card says so and offers **Choose ltr-miner.exe** (a file dialog)
+and a link to the release's download. The app reads the chosen file once, takes it only if its SHA-256 is the built-in
+one (any other file is refused, with a note, and nothing is copied), writes it next to the other programs
+(`bin\ltr-miner.exe`, as a temporary file first and then renamed, so a half-copied file never sits there) and then
+mines as on the other systems. Before every start the copy is hashed again; a copy that is not the accepted file is not
+started. If Windows has removed the copy or refuses to start it (error 225 "virus", 226, or 1260 "blocked by
+policy"), the card says that antivirus software removed or blocked the miner, how to allow it (Windows Security,
+Virus & threat protection, Protection history, allow `ltr-miner.exe`), and offers to choose the file again. A build
+made without the SHA-256 (not by the release scripts) says the miner is not available in it. The Windows smoke test
+(`apps/desktop/scripts/smoke.mjs --miner-zip`, CI's `windows-smoke`) gives the installed app the miner of the zip
+through this path, checks that a wrong file is refused, and mines a regtest block with the accepted copy.
 
 ### Faucet and explorer
 On Testnet only, "Get test coins" opens `https://faucet.lataris.com/?address=<a receive address of this

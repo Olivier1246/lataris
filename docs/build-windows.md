@@ -84,13 +84,17 @@ the pinned image, beside the Linux ones (`docs/RELEASE.md`, "Windows"):
 
 - `lataris-<version>-x86_64-pc-windows-gnu.zip`: `latarisd.exe`, `lataris-cli.exe`, `ltr-walletd.exe`,
   `ltr-wallet-cli.exe` and the web wallet, built for `x86_64-pc-windows-gnu` with MinGW-w64;
-- `Lataris_<version>_x64-setup.exe`: the desktop app's installer, made from that zip by
-  `apps/desktop/scripts/bundle-windows.sh` with Debian's NSIS.
+- `lataris-miner-<version>-x86_64-pc-windows-gnu.zip`: `ltr-miner.exe`, a README and the licences, built in the
+  same run; the person chooses its `ltr-miner.exe` in the desktop app's mining card (it is not in the zip above or
+  in the installer, because antivirus programs may flag any CPU miner);
+- `Lataris_<version>_x64-setup.exe`: the desktop app's installer, made from the first zip by
+  `apps/desktop/scripts/bundle-windows.sh` with Debian's NSIS, with `--miner-zip` the app is built to accept
+  exactly the miner of the second zip (its SHA-256).
 
 Every program imports only Windows' own DLLs (the app also `WebView2Loader.dll`, which the installer puts
 beside it) and carries no link time stamp; the build checks both, and checks every file the installer
-installs. Two builds of one commit give the same bytes (`scripts/repro_release.sh`). The miner is not in
-the Windows release until the Windows files are code-signed.
+installs. Two builds of one commit give the same bytes (`scripts/repro_release.sh`). The miner is a file of its
+own, not in the program zip or the installer, until the Windows files are code-signed.
 
 On another Linux system with MinGW-w64 (`gcc-mingw-w64-x86-64-win32`, `g++-mingw-w64-x86-64-win32` for
 RandomX, `binutils-mingw-w64-x86-64`), NSIS,
@@ -104,5 +108,7 @@ pnpm install --frozen-lockfile && pnpm -r --filter "./packages/*" --if-present r
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
 release_build_windows "$PWD" target
 release_windows_zip "$PWD" target target/win-stage target/win-out 0.1.0 "$SOURCE_DATE_EPOCH"
-bash apps/desktop/scripts/bundle-windows.sh --from-release target/win-out/lataris-0.1.0-x86_64-pc-windows-gnu.zip --out target/win-out
+release_windows_miner_zip "$PWD" target target/win-stage target/win-out 0.1.0 "$SOURCE_DATE_EPOCH"
+bash apps/desktop/scripts/bundle-windows.sh --from-release target/win-out/lataris-0.1.0-x86_64-pc-windows-gnu.zip \
+  --miner-zip target/win-out/lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip --out target/win-out
 ```

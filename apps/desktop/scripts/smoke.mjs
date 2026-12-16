@@ -2,15 +2,21 @@
 // Smoke test of the packaged desktop app on Windows and macOS (.github/workflows/check.yml, jobs
 // windows-smoke and macos-smoke; scripts/desktop_smoke.sh does the same for the Linux installers):
 //
-//   node apps/desktop/scripts/smoke.mjs --installer Lataris_<v>_x64-setup.exe [--out DIR]   (Windows)
+//   node apps/desktop/scripts/smoke.mjs --installer Lataris_<v>_x64-setup.exe [--miner-zip ZIP] [--out DIR]   (Windows)
 //   node apps/desktop/scripts/smoke.mjs --app path/to/Lataris.app [--out DIR]               (macOS)
 //
 // 1. Windows: the installer runs silently (/S), per user: the app in %LOCALAPPDATA%\Programs\Lataris
 //    with WebView2Loader.dll beside it, the programs in bin\ (no miner), an uninstall entry under HKCU only,
 //    lataris: links registered to it under HKCU\Software\Classes. macOS: the .app's Info.plist declares
 //    lataris: links and its bin/ holds the CPU miner.
-// 2. A regtest settings.json in the app's config folder (so the first-run screen is skipped), then the app
-//    starts: on Windows the installed lataris-desktop.exe, with WebView2's remote debugging port open
+// 2. macOS: a regtest settings.json in the app's config folder (so the first-run screen is skipped), then
+//    the .app starts through `open`. Windows: no settings file at all, so the app opens on its first-run screen,
+//    and the test goes through it as a person does (over CDP): the data folder line shows the default,
+//    %LOCALAPPDATA%\Lataris Desktop, with the node and wallet folders under it as the hint spells them; Regtest
+//    is chosen under "Developer" and Start pressed, and the node must come up in that default folder. The app
+//    is closed, its settings and that folder removed, and it starts again on the first-run screen: now a path
+//    is typed behind "Type a path instead" (a C:\... style path in the test's folder), Start is pressed, and
+//    the rest of the test runs against that folder. The app starts: on Windows the installed lataris-desktop.exe, with WebView2's remote debugging port open
 //    (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, and the machine policy key of the same name: WebView2 ignores
 //    every WEBVIEW2_* variable when the app runs elevated, as it does on a GitHub runner, and honours HKLM);
 //    on macOS the .app through `open`, as a user opens it.
@@ -23,6 +29,14 @@
 // 6. The app is closed as a user closes it (Windows: WM_CLOSE to its main window, which is what the close
 //    button sends; macOS: Quit), and the app, latarisd and ltr-walletd are gone within a minute. When they
 //    are not, the log prints the process tree, the app's windows and the app's own log.
+// 5b. Windows, with --miner-zip (lataris-miner-<v>-x86_64-pc-windows-gnu.zip, which the installer's build
+//    took the SHA-256 of): the app is given the miner as a person gives it, through the same path as the
+//    mining card's "Choose ltr-miner.exe" (the accept_miner command, which the file dialog's answer also
+//    goes through). A file that is not that miner (the installed ltr-wallet-cli.exe) is refused and nothing
+//    is copied; the miner of the zip is accepted and copied into bin\ byte for byte (its SHA-256 equals the
+//    zip's). Then that copy mines on regtest to the wallet's address until the node has one more block.
+//    (The card itself does not offer mining on regtest.) Without the option the installation still has no
+//    miner in bin\.
 // 7. Windows: the uninstaller runs silently and leaves neither the files, the uninstall entry nor the lataris:
 //    link handler.
 //
@@ -30,6 +44,7 @@
 // @playwright/test, `pnpm install --frozen-lockfile` first); no browser is downloaded.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -52,13 +67,18 @@ const opt = (name) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const installer = opt("--installer");
+const minerZip = opt("--miner-zip");
 const appBundle = opt("--app");
 const out = path.resolve(opt("--out") ?? path.join(os.tmpdir(), "lataris-smoke"));
 if (Boolean(installer) === Boolean(appBundle)) {
-  console.error("usage: smoke.mjs --installer <setup.exe> | --app <Lataris.app> [--out DIR]");
+  console.error("usage: smoke.mjs --installer <setup.exe> [--miner-zip <zip>] | --app <Lataris.app> [--out DIR]");
   process.exit(2);
 }
 const windows = Boolean(installer);
+if (minerZip && !windows) {
+  console.error("smoke.mjs: --miner-zip is for --installer (Windows)");
+  process.exit(2);
+}
 if (windows !== (process.platform === "win32") || (!windows && process.platform !== "darwin")) {
   console.error("smoke.mjs: --installer runs on Windows, --app on macOS");
   process.exit(2);
@@ -84,6 +104,13 @@ async function waitFor(what, ms, probe) {
     await sleep(500);
   }
   throw new Error(`timed out after ${ms / 1000}s waiting for ${what}${last ? `: ${last.message ?? last}` : ""}`);
+}
+
+// This test replaces the app's settings and data folder (and, on Windows, the installed app itself): on a
+// person's own machine that would delete their real wallet folder. It runs on CI's throwaway machines only.
+if (!process.env.CI) {
+  console.error("smoke.mjs: refusing to run outside CI: it deletes the app's settings.json and its default data folder (the wallet is in it). Set CI=1 on a machine you can wipe.");
+  process.exit(2);
 }
 
 fs.rmSync(out, { recursive: true, force: true });
@@ -235,7 +262,166 @@ const json = (text) => {
 };
 const addressOf = (v) => (typeof v === "string" ? v : (v.address ?? v.addr));
 
+const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+/**
+ * 5b: the miner of the zip goes through the app's accept path, then mines on regtest. `pages` lists the
+ * app's WebView2 pages over CDP, `address` is where the block's reward goes.
+ */
+async function minerStep(pages, address) {
+  const unpack = path.join(out, "miner-zip");
+  fs.mkdirSync(unpack, { recursive: true });
+  const r = spawnSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${path.resolve(minerZip)}' -DestinationPath '${unpack}' -Force`], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`the miner zip could not be unpacked: ${r.stderr || r.stdout}`);
+  const found = fs.readdirSync(unpack, { recursive: true }).filter((f) => path.basename(String(f)) === "ltr-miner.exe");
+  if (found.length !== 1) throw new Error(`the miner zip holds ${found.length} ltr-miner.exe files`);
+  const downloaded = path.join(unpack, String(found[0]));
+  const want = sha256(downloaded);
+  const installed = path.join(binDir, "ltr-miner.exe");
+  if (fs.existsSync(installed)) throw new Error("ltr-miner.exe is in the installation before it was chosen");
+
+  // The app's own window (the wallet's is another window, and the app's commands answer only the main one).
+  const main = await waitFor("the app's main window", 60_000, () => pages().find((p) => /^https?:\/\/tauri\.localhost|^tauri:/.test(p.url())));
+  const choose = (file) => main.evaluate((f) => window.__TAURI_INTERNALS__.invoke("accept_miner", { path: f }), file);
+
+  const wrong = await choose(path.join(binDir, "ltr-wallet-cli.exe"));
+  if (wrong === "wrong_file" && !fs.existsSync(installed)) pass("a file that is not the miner is refused (wrong_file) and nothing is copied");
+  else fail(`a wrong file: the app answered ${JSON.stringify(wrong)}, ltr-miner.exe ${fs.existsSync(installed) ? "was copied" : "was not copied"}`);
+
+  const accepted = await choose(downloaded);
+  if (accepted === "ready" && fs.existsSync(installed) && sha256(installed) === want)
+    pass(`the miner of the zip is accepted and copied to ${installed} (SHA-256 ${want})`);
+  else throw new Error(`the miner of the zip: the app answered ${JSON.stringify(accepted)}; copy ${fs.existsSync(installed) ? sha256(installed) : "missing"}, zip ${want}`);
+  if (fs.existsSync(`${installed}.part`)) fail("a .part file is left beside the copied miner");
+
+  // Mine on regtest with the accepted copy: the node's cookie is in the data folder. Bounded: 4 minutes.
+  const before = await rpc(NODE_PORT, nodeCookie, "getblockcount");
+  const minerLog = path.join(out, "miner.log");
+  const fd = fs.openSync(minerLog, "w");
+  const miner = spawn(installed, ["--network", "regtest", "--address", address, "--datadir", datadir, "--mode", "light", "--threads", "1", "--blocks", "1"], {
+    stdio: ["ignore", fd, fd],
+  });
+  const exitCode = await new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      spawnSync("taskkill", ["/PID", String(miner.pid), "/T", "/F"]);
+      resolve("timed out after 240 s");
+    }, 240_000);
+    miner.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+    miner.on("error", (e) => {
+      clearTimeout(timer);
+      resolve(`could not start: ${e.message}`);
+    });
+  });
+  fs.closeSync(fd);
+  const text = fs.existsSync(minerLog) ? fs.readFileSync(minerLog, "utf8") : "";
+  const after = await rpc(NODE_PORT, nodeCookie, "getblockcount");
+  if (exitCode === 0 && after > before && /accepted/i.test(text)) pass(`the accepted ltr-miner.exe mined a regtest block (height ${before} to ${after}): ${text.split(/\r?\n/).filter((l) => /accepted/i.test(l)).slice(-1)[0]?.trim()}`);
+  else {
+    console.log(`miner output:\n${text.split(/\r?\n/).slice(-30).join("\n")}`);
+    fail(`the accepted ltr-miner.exe did not mine a block: ${exitCode}, height ${before} to ${after}`);
+  }
+}
+
 let app = null;
+let appPid = 0;
+
+/** Windows: start the installed app with WebView2's debugging port open; `flags` is the app.log open mode. */
+function startWindowsApp(flags) {
+  const log = fs.openSync(path.join(out, "app.log"), flags);
+  return spawn(path.join(instdir, "lataris-desktop.exe"), [], {
+    stdio: ["ignore", log, log],
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` },
+  });
+}
+
+/** Windows: connect Playwright to the app's WebView2 and return its main window's page. */
+async function connectMainWindow() {
+  const { chromium } = createRequire(path.join(repo, "apps/wallet-web/package.json"))("@playwright/test");
+  const cdp = await waitFor("WebView2's debugging port", 120_000, async () => {
+    const { base, errors } = await findCdp(CDP_PORT);
+    if (!base) throw new Error(errors.join("; "));
+    return base;
+  });
+  const browser = await chromium.connectOverCDP(cdp);
+  const main = await waitFor("the app's main window", 60_000, () =>
+    browser.contexts().flatMap((c) => c.pages()).find((p) => /^https?:\/\/tauri\.localhost|^tauri:/.test(p.url())));
+  return { browser, main };
+}
+
+const readable = (text) => text.replace(/[\u200b\s]+/g, " ").trim();
+
+/**
+ * Windows, step 2: the first-run screen, twice. Leaves the app running, set up on regtest in `datadir`
+ * (a path typed behind "Type a path instead").
+ */
+async function setUpThroughTheScreen(configDir) {
+  const settingsFile = path.join(configDir, "settings.json");
+  const defaultDir = path.join(process.env.LOCALAPPDATA, "Lataris Desktop");
+  fs.rmSync(settingsFile, { force: true });
+  fs.rmSync(defaultDir, { recursive: true, force: true });
+
+  // A: the default folder, taken as it is.
+  app = startWindowsApp("w");
+  let pid = await waitFor("the app's process", 60_000, () => running("lataris-desktop")[0]?.[0]);
+  let { browser, main } = await connectMainWindow();
+  await main.getByRole("heading", { name: "Set up Lataris" }).waitFor({ timeout: 60_000 });
+  const line = readable(await main.locator("#datadir-line").textContent());
+  if (line.includes(defaultDir)) pass(`the setup screen says where the data goes, by default: ${line}`);
+  else fail(`the setup screen's data folder line is "${line}", not ${defaultDir}`);
+  await main.locator("summary", { hasText: "Developer" }).click();
+  await main.getByRole("radio", { name: /Regtest/ }).check();
+  const hint = readable(await main.locator("#datadir-hint").textContent());
+  const nodeFolder = path.join(defaultDir, "regtest");
+  if (hint.includes(nodeFolder) && hint.includes(path.join(nodeFolder, "wallet"))) pass(`the hint spells the real node and wallet folders: ${hint}`);
+  else fail(`the data folder hint is "${hint}", it should name ${nodeFolder} and ${path.join(nodeFolder, "wallet")}`);
+  await main.getByRole("button", { name: "Start", exact: true }).click();
+  const defaultCookie = path.join(nodeFolder, ".cookie");
+  const h = await waitFor("the node in the default folder", 180_000, () => fs.existsSync(defaultCookie) && rpc(NODE_PORT, defaultCookie, "getblockcount"));
+  pass(`set up with the default folder, no typing: the node runs in ${nodeFolder} (height ${h === true ? 0 : h})`);
+  const defaultWalletCookie = path.join(nodeFolder, "wallet", ".cookie");
+  await waitFor("the wallet service in the default folder", 180_000, () => fs.existsSync(defaultWalletCookie) && running("ltr-walletd").length > 0);
+  pass(`ltr-walletd runs in the default folder too: its cookie is ${defaultWalletCookie}`);
+  await browser.close().catch(() => {});
+  await closeApp(pid);
+  fs.rmSync(settingsFile, { force: true });
+  fs.rmSync(defaultDir, { recursive: true, force: true });
+
+  // B: a typed path (C:\... style).
+  app = startWindowsApp("a");
+  pid = await waitFor("the app's process", 60_000, () => running("lataris-desktop")[0]?.[0]);
+  ({ browser, main } = await connectMainWindow());
+  await main.getByRole("heading", { name: "Set up Lataris" }).waitFor({ timeout: 60_000 });
+  await main.locator("summary", { hasText: "Type a path instead" }).click();
+  await main.locator("#datadir").fill(datadir);
+  await main.locator("summary", { hasText: "Developer" }).click();
+  await main.getByRole("radio", { name: /Regtest/ }).check();
+  await main.getByRole("button", { name: "Start", exact: true }).click();
+  const refused = await main.locator("#datadir-error").waitFor({ timeout: 3_000 }).then(() => main.locator("#datadir-error").textContent(), () => null);
+  if (refused === null) pass(`the typed path ${datadir} is taken`);
+  else fail(`the typed path ${datadir} was refused: ${refused}`);
+  await browser.close().catch(() => {});
+  return pid;
+}
+
+/** Close the app as a user does and wait for it, latarisd and ltr-walletd to be gone. */
+async function closeApp(pid) {
+  // Windows: WM_CLOSE to the app's main window, which is what the close button sends. Not `taskkill /PID`:
+  // that posts WM_CLOSE to every top-level window of the process, the hidden ones its libraries keep for
+  // their own use (the event loop's message target, the single-instance and tray windows) too, and a
+  // default close destroys those; and not with /T, which gives up on the app itself because WebView2's
+  // helpers have no window to close.
+  if (windows) {
+    const closed = appWindows(pid, "Lataris");
+    console.log(`the app's windows, and the close:\n${closed.output}`);
+    if (closed.status !== 0) throw new Error(`the app's main window could not be closed (${closed.status})`);
+  } else spawnSync("osascript", ["-e", 'tell application "Lataris" to quit'], { stdio: "inherit" });
+  const gone = () => ["lataris-desktop", "latarisd", "ltr-walletd"].every((n) => running(n).length === 0);
+  await waitFor("the app, latarisd and ltr-walletd to exit", 60_000, gone);
+}
+
 try {
   // ---- 1. install (Windows) -----------------------------------------------------------------------------
   if (windows) {
@@ -270,19 +456,15 @@ try {
     ? path.join(process.env.APPDATA, IDENTIFIER)
     : path.join(os.homedir(), "Library", "Application Support", IDENTIFIER);
   fs.mkdirSync(configDir, { recursive: true });
-  fs.writeFileSync(path.join(configDir, "settings.json"), `${JSON.stringify({ network: "regtest", datadir, mode: "local" })}\n`, { mode: 0o600 });
-  const log = fs.openSync(path.join(out, "app.log"), "w");
   if (windows) {
     setBrowserPolicy(`--remote-debugging-port=${CDP_PORT}`);
-    app = spawn(path.join(instdir, "lataris-desktop.exe"), [], {
-      stdio: ["ignore", log, log],
-      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` },
-    });
+    appPid = await setUpThroughTheScreen(configDir);
   } else {
+    fs.writeFileSync(path.join(configDir, "settings.json"), `${JSON.stringify({ network: "regtest", datadir, mode: "local" })}\n`, { mode: 0o600 });
     const logFile = path.join(out, "app.log");
     execFileSync("open", ["-n", "--stdout", logFile, "--stderr", logFile, appBundle]);
+    appPid = await waitFor("the app's process", 60_000, () => running("lataris-desktop")[0]?.[0]);
   }
-  const appPid = await waitFor("the app's process", 60_000, () => running("lataris-desktop")[0]?.[0]);
   pass(`the app runs (pid ${appPid})`);
 
   // ---- 3. the node and the wallet service ---------------------------------------------------------------
@@ -339,6 +521,7 @@ try {
     const wallet = await waitFor("the wallet window's page", 60_000, () => pages().find((p) => p.url().startsWith(`http://127.0.0.1:${WALLET_PORT}`)));
     const titles = await Promise.all(pages().map(async (p) => `${await p.title()} <${p.url()}>`));
     pass(`over CDP: ${titles.join("; ")}`);
+    if (minerZip) await minerStep(pages, funded);
     await wallet.reload();
     await wallet.getByRole("heading", { name: "Overview" }).waitFor({ timeout: 60_000 });
     const banner = await wallet.getByRole("banner").innerText();
@@ -353,19 +536,8 @@ try {
   }
 
   // ---- 6. close the app as a user does ------------------------------------------------------------------
-  // Windows: WM_CLOSE to the app's main window, which is what the close button sends. Not `taskkill /PID`:
-  // that posts WM_CLOSE to every top-level window of the process, the hidden ones its libraries keep for
-  // their own use (the event loop's message target, the single-instance and tray windows) too, and a
-  // default close destroys those; and not with /T, which gives up on the app itself because WebView2's
-  // helpers have no window to close.
-  if (windows) {
-    const closed = appWindows(appPid, "Lataris");
-    console.log(`the app's windows, and the close:\n${closed.output}`);
-    if (closed.status !== 0) throw new Error(`the app's main window could not be closed (${closed.status})`);
-  } else spawnSync("osascript", ["-e", 'tell application "Lataris" to quit'], { stdio: "inherit" });
-  const gone = () => ["lataris-desktop", "latarisd", "ltr-walletd"].every((n) => running(n).length === 0);
   try {
-    await waitFor("the app, latarisd and ltr-walletd to exit", 60_000, gone);
+    await closeApp(appPid);
     pass("after closing, no app, latarisd or ltr-walletd process remains");
   } catch (e) {
     fail(e.message);

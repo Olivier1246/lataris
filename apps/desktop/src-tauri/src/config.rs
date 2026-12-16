@@ -10,7 +10,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -632,45 +632,182 @@ pub fn check_peer(p: &str) -> Result<(), String> {
     }
 }
 
-fn check_file(what: &str, p: &Path) -> Result<(), String> {
-    if !p.is_absolute() {
-        return Err(format!(
+/// What is wrong with a full path typed or saved as text, on `platform`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathProblem {
+    /// Not a full path: no drive or share on Windows (`C:\...`, `\\server\share\...`), no leading `/`
+    /// elsewhere.
+    Relative,
+    /// A `..` step (with either separator on Windows).
+    ParentDir,
+    /// Only the root of a disk or share (`/`, `C:\`, `\\server\share`): a folder is needed under it.
+    Root,
+    /// Windows: a device path (`\\?\...`, `\\.\...`), which skips the system's own name rules.
+    Device,
+    /// Windows: a name the system does not allow in a path ([`bad_name`] has it).
+    BadName,
+}
+
+/// The part of `text` after its root (`/` elsewhere; `C:\` or `C:/` and `\\server\share\` on
+/// Windows), or `None` when `text` has no full-path root. The rule is the one
+/// `Path::is_absolute` applies on that system, as a function of the text, so both systems' paths can
+/// be tested on either.
+fn after_root(windows: bool, text: &str) -> Option<&str> {
+    if !windows {
+        return text.strip_prefix('/');
+    }
+    if let Some(r) = text.strip_prefix(r"\\").or_else(|| text.strip_prefix("//")) {
+        return after_share(r);
+    }
+    after_drive(text)
+}
+
+/// A Windows path separator.
+fn is_win_sep(c: char) -> bool {
+    c == '\\' || c == '/'
+}
+
+/// `rest` of `C:\rest` (or `C:/rest`).
+fn after_drive(t: &str) -> Option<&str> {
+    let mut c = t.chars();
+    let (letter, colon, sep) = (c.next()?, c.next()?, c.next()?);
+    (letter.is_ascii_alphabetic() && colon == ':' && is_win_sep(sep)).then_some(c.as_str())
+}
+
+/// `rest` of `server\share\rest`: a server and a share are both needed.
+fn after_share(t: &str) -> Option<&str> {
+    let mut it = t.splitn(3, is_win_sep);
+    it.next()
+        .filter(|x| !x.is_empty() && *x != "?" && *x != ".")?;
+    it.next().filter(|x| !x.is_empty())?;
+    Some(it.next().unwrap_or(""))
+}
+
+/// Whether `text` starts as a Windows device path: two separators, then `?` or `.`, then a separator.
+fn is_device_path(text: &str) -> bool {
+    let mut c = text.chars();
+    matches!(
+        (c.next(), c.next(), c.next(), c.next()),
+        (Some(a), Some(b), Some('?' | '.'), Some(d)) if is_win_sep(a) && is_win_sep(b) && is_win_sep(d)
+    )
+}
+
+/// The names Windows keeps for devices, with or without an extension (`NUL.txt` is `NUL`).
+fn is_reserved_name(step: &str) -> bool {
+    let base = step.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let upper = base.to_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || upper
+        .strip_prefix("COM")
+        .or_else(|| upper.strip_prefix("LPT"))
+        .is_some_and(|d| {
+            let mut c = d.chars();
+            matches!(c.next(), Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'))
+                && c.next().is_none()
+        })
+}
+
+/// Whether Windows refuses `step` as the name of a file or folder: it ends with a dot or a space,
+/// is a reserved device name, or has one of `< > : " | ? *` or a control character in it.
+fn is_bad_step(step: &str) -> bool {
+    step != "."
+        && step != ".."
+        && !step.is_empty()
+        && (step.ends_with(['.', ' '])
+            || is_reserved_name(step)
+            || step
+                .chars()
+                .any(|c| c.is_control() || "<>:\"|?*".contains(c)))
+}
+
+/// The first name of `text` (a full path on Windows) that Windows does not allow, with what the root
+/// of the path (`C:`, `\\server\share`) left out: none on any other system, where only `/` and
+/// NUL are barred.
+pub fn bad_name(platform: Platform, text: &str) -> Option<&str> {
+    if platform != Platform::Windows {
+        return None;
+    }
+    after_root(true, text)?
+        .split(is_win_sep)
+        .find(|s| is_bad_step(s))
+}
+
+/// What is wrong with `text` as a full path to a folder (or file) on `platform`, if anything.
+pub fn path_problem(platform: Platform, text: &str) -> Option<PathProblem> {
+    let windows = platform == Platform::Windows;
+    if windows && is_device_path(text) {
+        return Some(PathProblem::Device);
+    }
+    let Some(rest) = after_root(windows, text) else {
+        return Some(PathProblem::Relative);
+    };
+    let sep = |c: char| c == '/' || (windows && c == '\\');
+    let mut steps = rest.split(sep);
+    if steps.clone().any(|c| c == "..") {
+        return Some(PathProblem::ParentDir);
+    }
+    if steps.all(|c| c.is_empty() || c == ".") {
+        return Some(PathProblem::Root);
+    }
+    if bad_name(platform, text).is_some() {
+        return Some(PathProblem::BadName);
+    }
+    None
+}
+
+fn path_error(what: &str, p: &Path, with_root: bool) -> Result<(), String> {
+    let text = p.to_string_lossy();
+    let problem =
+        path_problem(Platform::current(), &text).filter(|p| with_root || *p != PathProblem::Root);
+    match problem {
+        None => Ok(()),
+        Some(PathProblem::Relative) => Err(format!(
             "the {what} must be an absolute path: {}",
             p.display()
-        ));
+        )),
+        Some(PathProblem::ParentDir) => {
+            Err(format!("the {what} may not contain '..': {}", p.display()))
+        }
+        Some(PathProblem::Root) => Err(format!("the {what} cannot be the root directory")),
+        Some(PathProblem::Device) => Err(format!(
+            "the {what} may not be a device path (starting \\\\?\\ or \\\\.\\): {}",
+            p.display()
+        )),
+        Some(PathProblem::BadName) => Err(format!(
+            "the {what} has a name Windows does not allow ('{}': a name may not end with a dot or a \
+             space, be CON, PRN, AUX, NUL, COM1 to COM9 or LPT1 to LPT9, or contain : < > \" | ? *)",
+            bad_name(Platform::current(), &text).unwrap_or("")
+        )),
     }
-    if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!("the {what} may not contain '..': {}", p.display()));
-    }
-    Ok(())
+}
+
+fn check_file(what: &str, p: &Path) -> Result<(), String> {
+    path_error(what, p, false)
 }
 
 fn check_dir(what: &str, p: &Path) -> Result<(), String> {
-    if !p.is_absolute() {
-        return Err(format!(
-            "the {what} must be an absolute path: {}",
-            p.display()
-        ));
-    }
-    if p.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err(format!("the {what} may not contain '..': {}", p.display()));
-    }
-    if p.components()
-        .filter(|c| matches!(c, Component::Normal(_)))
-        .count()
-        == 0
-    {
-        return Err(format!("the {what} cannot be the root directory"));
-    }
-    Ok(())
+    path_error(what, p, true)
 }
 
-/// A path typed by the operator: `~` and `~/…` start at the home directory; surrounding spaces go.
+/// A path typed by the operator: `~` and `~/…` start at the home directory (on Windows `~\…` too);
+/// surrounding spaces go.
 pub fn expand_home(input: &str, home: &Path) -> PathBuf {
+    expand_home_for(Platform::current(), input, home)
+}
+
+/// [`expand_home`] with the system named, so each system's way of writing a path is tested on any.
+pub fn expand_home_for(platform: Platform, input: &str, home: &Path) -> PathBuf {
     let t = input.trim();
     if t == "~" {
         home.to_path_buf()
     } else if let Some(rest) = t.strip_prefix("~/") {
+        home.join(rest)
+    } else if let Some(rest) = t
+        .strip_prefix("~\\")
+        .filter(|_| platform == Platform::Windows)
+    {
         home.join(rest)
     } else {
         PathBuf::from(t)
@@ -724,14 +861,94 @@ pub(crate) fn write_private(path: &Path, json: &[u8]) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-/// Create the data directory (mode 0700 when new; on Windows an owner-only ACL, which what is made
-/// in it inherits). An existing one is used as it is: see [`check_private`].
+/// The file the app writes in a data directory it made (or took over while it was empty): its
+/// presence says the folder is the app's own, so making it private to one account is the app's to
+/// do. A folder the person had before, with their own things in it (Documents, the profile), has
+/// none and is left alone.
+pub const DATADIR_MARKER: &str = ".lataris-datadir";
+
+/// What the app's own log folder holds: `lataris-desktop.log` and its rotated files, nothing else.
+/// `None` when it cannot be read. The log is opened at every launch, in the default data folder's
+/// `logs`, before the person has set anything up (applog.rs).
+fn app_log_files(logs: &Path) -> Option<usize> {
+    let mut n = 0;
+    for entry in fs::read_dir(logs).ok()? {
+        let name = entry.ok()?.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("lataris-desktop") && name.ends_with(".log")) {
+            return None;
+        }
+        n += 1;
+    }
+    Some(n)
+}
+
+/// Whether the app may take `dir` as its data directory and restrict it to this account (on
+/// Windows, an ACL on the whole tree): it is the app's own (the marker), it holds nothing, or it
+/// holds what the app itself keeps there before the marker existed or before setup: `lataris.toml`,
+/// a network's folder, or its own `logs` folder (holding the app's log files; an empty one counts
+/// only when it is all there is). A missing folder is fine (it is made). Any other folder with
+/// things in it is not the app's to restrict.
+pub fn datadir_is_ours(dir: &Path) -> io::Result<bool> {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+    };
+    let mut count = 0;
+    let mut empty_logs = false;
+    for entry in entries {
+        let entry = entry?;
+        count += 1;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let own_dir = [Network::Main, Network::Devnet, Network::Regtest]
+            .iter()
+            .any(|n| name == n.name());
+        if name == DATADIR_MARKER || name == "lataris.toml" || (own_dir && entry.path().is_dir()) {
+            return Ok(true);
+        }
+        if name == "logs" && entry.path().is_dir() {
+            match app_log_files(&entry.path()) {
+                Some(0) => empty_logs = true,
+                Some(_) => return Ok(true),
+                None => {}
+            }
+        }
+    }
+    Ok(count == 0 || (count == 1 && empty_logs))
+}
+
+/// Put the marker in a data directory the app now owns (best effort: without it, the folder still
+/// passes [`datadir_is_ours`] by what it holds).
+fn write_marker(dir: &Path) {
+    let _ = fs::write(
+        dir.join(DATADIR_MARKER),
+        "This folder is the Lataris desktop app's data folder.\n",
+    );
+}
+
+/// Create a directory of the app's own (mode 0700 when new; on Windows an owner-only ACL, which
+/// what is made in it inherits). An existing one is used as it is: see [`check_private`].
 pub fn create_datadir(dir: &Path) -> io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }
     fs::create_dir_all(dir)?;
     make_private(dir)
+}
+
+/// [`create_datadir`] for the data directory of the settings: a new one gets the marker at once, an
+/// existing one that is the app's (empty, or with what the app keeps in it) gets it too, and any
+/// other existing folder is left exactly as it is.
+pub fn claim_datadir(dir: &Path) -> io::Result<()> {
+    let existed = dir.is_dir();
+    if existed && !datadir_is_ours(dir)? {
+        return Ok(());
+    }
+    create_datadir(dir)?;
+    write_marker(dir);
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -787,6 +1004,11 @@ pub fn check_private(s: &Settings) -> Result<Vec<String>, String> {
 #[cfg(windows)]
 pub fn check_private(s: &Settings) -> Result<Vec<String>, String> {
     use ltr_windows::private::{is_owner_only, restrict};
+    if !datadir_is_ours(&s.datadir)
+        .map_err(|e| format!("cannot read {}: {e}", s.datadir.display()))?
+    {
+        return Err(foreign_folder_text(&s.datadir));
+    }
     let mut changed = Vec::new();
     for dir in [s.datadir.clone(), s.wallet_dir()] {
         // The wallet's directory is made later, inside the data directory, by the wallet service.
@@ -812,6 +1034,17 @@ pub fn check_private(s: &Settings) -> Result<Vec<String>, String> {
         ));
     }
     Ok(changed)
+}
+
+/// What the app says (in English; the screen has the translated sentence) when it will not take a
+/// folder that already holds the person's own things.
+pub fn foreign_folder_text(dir: &Path) -> String {
+    format!(
+        "{} already holds other files, so the app will not make it private to your account (that \
+         would change who can open everything in it). Choose an empty folder or a new one, such as \
+         a folder named Lataris",
+        dir.display()
+    )
 }
 
 #[cfg(unix)]
@@ -1442,6 +1675,171 @@ mod tests {
     }
 
     #[test]
+    fn a_full_path_is_judged_by_the_systems_own_rule() {
+        use PathProblem::{ParentDir, Relative, Root};
+        let win = |t: &str| path_problem(Platform::Windows, t);
+        let unix = |t: &str| path_problem(Platform::Linux, t);
+        for good in [
+            r"C:\Users\you\AppData\Local\Lataris Desktop",
+            "C:/Users/you/Lataris",
+            r"d:\Lataris",
+            r"C:\Lataris\",
+            r"\\server\share\Lataris",
+            "//server/share/Lataris",
+            r"C:\Users\you\.lataris-desktop",
+            r"C:\Users\you\Lataris.v2\data",
+            r"C:\Lataris\.\x",
+            r"C:\Program Files (x86)\Lataris",
+            r"C:\console\comfort\lpt10\nullable\auxiliary",
+        ] {
+            assert_eq!(win(good), None, "{good}");
+        }
+        for (bad, why) in [
+            ("", Relative),
+            ("Lataris", Relative),
+            (r".\Lataris", Relative),
+            (r"C:Lataris", Relative),
+            ("C:", Relative),
+            (r"\Lataris", Relative),
+            ("/home/you/x", Relative),
+            (r"\\server", Relative),
+            (r"\\server\", Relative),
+            (r"C:\a\..\b", ParentDir),
+            ("C:/a/../b", ParentDir),
+            (r"C:\a/..\b", ParentDir),
+            (r"C:\..", ParentDir),
+            (r"C:\", Root),
+            ("c:/", Root),
+            (r"C:\.", Root),
+            (r"\\server\share", Root),
+            (r"\\server\share\", Root),
+        ] {
+            assert_eq!(win(bad), Some(why), "{bad}");
+        }
+        for good in ["/data/ltr", "/home/you/.lataris", "/a/b c/d", r"/a\b"] {
+            assert_eq!(unix(good), None, "{good}");
+        }
+        for (bad, why) in [
+            ("", Relative),
+            ("data", Relative),
+            ("./x", Relative),
+            ("~/x", Relative),
+            (r"C:\Lataris", Relative),
+            ("/a/../b", ParentDir),
+            ("/..", ParentDir),
+            ("/", Root),
+            ("//", Root),
+            ("/.", Root),
+        ] {
+            assert_eq!(unix(bad), Some(why), "{bad}");
+        }
+        // The Windows name rules are not a Unix system's: its names may end in a dot or hold a colon.
+        for fine in [
+            "/data/Lataris.",
+            "/data/a b ",
+            "/data/con",
+            "/data/nul.txt",
+            "/data/a:b",
+            "/Volumes/x:y/z",
+            r"/a/b?c*d",
+        ] {
+            assert_eq!(unix(fine), None, "{fine}");
+            assert_eq!(path_problem(Platform::MacOs, fine), None, "{fine}");
+        }
+        // A backslash is an ordinary character in a Unix file name, so it hides no `..` there.
+        assert_eq!(unix(r"/a\..\b"), None);
+        assert_eq!(win(r"C:\a\..\b"), Some(ParentDir));
+    }
+
+    #[test]
+    fn windows_device_paths_and_names_it_does_not_allow_are_refused() {
+        use PathProblem::{BadName, Device};
+        for (bad, why) in [
+            (r"\\?\C:\Lataris", Device),
+            (r"\\?\UNC\server\share\Lataris", Device),
+            (r"\\.\C:\Lataris", Device),
+            (r"\\.\PhysicalDrive0", Device),
+            ("//?/C:/Lataris", Device),
+            (r"\\?\C:\", Device),
+            (r"C:\Lataris.", BadName),
+            (r"C:\Lataris ", BadName),
+            (r"C:\a.\b", BadName),
+            (r"C:\a \b", BadName),
+            (r"C:\...\b", BadName),
+            (r"C:\CON", BadName),
+            (r"C:\x\con.txt", BadName),
+            (r"C:\x\Nul", BadName),
+            (r"C:\x\aux.tar.gz\y", BadName),
+            (r"C:\x\PRN", BadName),
+            (r"C:\x\COM1", BadName),
+            (r"C:\x\com9.log", BadName),
+            (r"C:\x\LPT1", BadName),
+            (r"C:\x\lpt9.", BadName),
+            ("C:\\x\\COM\u{b9}", BadName),
+            (r"C:\x\CONOUT$", BadName),
+            (r"C:\a:b", BadName),
+            (r"C:\a\b:c\d", BadName),
+            (r"C:\a\b:stream", BadName),
+            (r"C:\a\b?", BadName),
+            (r"C:\a\b*c", BadName),
+            (r"C:\a\<b>", BadName),
+            (r"C:\a\b|c", BadName),
+            ("C:\\a\\b\"c", BadName),
+            (r"\\server\share\a:b", BadName),
+            ("C:\\a\\b\u{1}", BadName),
+        ] {
+            assert_eq!(path_problem(Platform::Windows, bad), Some(why), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_name_that_windows_refuses_is_the_one_the_message_names() {
+        let w = |t| bad_name(Platform::Windows, t);
+        assert_eq!(w(r"C:\Users\you\Lataris."), Some("Lataris."));
+        assert_eq!(w(r"C:\a\NUL.txt\b"), Some("NUL.txt"));
+        assert_eq!(w(r"C:\a\b:c"), Some("b:c"));
+        assert_eq!(w(r"C:\Users\you\Lataris"), None);
+        // The drive's colon and a share's name are the root, not a name.
+        assert_eq!(w(r"C:\Lataris"), None);
+        assert_eq!(w(r"\\server\share\Lataris"), None);
+        assert_eq!(bad_name(Platform::Linux, "/a/con."), None);
+    }
+
+    #[test]
+    fn home_is_expanded_in_each_systems_way() {
+        let unix = Path::new("/home/u");
+        let win = Path::new(r"C:\Users\u");
+        for platform in [Platform::Linux, Platform::MacOs, Platform::Windows] {
+            assert_eq!(
+                expand_home_for(platform, " ~/x/y ", unix),
+                Path::new("/home/u/x/y")
+            );
+            assert_eq!(expand_home_for(platform, "~", unix), unix);
+            assert_eq!(
+                expand_home_for(platform, "~other/x", unix),
+                Path::new("~other/x")
+            );
+        }
+        // `~\x` is a home path on Windows only; elsewhere it is a strange relative name that validation refuses.
+        assert_eq!(
+            expand_home_for(Platform::Windows, r"~\Lataris", win),
+            win.join("Lataris")
+        );
+        assert_eq!(
+            expand_home_for(Platform::Linux, r"~\Lataris", unix),
+            Path::new(r"~\Lataris")
+        );
+        assert_eq!(
+            path_problem(Platform::Linux, r"~\Lataris"),
+            Some(PathProblem::Relative)
+        );
+        assert_eq!(
+            expand_home_for(Platform::Windows, r"D:\Lataris", win),
+            Path::new(r"D:\Lataris")
+        );
+    }
+
+    #[test]
     fn home_is_expanded() {
         let home = Path::new("/home/u");
         assert_eq!(expand_home(" ~/x/y ", home), Path::new("/home/u/x/y"));
@@ -1694,6 +2092,96 @@ mod tests {
             0o700
         );
         create_datadir(&d).unwrap();
+    }
+
+    #[test]
+    fn the_app_takes_over_only_a_folder_that_is_its_own_or_empty() {
+        let dir = TempDir::new("ours");
+        // A folder that is not there is made; an empty one is taken, and marked.
+        assert!(datadir_is_ours(&dir.path().join("none")).unwrap());
+        let empty = dir.path().join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(datadir_is_ours(&empty).unwrap());
+        claim_datadir(&empty).unwrap();
+        assert!(empty.join(DATADIR_MARKER).is_file());
+        // The marker, then anything else beside it: still the app's.
+        fs::write(empty.join("notes.txt"), "mine").unwrap();
+        assert!(datadir_is_ours(&empty).unwrap());
+        // A folder the person had (Documents, the profile) is not, and is left as it was.
+        let documents = dir.path().join("Documents");
+        fs::create_dir_all(documents.join("Taxes")).unwrap();
+        fs::write(documents.join("cv.docx"), "x").unwrap();
+        assert!(!datadir_is_ours(&documents).unwrap());
+        create_datadir(&documents).unwrap();
+        assert!(
+            !documents.join(DATADIR_MARKER).exists(),
+            "no marker in what is not ours"
+        );
+        assert!(!datadir_is_ours(&documents).unwrap());
+        // What the app itself keeps there before the marker existed counts: the settings file, a network's folder.
+        for own in ["lataris.toml", "main", "devnet", "regtest"] {
+            let d = dir.path().join(format!("old-{own}"));
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("cv.docx"), "x").unwrap();
+            if own == "lataris.toml" {
+                fs::write(d.join(own), "").unwrap();
+            } else {
+                fs::create_dir_all(d.join(own)).unwrap();
+            }
+            assert!(datadir_is_ours(&d).unwrap(), "{own}");
+        }
+        // A file named like a network's folder is not one.
+        let d = dir.path().join("file-main");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("main"), "").unwrap();
+        assert!(!datadir_is_ours(&d).unwrap());
+        // A new folder made by the app has the marker from the start.
+        let fresh = dir.path().join("fresh").join("Lataris");
+        claim_datadir(&fresh).unwrap();
+        assert!(fresh.join(DATADIR_MARKER).is_file());
+        assert!(foreign_folder_text(&documents).contains("Documents"));
+    }
+
+    #[test]
+    fn the_folder_with_only_the_apps_own_logs_is_ours() {
+        let dir = TempDir::new("ours-logs");
+        let logs_in = |name: &str, files: &[&str]| {
+            let d = dir.path().join(name);
+            fs::create_dir_all(d.join("logs")).unwrap();
+            for f in files {
+                fs::write(d.join("logs").join(f), "line\n").unwrap();
+            }
+            d
+        };
+        // What a fresh install has after its first launch: the log, and its rotated files.
+        let fresh = logs_in(
+            "fresh",
+            &[
+                "lataris-desktop.log",
+                "lataris-desktop.1.log",
+                "lataris-desktop.2.log",
+            ],
+        );
+        assert!(datadir_is_ours(&fresh).unwrap());
+        // An empty logs folder is enough when it is all there is, and not beside someone's files.
+        let only_empty = logs_in("only-empty", &[]);
+        assert!(datadir_is_ours(&only_empty).unwrap());
+        let beside = logs_in("beside", &[]);
+        fs::write(beside.join("cv.docx"), "x").unwrap();
+        assert!(!datadir_is_ours(&beside).unwrap());
+        // A logs folder with anything else in it is somebody else's.
+        let foreign = logs_in("foreign", &["lataris-desktop.log", "server.log"]);
+        assert!(!datadir_is_ours(&foreign).unwrap());
+        let other = logs_in("other", &["app.log"]);
+        assert!(!datadir_is_ours(&other).unwrap());
+        // A file called logs is not a folder of logs.
+        let file = dir.path().join("file-logs");
+        fs::create_dir_all(&file).unwrap();
+        fs::write(file.join("logs"), "x").unwrap();
+        assert!(!datadir_is_ours(&file).unwrap());
+        // Once the node has run, its network folder says so too, whatever else is there.
+        fs::create_dir_all(foreign.join("main")).unwrap();
+        assert!(datadir_is_ours(&foreign).unwrap());
     }
 
     #[test]

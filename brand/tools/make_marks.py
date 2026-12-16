@@ -82,7 +82,14 @@ TAG_HOLE = (1.0, 0.28)  # the hole's centre from the angled end, and its radius
 
 # The tile tones (tile, mark, key tag) and which app wears which; the desktop app keeps the brand's
 # favicon (its window has no tab).
-TONES = {"brand": (INK, STEEL_LIGHT, False), "explorer": (STEEL_LIGHT, INK, False), "pos": (INK, STEEL_LIGHT, True)}
+# The Lataris Miner app's tone is the key-tag red tile with the mark in light steel (4.7:1): on a phone's home screen it is
+# never taken for the wallet's ink tile. It is an Android app only: no web app, no favicon.
+TONES = {
+    "brand": (INK, STEEL_LIGHT, False),
+    "explorer": (STEEL_LIGHT, INK, False),
+    "pos": (INK, STEEL_LIGHT, True),
+    "miner": (RED, STEEL_LIGHT, False),
+}
 APP_TONE = {"website": "brand", "wallet-web": "brand", "faucet-web": "brand", "explorer-web": "explorer", "pos": "pos"}
 
 
@@ -311,7 +318,8 @@ def main() -> None:
         if tone != "brand":
             files[f"lataris-app-icon-{tone}.svg"] = app_icon(tile, color, tag)
             files[f"lataris-app-icon-{tone}-maskable.svg"] = app_icon_maskable(tile, color, tag)
-        files[f"favicon-{tone}.svg"] = app_favicon(tile, color, tag)
+        if tone != "miner":  # an Android app: no tab to carry a favicon
+            files[f"favicon-{tone}.svg"] = app_favicon(tile, color, tag)
     for name, body in files.items():
         (OUT / name).write_text(body, encoding="utf-8")
         print(f"wrote brand/logo/{name} ({len(body)} bytes)")

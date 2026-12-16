@@ -345,14 +345,18 @@ fn covers(s: &Status, height: u32) -> bool {
 }
 
 /// Whether the client stands at the network's tip at unix time `now`: every height up to a tip
-/// less than a day old is decided, and the scan that decided them is done: in block mode, by
-/// blocks checked against their headers; in filter mode, with every filter header verified, by
-/// at least `min_filter_peers` filter peers and no conflict.
+/// less than a day old is decided, the tip by this run's scan (the height a restart borrows from
+/// the wallet's stored progress, [`Status::decided`] below [`Status::scan_from`], is not enough:
+/// it alone never ends a restore's first scan or a rescan), and the scan that decided them is
+/// done: in block mode, by blocks checked against their headers; in filter mode, with every
+/// filter header verified, by at least `min_filter_peers` filter peers and no conflict.
 fn caught_up(s: &Status, min_filter_peers: usize, now: u64) -> bool {
     let Some(t) = s.tip else {
         return false;
     };
-    let at_tip = s.decided == Some(t.height) && now.saturating_sub(t.time) <= MAX_TIP_AGE;
+    let at_tip = s.decided == Some(t.height)
+        && s.decided.is_some_and(|d| d >= s.scan_from)
+        && now.saturating_sub(t.time) <= MAX_TIP_AGE;
     let scan = match s.scan {
         crate::ScanMode::Blocks => true,
         _ => {
@@ -512,6 +516,30 @@ mod tests {
         let t = Instant::now();
         assert_eq!(src.known_height(), None);
         assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_height_borrowed_from_the_wallets_progress_is_not_caught_up() {
+        let now = 1_000_000;
+        for scan in [crate::ScanMode::Blocks, crate::ScanMode::Filters] {
+            // A restart at the tip: the scan starts at 101, and 100 is the wallet's stored
+            // progress; no block is decided in this run yet.
+            let mut s = Status {
+                scan,
+                scan_from: 101,
+                filter_peers: 2,
+                ..filters(Some(100), Some(100))
+            };
+            s.tip.as_mut().unwrap().time = now - 60;
+            assert!(!caught_up(&s, 2, now), "{scan:?}");
+            // The next block, decided by the scan.
+            let t = s.tip.as_mut().unwrap();
+            t.height = 101;
+            t.time = now - 30;
+            s.decided = Some(101);
+            s.filter_headers = Some(101);
+            assert!(caught_up(&s, 2, now), "{scan:?}");
+        }
     }
 
     #[test]

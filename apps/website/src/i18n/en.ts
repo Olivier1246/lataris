@@ -627,6 +627,8 @@ export const en = {
 
   "download.windows.req": "Windows 10 or 11, 64-bit. Installs for your user account, with no administrator rights.",
   "download.windows.programs": "Command-line programs (.zip)",
+  "download.windows.miner": "The miner for the desktop app (.zip)",
+  "download.windows.miner.note": "The miner is a separate download because antivirus programs may flag any CPU miner; the desktop app asks for it when you start mining.",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} or newer. In the Apple menu, About This Mac names a Chip for Apple silicon, a Processor for Intel.",
   "download.mac.arm": "Download for Apple silicon",
@@ -637,6 +639,9 @@ export const en = {
   "download.android.apk": "Download for Android",
   // The link under the button: the file for the same app on an Intel or AMD processor (x86_64)
   "download.android.x86": "For emulators and Chromebooks: the x86_64 file",
+  "download.android.miner": "Lataris Miner for Android (arm64)",
+  "download.android.miner.x86": "Lataris Miner for emulators and Chromebooks: the x86_64 file",
+  "download.android.miner.note": "Lataris Miner is a separate app that mines on the phone. It is not on Google Play or the App Store, because those stores do not allow mining on the device.",
   // The link goes to the wallet in the browser
   "download.android.browser": "Or use the [wallet in your browser](url:wallet), with nothing to install.",
 
@@ -659,6 +664,7 @@ export const en = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Windows installer",
   "download.file.windowsPrograms": "Windows command-line programs",
+  "download.file.windowsMiner": "Windows miner for the desktop app",
   "download.file.macArm": "macOS, Apple silicon",
   "download.file.macIntel": "macOS, Intel",
   "download.file.linuxDeb": "Debian and Ubuntu",
@@ -666,6 +672,8 @@ export const en = {
   "download.file.linuxPrograms": "Linux command-line programs",
   "download.file.androidArm64": "Android phones and tablets (arm64)",
   "download.file.androidX86_64": "Android emulators and Chromebooks (x86_64)",
+  "download.file.androidMinerArm64": "Lataris Miner for Android phones and tablets (arm64)",
+  "download.file.androidMinerX86_64": "Lataris Miner for Android emulators and Chromebooks (x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -805,7 +813,12 @@ export const en = {
   "node.features.li2": "Encrypts peer connections (ML-KEM-768 and X25519) and can pin a peer’s identity with `--addnode <address>#<fingerprint>`.",
   "node.features.li3": "Makes room when every inbound slot is taken. The fastest peers and those that recently brought transactions or blocks are protected. The peer dropped comes from the network range or autonomous system that holds the most connections.",
   "node.features.li4": "Serves compact block filters to light clients (`--blockfilterindex`), keeps a transaction index on request (`--txindex`), and proves that a transaction is in a block (`gettxoutproof`, `verifytxoutproof`).",
-  "node.features.li5": "Reads settings from `~/.lataris/lataris.toml`, with a table per network (`[testnet]`, `[main]`, `[regtest]`).",
+  "node.features.li5": "Reads settings from `lataris.toml` in its data folder ([where that is](/run-a-node#data)), with a table per network (`[testnet]`, `[main]`, `[regtest]`).",
+
+  "node.data.title": "Where the node keeps its data",
+  "node.data.p1": "With no `--datadir`, the programs keep the node’s data in `%LOCALAPPDATA%\\Lataris` on Windows (`C:\\Users\\<you>\\AppData\\Local\\Lataris`) and in `~/.lataris` on Linux and macOS. Nothing needs to be typed. Each network has a folder of its own inside it, and the settings file `lataris.toml` is in it too.",
+  "node.data.p2": "`--datadir \"<folder>\"` moves it; put the path in quotes when it has spaces. `lataris-cli` and `ltr-miner` find the node’s cookie there by themselves, and `ltr-wallet-cli` finds the wallet service’s, when they use the same folder.",
+  "node.data.p3": "The desktop app keeps its own data separately: in `%LOCALAPPDATA%\\Lataris Desktop` on Windows, in `~/.lataris-desktop` on Linux and in `~/Library/Application Support/Lataris Desktop` on macOS. It proposes that folder on its first run, and you can keep it.",
 
   "node.pruning.title": "Pruning and disk space",
   "node.pruning.p1": "The block weight sets an upper bound: if every one-minute block were full, the chain would grow by about {gb} GB a year. `--prune <MiB>` deletes old block and undo files once they take more than that. The least is {least} MiB on main and the testnet, and 0, the default, keeps everything. The node still checks every block and keeps the whole set of unspent coins. It always keeps the last {kept} blocks, and tells peers it serves recent blocks only.",
@@ -826,6 +839,13 @@ export const en = {
   // ==== mining
   "mining.lede": "Lataris is mined with RandomX, a proof of work designed for ordinary processors, solo or through a pool.",
 
+  "mining.pays.title": "When a block pays",
+  "mining.pays.p1": "Blocks 1 to {free} pay no subsidy, only fees: this is the [launch period](/monetary-policy#launch). Block {first} is the first to pay {coins} LTR.",
+  "mining.pays.p2": "A block’s reward can be spent {blocks} blocks after it. The [explorer’s supply page](https://explorer.lataris.com/supply) shows how many blocks of the launch period are left.",
+  "mining.odds.title": "How often you find a block",
+  "mining.odds.p1": "The network finds a block about every minute. Your expected share of the blocks is your hash rate divided by the network’s hash rate. For example, {mine} H/s against a network of {network} H/s finds about one block in {ratio}, about one every {minutes} minutes.",
+  "mining.odds.p2": "The [explorer’s mining page](https://explorer.lataris.com/mining) shows the network’s hash rate. A [pool](/mining#pool) pays smaller amounts more often.",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "The proof of work is RandomX: random programs of integer and floating-point instructions over a 2 GiB dataset, the kind of work general-purpose processors do best. Lataris uses version 2 with a salt of its own, so its dataset is its own. The dataset is built from the id of an earlier block and changes about every three days on main, announced about two hours ahead.",
   "mining.randomx.p2": "**Fast mining needs about 2 GB of memory** for the dataset. A computer with less mines in light mode, with a 256 MB cache, several times more slowly. Nodes check blocks in light mode.",
@@ -834,13 +854,20 @@ export const en = {
   "mining.software.cpu": "**`ltr-miner` on the processor.** It long-polls the node for new work, gives each thread its own extra nonce and its own RandomX virtual machine, and rebuilds the dataset when the key changes. `--mode` chooses fast or light (automatic by default); `--large-pages` uses large memory pages where the system allows them.",
   "mining.software.pool": "**The pool protocol, version 2, and the reference pool** `ltr-pool`. Its jobs carry the 120-byte header and the RandomX key, with PPLNS shares and per-connection difficulty (`ltr-miner --pool`).",
   "mining.software.api": "**The node’s mining API:** `getblocktemplate` with long-poll, and `submitblock`.",
-  "mining.software.desktop": "**The desktop app** mines on main and on the testnet, in fast mode on a computer with 8 GB of memory or more and 3 GB free, and in light mode otherwise.",
+  "mining.software.desktop": "**The desktop app** mines on Windows, macOS and Linux, on main and on the testnet, in fast mode on a computer with 8 GB of memory or more and 3 GB free, and in light mode otherwise. On Windows it uses the miner from [a download of its own](/mining#windows).",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<a {hrp}1... address>",
   "mining.cli.your_address": "<your {hrp}1... address>",
   "mining.cli.solo": "solo",
   "mining.cli.bench": "this machine’s hash rate, no node needed",
+
+  "mining.windows.title": "On Windows",
+  "mining.windows.p1": "The Windows desktop app does not include the miner, because antivirus programs may flag any CPU miner. Download [{file}]({url}), extract `ltr-miner.exe`, and choose it when the app asks for it as you start mining. The app uses it only if it is exactly the file of its own version.",
+  "mining.windows.p2": "Antivirus software may still remove or block the file. Before you use it, check the zip’s SHA-256 against its line in the signed `SHA256SUMS`: the [Download page](/download#check) shows how.",
+  "mining.phone.title": "On a phone",
+  "mining.phone.p1": "**Lataris Miner** is an Android app of its own, separate from the wallet. It mines solo to a payout address you paste, with no wallet and no keys in the app. It is not on Google Play or the App Store, because those stores do not allow mining on the device. The [Download page](/download#android) has the files.",
+  "mining.phone.p2": "A phone finds a block rarely when the network is large. By default Lataris Miner mines only while the phone is charging, and it pauses when the phone is warm or battery saver is on.",
 
   "mining.rates.title": "Measured hash rates",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -893,10 +920,10 @@ export const en = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "type the password, Enter, Ctrl-D; 24 words, once",
   "testnet.join.password": "`createwallet -` reads the password from standard input: type a long password of your own (with letters in it: one made only of digits is read as a number), then Enter and Ctrl-D. That keeps it out of your shell history and the process list. It prints the 24 recovery words once. Write them down.",
-  "testnet.join.build": "`--build` compiles `latarisd` and `ltr-walletd`. Later runs can leave it out. The node runs in the background with its data in `~/.lataris/devnet` (`--datadir` moves it).",
+  "testnet.join.build": "`--build` compiles `latarisd` and `ltr-walletd`. Later runs can leave it out. The node runs in the background with its data in the `devnet` folder of the script’s data folder, `~/.lataris` (`--datadir` moves it).",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` adds a peer you know, and repeats. `--listen` accepts inbound peers on every address (the default is loopback only). `--foreground` keeps the node in the terminal.",
-  "testnet.join.config": "Peers can also go in `~/.lataris/lataris.toml`, in a `[testnet]` table, so a plain `latarisd --network testnet` finds them.",
+  "testnet.join.config": "Peers can also go in `lataris.toml` in the node’s data folder ([where that is](/run-a-node#data)), in a `[testnet]` table, so a plain `latarisd --network testnet` finds them.",
   "testnet.join.desktop": "The desktop app takes extra peers in its settings, as IP addresses only (`ip` or `ip:port`, not a host name).",
 
   "testnet.params.title": "Parameters",

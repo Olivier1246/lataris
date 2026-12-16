@@ -316,6 +316,26 @@ sign "$full" bob bob
 expect 0 "OK: .*2 distinct keys" "a release with the installers and the point of sale verifies" -- \
   --verify "$full" --signers "$tmp/signers"
 
+# --verify and the Windows pair: an installer with no miner zip is a release of 0.1.0's shape and verifies; a miner
+# zip with no installer fails; an installer and a zip go through the pair check (here with a fake 7z).
+winrel() {   # winrel DIR FILE...: a signed release of those files
+  rm -rf "$1" && mkdir -p "$1"
+  shift_dir="$1"; shift
+  for f in "$@"; do printf 'pretend %s\n' "$f" >"$shift_dir/$f"; done
+  (cd "$shift_dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS)
+  sign "$shift_dir" alice alice
+  sign "$shift_dir" bob bob
+}
+winrel "$tmp/w1" lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz Lataris_0.1.0_x64-setup.exe
+expect 0 "OK: .*2 distinct keys" "installer only: a release with the Windows installer and no miner zip verifies" -- \
+  --verify "$tmp/w1" --signers "$tmp/signers"
+winrel "$tmp/w2" lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip
+expect 1 "go together: found 0 installer.s. and 1 miner zip" "zip only: a miner zip without its installer fails" -- \
+  --verify "$tmp/w2" --signers "$tmp/signers"
+winrel "$tmp/w3" lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz Lataris_0.1.0_x64-setup.exe Lataris_0.2.0_x64-setup.exe
+expect 1 "go together: found 2 installer.s. and 0 miner zip" "two installers fail" -- \
+  --verify "$tmp/w3" --signers "$tmp/signers"
+
 # Every binary of the workspace ships, and nothing else.
 if command -v cargo >/dev/null; then
   have_bins="$(printf '%s\n' "${RELEASE_BINS[@]}" | LC_ALL=C sort)"
@@ -392,15 +412,15 @@ fi
 mkdir -p "$tmp/conf/apps/desktop/src-tauri"
 printf '{"productName": "Lataris", "version": "0.2.0"}\n' >"$tmp/conf/apps/desktop/src-tauri/tauri.conf.json"
 got="$(release_artifacts "$tmp/conf" 0.1.0 x86_64-unknown-linux-gnu 1 1 | tr '\n' ' ')"
-[ "$got" = "Lataris_0.2.0_amd64.AppImage Lataris_0.2.0_amd64.deb Lataris_0.2.0_x64-setup.exe lataris-0.1.0-x86_64-pc-windows-gnu.zip lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-pos-0.1.0.tar.gz latest.json " ] &&
+[ "$got" = "Lataris_0.2.0_amd64.AppImage Lataris_0.2.0_amd64.deb Lataris_0.2.0_x64-setup.exe lataris-0.1.0-x86_64-pc-windows-gnu.zip lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip lataris-pos-0.1.0.tar.gz latest.json " ] &&
   ok "the release's file list: Linux and Windows, with the installers (named by the desktop app's version)" ||
   bad "release_artifacts: $got"
 got="$(release_artifacts "$tmp/conf" 0.1.0 x86_64-unknown-linux-gnu 1 0 | tr '\n' ' ')"
 [ "$got" = "Lataris_0.2.0_amd64.AppImage Lataris_0.2.0_amd64.deb lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-pos-0.1.0.tar.gz latest.json " ] &&
   ok "Linux only, with its installers" || bad "release_artifacts without Windows: $got"
 got="$(release_artifacts "$tmp/conf" 0.1.0 x86_64-unknown-linux-gnu 0 1 | tr '\n' ' ')"
-[ "$got" = "lataris-0.1.0-x86_64-pc-windows-gnu.zip lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-pos-0.1.0.tar.gz latest.json " ] &&
-  ok "without the installers: the Windows zip stays" || bad "release_artifacts without desktop: $got"
+[ "$got" = "lataris-0.1.0-x86_64-pc-windows-gnu.zip lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip lataris-pos-0.1.0.tar.gz latest.json " ] &&
+  ok "without the installers: the Windows zip and the miner's zip stay" || bad "release_artifacts without desktop: $got"
 got="$(release_artifacts "$tmp/conf" 0.1.0 x86_64-unknown-linux-gnu 0 0 | tr '\n' ' ')"
 [ "$got" = "lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json lataris-pos-0.1.0.tar.gz latest.json " ] &&
   ok "a build on this machine: Linux programs, point of sale, SBOM, latest.json" || bad "release_artifacts local: $got"
@@ -483,6 +503,10 @@ grep -q 'latest.json' <<<"$(release_artifacts "$tmp/conf" 0.1.0 x86_64-unknown-l
   bad "RELEASE_WINDOWS_BINS: ${RELEASE_WINDOWS_BINS[*]:-}"
 # shellcheck disable=SC2076 # a literal match
 [[ " ${RELEASE_WINDOWS_BINS[*]:-} " =~ " ltr-miner " ]] && bad "the miner is in the Windows zip" || ok "the miner is not in the Windows zip"
+[ "${RELEASE_WINDOWS_MINER_BIN:-}" = ltr-miner ] && ok "the miner is built with the Windows programs, for a zip of its own" ||
+  bad "RELEASE_WINDOWS_MINER_BIN is '${RELEASE_WINDOWS_MINER_BIN:-}'"
+grep -qF -- '"$RELEASE_WINDOWS_MINER_BIN"; do bins+=(--bin' "$ROOT/scripts/release-env.sh" &&
+  ok "release_build_windows builds the miner in the same cargo run" || bad "release_build_windows does not build the miner"
 # shellcheck disable=SC2016 # the line of release-env.sh, as written
 grep -qF -- '-C link-arg=-Wl,--no-insert-timestamp' "$ROOT/scripts/release-env.sh" &&
   ok "Windows programs are linked without a time stamp (--no-insert-timestamp)" || bad "no --no-insert-timestamp in release-env.sh"
@@ -618,6 +642,7 @@ wsrc="$tmp/wsrc" wtarget="$tmp/wtarget/$RELEASE_WINDOWS_TRIPLE/release"
 mkdir -p "$wsrc/apps/wallet-web/dist" "$wtarget" "$tmp/wbin"
 printf '<!doctype html>\n' >"$wsrc/apps/wallet-web/dist/index.html"
 printf 'readme\n' >"$wsrc/README.md" && printf 'security\n' >"$wsrc/SECURITY.md"
+mkdir -p "$wsrc/contrib/windows" && printf 'windows quick start\n' >"$wsrc/contrib/windows/WINDOWS.txt"
 for b in "${RELEASE_WINDOWS_BINS[@]}" ltr-miner; do
   mkpe "$wtarget/$b.exe" 0 && printf 'KERNEL32.dll\n' >"$wtarget/$b.exe.imports"
 done
@@ -628,9 +653,78 @@ PATH="$tmp/wbin:$PATH" release_windows_zip "$wsrc" "$tmp/wtarget" "$tmp/wstage" 
 wlist="$(python3 -I -c 'import sys, zipfile; print(" ".join(sorted(i.filename for i in zipfile.ZipFile(sys.argv[1]).infolist() if not i.is_dir())))' \
   "$tmp/wout/lataris-0.1.0-$RELEASE_WINDOWS_TRIPLE.zip" 2>&1 || true)"
 w="lataris-0.1.0-$RELEASE_WINDOWS_TRIPLE"
-[ "$st" = 0 ] && [ "$wlist" = "$w/README.md $w/SECURITY.md $w/bin/lataris-cli.exe $w/bin/latarisd.exe $w/bin/ltr-wallet-cli.exe $w/bin/ltr-walletd.exe $w/web/walletd/index.html" ] &&
-  ok "release_windows_zip: the four programs, no miner, web/walletd, README and SECURITY" ||
+[ "$st" = 0 ] && [ "$wlist" = "$w/README.md $w/SECURITY.md $w/WINDOWS.txt $w/bin/lataris-cli.exe $w/bin/latarisd.exe $w/bin/ltr-wallet-cli.exe $w/bin/ltr-walletd.exe $w/web/walletd/index.html" ] &&
+  ok "release_windows_zip: the four programs, no miner, web/walletd, README, SECURITY and WINDOWS.txt" ||
   bad "release_windows_zip: exit $st, $wlist, $(cat "$tmp/out")"
+
+# release_windows_miner_zip: ltr-miner.exe, the README and the licences, and the DLL gate. Nothing else, and
+# the program zip above has no miner.
+mkdir -p "$wsrc/contrib/windows-miner"
+printf 'miner readme\n' >"$wsrc/contrib/windows-miner/README.txt"
+printf 'licence\n' >"$wsrc/LICENSE"
+st=0
+PATH="$tmp/wbin:$PATH" release_windows_miner_zip "$wsrc" "$tmp/wtarget" "$tmp/wstage" "$tmp/wout" 0.1.0 1795392000 >"$tmp/out" 2>&1 || st=$?
+mlist="$(python3 -I -c 'import sys, zipfile; print(" ".join(sorted(i.filename for i in zipfile.ZipFile(sys.argv[1]).infolist() if not i.is_dir())))' \
+  "$tmp/wout/lataris-miner-0.1.0-$RELEASE_WINDOWS_TRIPLE.zip" 2>&1 || true)"
+m="lataris-miner-0.1.0-$RELEASE_WINDOWS_TRIPLE"
+[ "$st" = 0 ] && [ "$mlist" = "$m/LICENSE $m/README.txt $m/ltr-miner.exe" ] &&
+  ok "release_windows_miner_zip: ltr-miner.exe, README.txt and the licence, nothing else" ||
+  bad "release_windows_miner_zip: exit $st, $mlist, $(cat "$tmp/out")"
+grep -q "KERNEL32" "$tmp/out" && ok "release_windows_miner_zip: the DLL gate ran on the miner" || bad "release_windows_miner_zip: no DLL check in: $(cat "$tmp/out")"
+
+# The Windows installer and the miner's zip are a pair: the app in the installer holds the SHA-256 of the zip's
+# ltr-miner.exe. A fake 7z prints the app from FILE.app, as `7z e -so FILE lataris-desktop.exe` would.
+pair="$tmp/pair"
+mkdir -p "$pair/good" "$pair/other" "$pair/bin"
+python3 -I - "$pair" <<'EOF'
+import sys, zipfile
+d = sys.argv[1]
+for kind, body in (("good", b"miner A"), ("other", b"miner B")):
+    with zipfile.ZipFile(f"{d}/{kind}/lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip", "w") as z:
+        z.writestr("lataris-miner-0.1.0-x86_64-pc-windows-gnu/ltr-miner.exe", body)
+EOF
+hash_a="$(printf 'miner A' | sha256sum | cut -d' ' -f1)"
+printf '#!/bin/sh\ncat "$6.app" 2>/dev/null\n' >"$pair/bin/7z" && chmod 0755 "$pair/bin/7z"
+for kind in good other; do
+  printf 'installer\n' >"$pair/$kind/Lataris_0.1.0_x64-setup.exe"
+done
+printf 'MZ...%s...' "$hash_a" >"$pair/good/Lataris_0.1.0_x64-setup.exe.app"
+printf 'MZ...%s...' "$(printf 'miner A' | sha256sum | cut -d' ' -f1 | tr 0-9a-f 1-9a-f0)" >"$pair/other/Lataris_0.1.0_x64-setup.exe.app"
+paircheck() {   # paircheck DIR: the status and the words of release.sh --check-windows-pair
+  RELEASE_7Z="$pair/bin/7z" bash "$ROOT/scripts/release.sh" --check-windows-pair "$1" 2>&1
+}
+st=0; out="$(paircheck "$pair/good")" || st=$?
+[ "$st" = 0 ] && ok "release.sh --check-windows-pair: the installer built for the miner's zip passes" || bad "pair check of a pair: exit $st, $out"
+# The same installer with another miner zip (the miner replaced without the installer) fails, and so does the reverse.
+cp "$pair/other/lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip" "$pair/good/lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip"
+st=0; out="$(paircheck "$pair/good")" || st=$?
+{ [ "$st" = 1 ] && grep -q "are a pair" <<<"$out"; } && ok "release.sh --check-windows-pair: a miner zip replaced without the installer fails" || bad "replaced miner zip: exit $st, $out"
+# An installer built for another miner (replaced without the miner zip, which is still A's) fails.
+mkdir -p "$pair/repl"
+python3 -I - "$pair/repl" <<'EOF'
+import sys, zipfile
+with zipfile.ZipFile(f"{sys.argv[1]}/lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip", "w") as z:
+    z.writestr("lataris-miner-0.1.0-x86_64-pc-windows-gnu/ltr-miner.exe", b"miner A")
+EOF
+printf 'installer\n' >"$pair/repl/Lataris_0.1.0_x64-setup.exe"
+printf 'MZ...%s...' "$(printf 'miner C' | sha256sum | cut -d' ' -f1)" >"$pair/repl/Lataris_0.1.0_x64-setup.exe.app"
+st=0; out="$(paircheck "$pair/repl")" || st=$?
+{ [ "$st" = 1 ] && grep -q "are a pair" <<<"$out"; } && ok "release.sh --check-windows-pair: an installer replaced without the miner zip fails" || bad "replaced installer: exit $st, $out"
+rm "$pair/other/Lataris_0.1.0_x64-setup.exe.app"
+st=0; out="$(paircheck "$pair/other")" || st=$?
+{ [ "$st" = 1 ] && grep -q "cannot read lataris-desktop.exe" <<<"$out"; } && ok "release.sh --check-windows-pair: an installer that cannot be read fails" || bad "unreadable installer: exit $st, $out"
+rm "$pair/good/lataris-miner-0.1.0-x86_64-pc-windows-gnu.zip"
+st=0; out="$(paircheck "$pair/good")" || st=$?
+{ [ "$st" = 1 ] && grep -q "exactly one" <<<"$out"; } && ok "release.sh --check-windows-pair: an installer without a miner zip fails" || bad "no miner zip: exit $st, $out"
+
+# The Windows quick start names the data folder the programs really default to (ltr-rpc's datadir.rs, which
+# latarisd, ltr-walletd, lataris-cli, ltr-wallet-cli and ltr-miner share): %LOCALAPPDATA%\Lataris.
+if grep -qF 'join("Lataris")' "$ROOT/crates/ltr-rpc/src/datadir.rs" && grep -qF 'LOCALAPPDATA%\Lataris' "$ROOT/contrib/windows/WINDOWS.txt" &&
+  grep -qF 'LOCALAPPDATA%\Lataris' "$ROOT/contrib/windows-miner/README.txt"; then
+  ok "WINDOWS.txt and the miner's README name the programs' default data folder, %LOCALAPPDATA%\\Lataris"
+else
+  bad "WINDOWS.txt or the miner's README does not name the default data folder of crates/ltr-rpc/src/datadir.rs"
+fi
 
 # release.sh refuses bad arguments before it builds anything.
 expect 2 "unknown option --frobnicate" "an unknown option is refused" -- --frobnicate

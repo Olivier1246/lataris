@@ -1,0 +1,38 @@
+[package]
+name = "ltr-light-miner"
+description = "Solo mining over the light client: work from the PoW-checked header chain, RandomX-LTR on the CPU, found blocks sent to full nodes over P2P"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+ltr-crypto.workspace = true
+ltr-primitives.workspace = true
+ltr-consensus.workspace = true
+ltr-light = { path = "../ltr-light" }
+# The hashing alone (`hasher`, `search`, `work`): without its RPC client, pool client and command line.
+ltr-miner = { path = "../../bins/ltr-miner", default-features = false }
+ltr-randomx.workspace = true
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# A real `latarisd` on regtest, over RPC and P2P (as `ltr-light`'s tests run it).
+ltr-functional-tests = { path = "../../tests/functional" }
+# The in-process node of the testnet-template test (tests/testnet_template.rs), with the testkit's
+# stand-in proof of work in that test binary alone.
+ltr-node.workspace = true
+ltr-consensus = { workspace = true, features = ["testkit"] }
+hex.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

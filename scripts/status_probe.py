@@ -31,6 +31,7 @@ import pathlib
 import socket
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -40,6 +41,9 @@ SCHEMA = 1
 KINDS = ("latarisd", "explorer", "faucet", "pool", "http", "tcp")
 STATES = ("up", "degraded", "down")
 DEFAULT_TIMEOUT = 5.0
+# Beyond its own timeout, a target gets this long before the round reports it down without it: a name lookup
+# or a reply that trickles in byte by byte is not bounded by the socket timeout.
+DEADLINE_GRACE = 5.0
 MAX_BODY = 1 << 20
 # Every request names the probe: a reverse proxy in front of the sites may refuse urllib's default
 # ("Python-urllib/…") as a script it does not know.
@@ -355,9 +359,35 @@ def metrics_text(doc):
     return "\n".join(lines) + "\n"
 
 
+def probe_all(targets, now=time.time, grace=DEADLINE_GRACE):
+    """Every target at once, in the config's order, each given its timeout and `grace` seconds: one that
+    hangs where its socket timeout does not reach is reported down, and the round still ends in time (the
+    service's TimeoutStartSec) with every other target's answer. A hung check is left to its daemon thread."""
+    results = [None] * len(targets)
+
+    def work(i, t):
+        results[i] = probe(t, now)
+
+    threads = [threading.Thread(target=work, args=(i, t), name=f"probe-{i}", daemon=True)
+               for i, t in enumerate(targets)]
+    start = time.monotonic()
+    for th in threads:
+        th.start()
+    services = []
+    for i, (t, th) in enumerate(zip(targets, threads)):
+        limit = t["timeout"] + grace
+        th.join(max(0.0, start + limit - time.monotonic()))
+        entry = results[i]
+        if entry is None:
+            entry = {"name": t["name"], "kind": t["kind"], "status": "down", "checked_at": int(now()),
+                     "latency_ms": None, "message": f"no answer within {limit:g} s", "details": None}
+        services.append(entry)
+    return services
+
+
 def run_once(targets, out, now=time.time, metrics_out=None):
     """Probe every target and replace `out` (and `metrics_out`, if given) with the result."""
-    services = [probe(t, now) for t in targets]
+    services = probe_all(targets, now)
     doc = {"schema": SCHEMA, "generated_at": int(now()), "overall": overall(services), "services": services}
     write_atomically(out, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     if metrics_out:

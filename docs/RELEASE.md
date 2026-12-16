@@ -48,7 +48,8 @@ checks it against the run's `report.txt`, and signs it (below, "Signing"): the s
 | File | What |
 |---|---|
 | `lataris-VERSION-x86_64-unknown-linux-gnu.tar.gz` | The server release, which `contrib/deploy/provision.sh` installs. `bin/`: latarisd, lataris-cli, ltr-miner, ltr-walletd, ltr-wallet-cli, ltr-explorer, ltr-faucet, ltr-pool (`RELEASE_BINS`, every binary of the workspace; `release_test.sh` checks that). `web/walletd`, `web/explorer`, `web/faucet`: the pages `ltr-walletd`, `ltr-explorer` and `ltr-faucet` serve with `--web-dir` (`web/walletd` is also what the desktop installers carry). `web/wallet` and `web/wallet-testnet`: the web wallet's browser builds for main and for the testnet (`apps/wallet-web` built with `VITE_WALLET_BACKEND=browser` and `VITE_WALLET_NETWORK` into `dist-browser-main/` and `dist-browser/`, each from its network's wallet core, which `scripts/build-wallet-wasm.sh` builds in the same run), each with `release/current.json` and `release/SHA256SUMS` added (below, "The browser wallet"); `provision.sh` serves the one of the network it deploys as `wallet.<domain>` (main) or `testnet-wallet.<domain>`; once `apps/wallet-web` reads that variable the build fails without it, and until then the release leaves it out and its log says so. `web/website`: the website's static build (`apps/website`, served at `/`, one HTML file per page), its addresses from `contrib/deploy/site.env` (below, "The addresses"); its documentation links point into the public repository. README.md, SECURITY.md, and LICENSE files when the commit has them |
-| `lataris-VERSION-x86_64-pc-windows-gnu.zip` | The Windows programs: `bin/` latarisd.exe, lataris-cli.exe, ltr-walletd.exe, ltr-wallet-cli.exe (`RELEASE_WINDOWS_BINS`); `web/walletd` (served by `ltr-walletd --web-dir`); README.md, SECURITY.md and LICENSE files. No miner (below, "Windows") |
+| `lataris-VERSION-x86_64-pc-windows-gnu.zip` | The Windows programs: `bin/` latarisd.exe, lataris-cli.exe, ltr-walletd.exe, ltr-wallet-cli.exe (`RELEASE_WINDOWS_BINS`); `web/walletd` (served by `ltr-walletd --web-dir`); README.md, SECURITY.md, `WINDOWS.txt` (`contrib/windows/WINDOWS.txt`: a plain quick start: start the node with `latarisd.exe`, where the data goes by default (`%LOCALAPPDATA%\Lataris`, no `--datadir` needed), a wallet and an address, mining with the miner's zip, another data folder for every program) and LICENSE files. No miner (below, "Windows") |
+| `lataris-miner-VERSION-x86_64-pc-windows-gnu.zip` | The Windows miner: `ltr-miner.exe` (`RELEASE_WINDOWS_MINER_BIN`, built in the same run as the programs and checked by the same DLL gate), `README.txt` (`contrib/windows-miner/README.txt`: what it is, that antivirus programs may flag any CPU miner, how to check the file against the signed `SHA256SUMS`, how to use it with the desktop app or from the command line) and the LICENSE files. It is listed in `SHA256SUMS` like the other files, and the desktop app's installer is built knowing the SHA-256 of its `ltr-miner.exe` (below, "Windows"). Not in the program zip and not in the installer |
 | `lataris-pos-VERSION.tar.gz` | The point-of-sale server and its page: `server/dist/` (the server), `dist/` (the page it serves), `node_modules/@ltr/sdk/` (its one run-time dependency, dependency-free itself), a `package.json` with `"start": "node server/dist/main.js"`, and `POS.md`. Node.js 22 or newer runs it: `node server/dist/main.js --network …` (docs/POS.md). The build fails if the server imports any other package |
 | `Lataris_DVERSION_amd64.deb` | The desktop app for Debian and Ubuntu (DVERSION: the desktop app's own version, `apps/desktop/src-tauri/tauri.conf.json`), with latarisd, ltr-walletd, ltr-wallet-cli and the CPU miner ltr-miner; it registers `lataris:` links (the `.desktop` file's `MimeType`). docs/DESKTOP.md, "Installers" |
 | `Lataris_DVERSION_amd64.AppImage` | The desktop app as one file for other Linux systems, with the same programs and `.desktop` file |
@@ -80,7 +81,9 @@ files is a whole release: `publish_release.sh` says so and uploads the rest, but
 |---|---|
 | `lataris-VERSION-arm64.apk` | The Android app for phones and tablets (arm64-v8a), signed with the project's release key |
 | `lataris-VERSION-x86_64.apk` | The same for emulators and Chromebooks (x86_64) |
-| `SHA256SUMS.android` | SHA-256 of the two APKs |
+| `lataris-miner-VERSION-arm64.apk` | Lataris Miner, the Android app that mines on a phone (arm64-v8a), signed with the same key; an APK only, never in a store ([ANDROID.md](ANDROID.md), "Lataris Miner") |
+| `lataris-miner-VERSION-x86_64.apk` | The same for emulators and Chromebooks (x86_64) |
+| `SHA256SUMS.android` | SHA-256 of the four APKs |
 | `SHA256SUMS.android.<name>.sig` | One SSH signature of `SHA256SUMS.android` per maintainer, namespace `lataris-release` |
 
 **The addresses.** The website is built with `LTR_SITE_BASE=/`, `VITE_LTR_SOURCE_BASE` (where its
@@ -152,8 +155,34 @@ the SHA-256 the Tauri CLI's bundler checks, so the build downloads nothing.
   for `raw-dylib` crates come from `scripts/release-dlltool.sh`, and they are built from
   `/lataris-windows` (below, "What makes the bytes repeatable"). `release_zip` packs them: names sorted,
   every date the commit time, fixed modes, deflate, no extra fields.
-- **The miner** is not in the Windows release: an unsigned miner is quarantined by antivirus software. It
-  joins once the Windows files are code-signed.
+- **The miner** is not in the program zip or in the installer: an unsigned miner is quarantined by antivirus
+  software, and one flagged file must not take an installation with it. `release_build_windows` builds
+  `ltr-miner.exe` in the same cargo run, and `release_windows_miner_zip` packs it as
+  `lataris-miner-VERSION-x86_64-pc-windows-gnu.zip`: `ltr-miner.exe`, `README.txt` (from
+  `contrib/windows-miner/`) and the LICENSE files, with the same fixed names, dates and modes as the other zips. The
+  program passes `release_pe_check`. The desktop app is built knowing the miner's SHA-256: `release.sh` gives the zip
+  to `bundle-windows.sh --miner-zip`, which hashes `ltr-miner.exe` from it, exports
+  `LATARIS_WINDOWS_MINER_SHA256` and builds the app with the `windows-miner` Cargo feature (the app reads the
+  variable with `option_env!`; a build without it says that the miner is not available in it). The person
+  downloads the zip, checks it against the signed `SHA256SUMS`, and chooses `ltr-miner.exe` in the app, which takes
+  only the file with that hash (`docs/DESKTOP.md`, "Mining"). Without `--miner-zip` the app is built without the
+  feature. Because the miner's bytes are fixed by the reproducible build, the hash in the app is the one a
+  second build of the same commit gives.
+- **The installer and the miner's zip are a pair.** The app in the installer accepts the one `ltr-miner.exe` whose
+  SHA-256 it was built with, and its link to the download names `lataris-miner-<its own version>-...zip`
+  (`bundle-windows.sh` stops when that name is not the zip's, or when the app's version differs between
+  `tauri.conf.json` and `src-tauri/Cargo.toml`). A release is patched in place (no new version for a fix), so:
+  - a patch that changes the bytes of `ltr-miner.exe` replaces the installer **and** the miner's zip together, with
+    `SHA256SUMS` and its signatures (and `latest.json` if it changes). Replaced alone, the zip is a miner the
+    installed apps refuse ("That file is not the ltr-miner.exe that belongs to this version"), and the installer
+    alone is an app that wants a miner nobody can download;
+  - a patch that does not change `ltr-miner.exe` leaves the published miner zip untouched. An installer rebuilt from
+    the patched commit takes the unchanged `ltr-miner.exe` (the miner's build is reproducible), so the pair still
+    matches; do not upload a rebuilt zip beside it unless its hash is the same;
+  - `scripts/release.sh --check-windows-pair DIR` reads the app out of the installer in `DIR` (7-Zip) and fails unless
+    it holds the SHA-256 of the zip's `ltr-miner.exe`; `--verify` runs the same check when both files are in the
+    directory, and `bundle-windows.sh --miner-zip` runs it on the installer it has just built. People who have an
+    older app than the release see the "wrong file" note, which says to install the app again from the download page.
 - **The DLL gate** (`release_pe_check`): every program, and the desktop app, may import only Windows' own
   DLLs (`RELEASE_PE_SYSTEM_DLLS`, and the API sets `api-ms-win-*`), the app `WebView2Loader.dll` besides,
   and none may carry a link time stamp. A MinGW runtime DLL (`libgcc_s_seh-1.dll`, `libwinpthread-1.dll`)
@@ -162,10 +191,10 @@ the SHA-256 the Tauri CLI's bundler checks, so the build downloads nothing.
 - **The installer** (`apps/desktop/scripts/bundle-windows.sh`): the three programs and the web wallet are
   staged byte for byte from the zip, and the Tauri CLI builds the app for `x86_64-pc-windows-gnu` and the
   NSIS installer from the repository's template, `apps/desktop/src-tauri/windows/installer.nsi`
-  (tauri-bundler 2.11.0's, with four marked changes: `SetDateSave off`, so it stores no file dates; a
+  (tauri-bundler 2.11.0's, with five marked changes: `SetDateSave off`, so it stores no file dates; a
   per-user installation in `%LOCALAPPDATA%\Programs\Lataris`; the Restart Manager macros from
   `windows/RestartManager.nsh`, which NSIS 3.08 lacks; and the install folders created in a sorted order,
-  where the bundler's own list comes from a hash set in a different order each run). It installs per user (`installMode: currentUser`),
+  where the bundler's own list comes from a hash set in a different order each run; and the uninstaller deleting `bin\ltr-miner.exe` and its `.part`, which the app copies there when the person chooses the miner). It installs per user (`installMode: currentUser`),
   so no administrator is asked, in English, with `WebView2Loader.dll` beside `lataris-desktop.exe` (a
   windows-gnu program loads WebView2 through it). WebView2 is part of Windows 10 and 11; where it is
   missing the installer downloads Microsoft's bootstrapper (`downloadBootstrapper`). There is no MSI. It
@@ -192,19 +221,20 @@ Privacy & Security, "Open Anyway"). Put the artifact's files into the release di
 `release.sh` wrote, before signing.
 
 ## Android
-`.github/workflows/release-android.yml` builds the Android app for a pushed `v*` tag (or by hand on one) in
-three jobs. **build**, with no secret and no Environment, runs `apps/mobile/scripts/build-apk.sh --unsigned`
-(every build dependency runs here) and uploads the unsigned arm64 and x86_64 APKs. **sign**, in the GitHub
+`.github/workflows/release-android.yml` builds the Android apps (the wallet and Lataris Miner) for a pushed `v*` tag (or by
+hand on one) in three jobs. **build**, with no secret and no Environment, runs `apps/mobile/scripts/build-apk.sh --unsigned`
+and then `apps/miner/scripts/build-apk.sh --unsigned` (every build dependency runs here) and uploads the unsigned arm64 and
+x86_64 APKs of both (`lataris-VERSION-<abi>-unsigned.apk`, `lataris-miner-VERSION-<abi>-unsigned.apk`). **sign**, in the GitHub
 Environment `release`, checks out only `contrib/android-release-cert.sha256`, downloads the APKs, the JDK and
 Google's build-tools 36.0.0 archive (its SHA-256 pinned in the workflow), and only then writes the keystore,
 runs `zipalign -P 16` and `apksigner`, deletes the keystore (also when a step fails), checks that each APK is
 signed by one certificate, the one `contrib/android-release-cert.sha256` names, and writes `SHA256SUMS.android`
 (review F, M2). **check**, with no secret, runs `check-apk.sh` in release mode on the signed APKs (signature not
 the Android debug key, 16 KB alignment, permissions, no backup, not debuggable, no smoke override) and only then
-uploads `lataris-VERSION-arm64.apk`, `lataris-VERSION-x86_64.apk` and `SHA256SUMS.android` as the artifact
-`lataris-android`. The sign job stops before it writes the key unless the Environment holds all four Android
+uploads `lataris-VERSION-arm64.apk`, `lataris-VERSION-x86_64.apk`, `lataris-miner-VERSION-arm64.apk`,
+`lataris-miner-VERSION-x86_64.apk` and `SHA256SUMS.android` (over the four) as the artifact `lataris-android`. The sign job stops before it writes the key unless the Environment holds all four Android
 secrets (below, "The Android signing secrets") and the certificate file is filled; the build stops unless the
-tag names the version `Cargo.toml` and `apps/mobile/src-tauri/tauri.conf.json` declare. The APKs are not reproducible from the pinned image: the
+tag names the version `Cargo.toml`, `apps/mobile/src-tauri/tauri.conf.json` and `apps/miner/src-tauri/tauri.conf.json` declare. The APKs are not reproducible from the pinned image: the
 signature carries the key, and Gradle's output is not byte for byte stable. What the signatures cover are the
 bytes the workflow built. Put the artifact's files into the release directory beside what `release.sh` wrote,
 before signing. The release key's certificate SHA-256 (`apksigner verify --print-certs`) is in the run's
@@ -219,11 +249,11 @@ gh run download <run> --repo lataris-network/lataris --name lataris-android-unsi
 apps/mobile/scripts/sign-release.sh --unsigned unsigned --out dist \
   --keystore <dir>/lataris-release.jks --store-pass-file <dir>/store-password
 ```
-**Replacing a release's Android files.** The Android app can be corrected without a new version: start the
+**Replacing a release's Android files.** The Android apps can be corrected without a new version: start the
 workflow by hand on `main` (`gh workflow run release-android.yml --ref main`). Only the build job accepts that,
 and only when started by hand; it builds the version `main` declares and uploads `lataris-android-unsigned`.
 Sign it on the release machine as above, sign the new `SHA256SUMS.android` with both release keys, replace the
-two APKs, `SHA256SUMS.android` and its signatures in the published release, and say in the release notes which
+APKs, `SHA256SUMS.android` and its signatures in the published release, and say in the release notes which
 commit the APKs were built from. The app keeps its version and version code, so it installs over the copy it
 replaces. Nothing else of a published release is ever replaced.
 
@@ -454,7 +484,7 @@ scripts/publish_release.sh --create        # gh release create v<version> --draf
 ```
 It checks before anything: the notes exist; the directory is a release of that version; every file matches
 `SHA256SUMS`, `SHA256SUMS.macos` and `SHA256SUMS.android` (each when it is there; with `SHA256SUMS.android`, both APKs
-`lataris-<version>-arm64.apk` and `-x86_64.apk` must be there); nothing else is there besides them and their signatures; and
+`lataris-<version>-arm64.apk` and `-x86_64.apk` must be there, and Lataris Miner's `lataris-miner-<version>-arm64.apk` and `-x86_64.apk` when the sums name them); nothing else is there besides them and their signatures; and
 `release.sh --verify` passes (two valid signatures by distinct keys of `contrib/release-signers`, or of the
 file `--signers` names). A release nobody signed, or one key alone, is refused, dry run or not: nothing
 reaches GitHub, not even a draft. It uploads every file, the `.sig` files included. `--verify-tag`: the tag

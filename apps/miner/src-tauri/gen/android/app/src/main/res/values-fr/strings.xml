@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">Minage</string>
+    <string name="notification_starting">Démarrage</string>
+    <string name="notification_syncing">Lecture de la chaîne</string>
+    <string name="notification_mining">Minage : %1$s</string>
+    <string name="notification_paused_not_charging">En attente : ne charge pas</string>
+    <string name="notification_paused_hot">En attente : le téléphone est chaud</string>
+    <string name="notification_paused_battery_saver">En attente : l’économiseur de batterie est activé</string>
+    <string name="notification_clock_wrong">En attente : l’horloge du téléphone est incorrecte</string>
+    <string name="notification_error">Arrêté : le mineur n’a pas pu fonctionner</string>
+    <string name="notification_stop">Arrêter</string>
+</resources>

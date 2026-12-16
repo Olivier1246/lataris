@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">Minimi</string>
+    <string name="notification_starting">Po niset</string>
+    <string name="notification_syncing">Po lexohet zinxhiri</string>
+    <string name="notification_mining">Po minohet: %1$s</string>
+    <string name="notification_paused_not_charging">Në pritje: nuk po karikohet</string>
+    <string name="notification_paused_hot">Në pritje: telefoni është i nxehtë</string>
+    <string name="notification_paused_battery_saver">Në pritje: kursimi i baterisë është aktiv</string>
+    <string name="notification_clock_wrong">Në pritje: ora e telefonit është e gabuar</string>
+    <string name="notification_error">Ndalur: minatori nuk mundi të funksionojë</string>
+    <string name="notification_stop">Ndal</string>
+</resources>

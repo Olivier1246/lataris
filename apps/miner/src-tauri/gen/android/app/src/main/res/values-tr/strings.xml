@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">Madencilik</string>
+    <string name="notification_starting">Başlatılıyor</string>
+    <string name="notification_syncing">Zincir okunuyor</string>
+    <string name="notification_mining">Madencilik yapılıyor: %1$s</string>
+    <string name="notification_paused_not_charging">Bekliyor: şarj olmuyor</string>
+    <string name="notification_paused_hot">Bekliyor: telefon ısınmış</string>
+    <string name="notification_paused_battery_saver">Bekliyor: pil tasarrufu açık</string>
+    <string name="notification_clock_wrong">Bekliyor: telefonun saati yanlış</string>
+    <string name="notification_error">Durdu: madenci çalışamadı</string>
+    <string name="notification_stop">Durdur</string>
+</resources>

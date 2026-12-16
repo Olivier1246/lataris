@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">التعدين</string>
+    <string name="notification_starting">جارٍ البدء</string>
+    <string name="notification_syncing">جارٍ قراءة السلسلة</string>
+    <string name="notification_mining">التعدين جارٍ: %1$s</string>
+    <string name="notification_paused_not_charging">في الانتظار: لا يُشحن</string>
+    <string name="notification_paused_hot">في الانتظار: الهاتف ساخن</string>
+    <string name="notification_paused_battery_saver">في الانتظار: وضع توفير الطاقة مفعّل</string>
+    <string name="notification_clock_wrong">في الانتظار: ساعة الهاتف غير صحيحة</string>
+    <string name="notification_error">توقف: تعذّر تشغيل المُعدِّن</string>
+    <string name="notification_stop">إيقاف</string>
+</resources>

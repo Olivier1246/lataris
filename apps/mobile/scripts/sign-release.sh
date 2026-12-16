@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sign a release's unsigned APKs on the release machine: the machine that holds the release signing keys
 # (docs/ANDROID.md, "Release signing"; docs/RELEASE.md, "Android"). The APKs are the artifact
-# lataris-android-unsigned of .github/workflows/release-android.yml's build job, built from the tag with no
+# lataris-android-unsigned of .github/workflows/release-android.yml's build job (the wallet's APKs, and Lataris
+# Miner's: apps/miner), built from the tag with no
 # secret; the Android release key stays on this machine and is never uploaded. The steps are the workflow's own
 # signing job's: zipalign (16 KB pages), apksigner with the release key, each signature's certificate compared
 # with contrib/android-release-cert.sha256, check-apk.sh in release mode, then SHA256SUMS.android.
@@ -9,9 +10,12 @@
 #   apps/mobile/scripts/sign-release.sh --unsigned DIR --out DIR --keystore FILE --store-pass-file FILE
 #                                       [--key-pass-file FILE] [--alias NAME] [--version X.Y.Z]
 #
-#   --unsigned DIR          holds lataris-<version>-arm64-unsigned.apk and lataris-<version>-x86_64-unsigned.apk
-#   --out DIR               receives lataris-<version>-arm64.apk, lataris-<version>-x86_64.apk and
-#                           SHA256SUMS.android, and nothing else; it must not hold any of them yet
+#   --unsigned DIR          holds lataris-<version>-arm64-unsigned.apk and lataris-<version>-x86_64-unsigned.apk,
+#                           and Lataris Miner's lataris-miner-<version>-arm64-unsigned.apk and
+#                           lataris-miner-<version>-x86_64-unsigned.apk (both, or neither: a release without
+#                           the miner app is the older shape)
+#   --out DIR               receives the same names without "-unsigned" and SHA256SUMS.android over them,
+#                           and nothing else; it must not hold any of them yet
 #   --keystore FILE         the release keystore (lataris-release.jks)
 #   --store-pass-file FILE  a file whose first line is the store password, readable by its owner only; the
 #                           password is never an argument, so it reaches neither the process list nor the history
@@ -74,12 +78,20 @@ esac
 [ "${#expected}" = 64 ] || fail "contrib/android-release-cert.sha256: one SHA-256, 64 lowercase hex digits"
 
 abis=(arm64 x86_64)
-for abi in "${abis[@]}"; do
-  [ -f "$unsigned/lataris-$version-$abi-unsigned.apk" ] ||
-    fail "no lataris-$version-$abi-unsigned.apk in $unsigned (release-android.yml's artifact lataris-android-unsigned)"
+# The apps: the wallet (lataris-<version>-<abi>) and Lataris Miner (lataris-miner-<version>-<abi>), which is signed too
+# when its APKs are in the directory, and then both of them must be.
+apps=(lataris)
+compgen -G "$unsigned/lataris-miner-$version-*-unsigned.apk" >/dev/null && apps+=(lataris-miner)
+files=()
+for app in "${apps[@]}"; do
+  for abi in "${abis[@]}"; do
+    [ -f "$unsigned/$app-$version-$abi-unsigned.apk" ] ||
+      fail "no $app-$version-$abi-unsigned.apk in $unsigned (release-android.yml's artifact lataris-android-unsigned)"
+    files+=("$app-$version-$abi.apk")
+  done
 done
 mkdir -p "$out"
-for name in "lataris-$version-arm64.apk" "lataris-$version-x86_64.apk" SHA256SUMS.android; do
+for name in "${files[@]}" SHA256SUMS.android; do
   [ ! -e "$out/$name" ] || fail "$out already holds $name: a release's files are signed once"
 done
 
@@ -88,12 +100,11 @@ keytool -list -keystore "$keystore" -alias "$alias" -storepass:file "$store_pass
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-for abi in "${abis[@]}"; do
-  name="lataris-$version-$abi.apk"
+for name in "${files[@]}"; do
   echo "==> $name"
-  zipalign -P 16 -f 4 "$unsigned/lataris-$version-$abi-unsigned.apk" "$tmp/aligned-$abi.apk"
+  zipalign -P 16 -f 4 "$unsigned/${name%.apk}-unsigned.apk" "$tmp/aligned-$name"
   apksigner sign --ks "$keystore" --ks-key-alias "$alias" "${pass_args[@]}" \
-    --out "$tmp/$name" "$tmp/aligned-$abi.apk"
+    --out "$tmp/$name" "$tmp/aligned-$name"
   # Signed by the release key alone, the certificate the tracked file names.
   certs="$(apksigner verify --print-certs "$tmp/$name")"
   # One line per signer ("Signer #1 certificate SHA-256 digest: ..."; apksigner 37 writes "V3.0 Signer:
@@ -105,9 +116,10 @@ for abi in "${abis[@]}"; do
   "$here/check-apk.sh" "$tmp/$name"
 done
 
-(cd "$tmp" && sha256sum "lataris-$version-arm64.apk" "lataris-$version-x86_64.apk" >SHA256SUMS.android)
-[ "$(wc -l <"$tmp/SHA256SUMS.android")" = 2 ] || fail "expected 2 files (arm64 and x86_64)"
-cp "$tmp/lataris-$version-arm64.apk" "$tmp/lataris-$version-x86_64.apk" "$tmp/SHA256SUMS.android" "$out/"
-echo "sign-release.sh: OK: $out holds the two APKs and SHA256SUMS.android"
+(cd "$tmp" && sha256sum "${files[@]}" >SHA256SUMS.android)
+[ "$(wc -l <"$tmp/SHA256SUMS.android")" = "${#files[@]}" ] || fail "expected ${#files[@]} files (${apps[*]}, arm64 and x86_64)"
+for name in "${files[@]}"; do cp "$tmp/$name" "$out/"; done
+cp "$tmp/SHA256SUMS.android" "$out/"
+echo "sign-release.sh: OK: $out holds the ${#files[@]} APKs and SHA256SUMS.android"
 cat "$out/SHA256SUMS.android"
 echo "certificate SHA-256 digest: $expected"

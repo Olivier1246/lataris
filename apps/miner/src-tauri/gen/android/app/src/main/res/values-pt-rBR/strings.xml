@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">Mineração</string>
+    <string name="notification_starting">Iniciando</string>
+    <string name="notification_syncing">Lendo a cadeia</string>
+    <string name="notification_mining">Minerando: %1$s</string>
+    <string name="notification_paused_not_charging">Em espera: não está carregando</string>
+    <string name="notification_paused_hot">Em espera: o celular está quente</string>
+    <string name="notification_paused_battery_saver">Em espera: a economia de bateria está ativada</string>
+    <string name="notification_clock_wrong">Em espera: o relógio do celular está errado</string>
+    <string name="notification_error">Parado: o minerador não conseguiu funcionar</string>
+    <string name="notification_stop">Parar</string>
+</resources>

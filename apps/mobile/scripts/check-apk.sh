@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Check a built APK against the app's rules (docs/ANDROID.md, "Security"). Usage:
+# Check a built APK against its app's rules (docs/ANDROID.md, "Security"; the app is the wallet, org.lataris.wallet, or
+# Lataris Miner, org.lataris.miner, which badging names: each has its own permissions). Usage:
 #   scripts/check-apk.sh <apk> [--smoke|--debug-signed]
 #     --smoke         the emulator test build, which must carry the override (debug-signed)
 #     --debug-signed  a test build of the release code signed with the debug key (build-apk.sh --debug-sign)
@@ -31,6 +32,11 @@ zipalign -c -P 16 -v 4 "$apk" | tail -2
 echo "== manifest"
 aapt2 dump badging "$apk" > "$tmp/badging.txt"
 aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$tmp/manifest.txt"
+pkg="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$tmp/badging.txt")"
+case "$pkg" in
+  org.lataris.wallet | org.lataris.miner) echo "package: $pkg" ;;
+  *) fail "unexpected package '$pkg'" ;;
+esac
 perms="$(grep -o "uses-permission: name='[^']*'" "$tmp/badging.txt" | sed "s/.*name='//;s/'//" | sort | tr '\n' ' ')"
 echo "permissions: $perms"
 for p in $perms; do
@@ -39,7 +45,12 @@ for p in $perms; do
     *.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION) ;;  # added by AndroidX for every app
     # Biometric unlock (androidx.biometric's manifest): normal permissions, granted at install, never asked for.
     # USE_FINGERPRINT is the one Android 8 and 8.1 use.
-    android.permission.USE_BIOMETRIC|android.permission.USE_FINGERPRINT) ;;
+    android.permission.USE_BIOMETRIC|android.permission.USE_FINGERPRINT)
+      [ "$pkg" = org.lataris.wallet ] || fail "$pkg asks for $p: only the wallet unlocks by biometrics" ;;
+    # Lataris Miner's foreground service (docs/ANDROID.md, "Lataris Miner"): the service and its type, the wake lock held
+    # only while mining, and the notification. No boot permission: it never starts by itself after a reboot.
+    android.permission.FOREGROUND_SERVICE|android.permission.FOREGROUND_SERVICE_SPECIAL_USE|android.permission.WAKE_LOCK|android.permission.POST_NOTIFICATIONS)
+      [ "$pkg" = org.lataris.miner ] || fail "$pkg asks for $p: only Lataris Miner runs a foreground service" ;;
     android.permission.ACCESS_LOCAL_NETWORK)         # the emulator smoke build's host loopback only
       [ "$smoke" = "--smoke" ] || fail "a release build asks for the local network" ;;
     *) fail "unexpected permission $p" ;;
@@ -49,6 +60,12 @@ grep -Eq "allowBackup.*=(false|\(type 0x12\)0x0)" "$tmp/manifest.txt" || fail "a
 grep -q "dataExtractionRules" "$tmp/manifest.txt" || fail "no dataExtractionRules"
 grep -Eq "debuggable.*=(true|\(type 0x12\)0xffffffff)" "$tmp/manifest.txt" && fail "the APK is debuggable"
 echo "backup off, extraction rules set, not debuggable"
+if [ "$pkg" = org.lataris.miner ]; then
+  # Never started by the phone's boot, and its one service is private.
+  grep -q "BOOT_COMPLETED" "$tmp/manifest.txt" && fail "Lataris Miner listens for the boot"
+  grep -q "foregroundServiceType" "$tmp/manifest.txt" || fail "Lataris Miner's service has no foregroundServiceType"
+  echo "miner: no boot receiver, the service has its foreground type"
+fi
 
 echo "== native libraries (ELF segments 16 KB aligned)"
 unzip -q "$apk" 'lib/*' -d "$tmp/x" 2>/dev/null || fail "no native libraries"

@@ -19,6 +19,11 @@
 #                                    ltr-walletd.exe, ltr-wallet-cli.exe (RELEASE_WINDOWS_BINS; not the miner),
 #                                    web/walletd, README.md, SECURITY.md (and LICENSE*); cross-built with
 #                                    MinGW-w64, every program checked to import only Windows' own DLLs
+#   lataris-miner-VERSION-x86_64-pc-windows-gnu.zip
+#                                    the Windows miner as a file of its own (--in-image only): ltr-miner.exe,
+#                                    README.txt (contrib/windows-miner/README.txt) and LICENSE*; built in the
+#                                    same run as the zip above, and not in it or in the installer, which
+#                                    knows only its SHA-256 (the person chooses the downloaded file)
 #   Lataris_DV_amd64.deb             the desktop app's Linux installers (--in-image only; DV is the desktop
 #   Lataris_DV_amd64.AppImage        app's version, apps/desktop/src-tauri/tauri.conf.json), built from
 #                                    the tarball above by apps/desktop/scripts/bundle-linux.sh
@@ -49,6 +54,7 @@
 #                           [--dist DIR] [--work DIR] [COMMIT]
 #        scripts/release.sh --wallet-only [--in-image] [--dist DIR] [--work DIR] [COMMIT]
 #        scripts/release.sh --verify DIR [--signers FILE] [--min-signers N]
+#        scripts/release.sh --check-windows-pair DIR
 #
 # --in-image builds in the pinned image of the commit's contrib/build-image/Dockerfile: the image is built
 # (or taken from docker's cache), the commit's dependencies are fetched with network (`cargo fetch
@@ -303,8 +309,32 @@ release_verify() {
     fi
     report+="; latest.json: signed by ${#signed_by[@]} distinct keys for the update notice"
   fi
+  # The Windows installer and the miner's zip are a pair (release_windows_pair_check).
+  shopt -s nullglob
+  local setups=("$dir"/Lataris_*_x64-setup.exe) minerzips=("$dir"/lataris-miner-*-"$RELEASE_WINDOWS_TRIPLE".zip)
+  shopt -u nullglob
+  # A release with an installer and no miner zip (0.1.0, before the miner became a file of its own) has no
+  # pair to check; a miner zip without its installer, or more than one of either, is a mistake.
+  if [ ${#setups[@]} -gt 1 ] || [ ${#minerzips[@]} -gt 1 ] || { [ ${#minerzips[@]} -eq 1 ] && [ ${#setups[@]} -eq 0 ]; }; then
+    echo "release.sh --verify: FAILED: the Windows installer and the miner's zip go together: found ${#setups[@]} installer(s) and ${#minerzips[@]} miner zip(s)" >&2
+    return 1
+  fi
+  if [ ${#setups[@]} -eq 1 ] && [ ${#minerzips[@]} -eq 1 ]; then
+    release_windows_pair_check "${setups[0]}" "${minerzips[0]}" >&2 || return 1
+    report+="; the Windows installer accepts the miner's zip"
+  fi
   echo "release.sh --verify: OK: $report"
 }
+
+if [ "${1:-}" = "--check-windows-pair" ]; then
+  [ -n "${2:-}" ] || { echo "usage: scripts/release.sh --check-windows-pair DIR" >&2; exit 2; }
+  shopt -s nullglob
+  cw=("$2"/Lataris_*_x64-setup.exe) cz=("$2"/lataris-miner-*-"$RELEASE_WINDOWS_TRIPLE".zip)
+  shopt -u nullglob
+  [ ${#cw[@]} -eq 1 ] && [ ${#cz[@]} -eq 1 ] || { echo "release.sh --check-windows-pair: $2 needs exactly one Lataris_*_x64-setup.exe and one lataris-miner-*-$RELEASE_WINDOWS_TRIPLE.zip (found ${#cw[@]} and ${#cz[@]})" >&2; exit 1; }
+  release_windows_pair_check "${cw[0]}" "${cz[0]}"
+  exit $?
+fi
 
 if [ "${1:-}" = "--verify" ]; then
   [ -n "${2:-}" ] || { echo "usage: scripts/release.sh --verify DIR [--signers FILE] [--min-signers N]" >&2; exit 2; }
@@ -402,7 +432,7 @@ build_wallet_only() {
 # WINDOWS=1 the Windows files (the program zip, and with DESKTOP=1 the installer).
 build_all() {
   local src="$1" work="$2" dist="$3" rev="$4" epoch="$5" version="$6" desktop="$7" windows="$8"
-  local triple name stage site_env site_args w f imports want have line wname="" sbom_windows=()
+  local triple name stage site_env site_args w f imports want have line wname="" mname="" sbom_windows=()
   local pnpm_opts=(--frozen-lockfile --offline)
   triple="$(rustc -vV | sed -n 's/^host: //p')"
   name="lataris-$version-$triple"
@@ -493,9 +523,12 @@ EOF
   if [ "$windows" = 1 ]; then
     wname="lataris-$version-$RELEASE_WINDOWS_TRIPLE"
     echo "==> $wname.zip: ${RELEASE_WINDOWS_BINS[*]} (built from $wdir)"
-    run_heavy release-windows env CARGO_HOME="$wdir/cache/cargo" bash -c "$(declare -p RELEASE_WINDOWS_TRIPLE RELEASE_WINDOWS_BINS)
+    run_heavy release-windows env CARGO_HOME="$wdir/cache/cargo" bash -c "$(declare -p RELEASE_WINDOWS_TRIPLE RELEASE_WINDOWS_BINS RELEASE_WINDOWS_MINER_BIN)
       $(declare -f release_remap_check release_build_windows); release_build_windows '$wdir/src' '$wdir/target-windows'"
     release_windows_zip "$src" "$work/target-windows" "$stage" "$dist" "$version" "$epoch"
+    mname="lataris-miner-$version-$RELEASE_WINDOWS_TRIPLE"
+    echo "==> $mname.zip: $RELEASE_WINDOWS_MINER_BIN.exe, README.txt"
+    release_windows_miner_zip "$src" "$work/target-windows" "$stage" "$dist" "$version" "$epoch"
   fi
 
   if [ "$desktop" = 1 ]; then
@@ -509,7 +542,8 @@ EOF
       # would install again before `pnpm exec tauri` and the bundler's `pnpm run build`, which needs the
       # network and empties node_modules/.pnpm without it. The install above is the one to use.
       run_heavy release-desktop-windows env CARGO_HOME="$wdir/cache/cargo" pnpm_config_verify_deps_before_run=false \
-        bash "$wdir/src/apps/desktop/scripts/bundle-windows.sh" --from-release "$dist/$wname.zip" --out "$dist"
+        bash "$wdir/src/apps/desktop/scripts/bundle-windows.sh" --from-release "$dist/$wname.zip" \
+        --miner-zip "$dist/$mname.zip" --out "$dist"
       # The installer's parts that are not crates, for the SBOM: NSIS's stub and plugins (Debian's
       # nsis-common) and tauri's NSIS plugin (the image's copy, the x86-unicode DLL the installer carries).
       sbom_windows=(--windows "$(dpkg-query -W -f '${Version}' nsis-common)" "$LATARIS_NSIS_TAURI_UTILS_VERSION"

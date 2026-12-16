@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-miner-open-block"
+description = "Enables the miner_open_block command without any pre-configured scope."
+commands.allow = ["miner_open_block"]
+
+[[permission]]
+identifier = "deny-miner-open-block"
+description = "Denies the miner_open_block command without any pre-configured scope."
+commands.deny = ["miner_open_block"]

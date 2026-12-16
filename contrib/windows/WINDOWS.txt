@@ -1,0 +1,94 @@
+Lataris on Windows: quick start
+===============================
+
+This zip holds the programs of Lataris for Windows, without the desktop app:
+
+  bin\latarisd.exe        the node
+  bin\lataris-cli.exe     asks the node questions
+  bin\ltr-walletd.exe     the wallet service (and the web wallet, in web\walletd)
+  bin\ltr-wallet-cli.exe  the wallet's command-line tool
+
+If you would rather click than type, install the Lataris desktop app from the
+download page: it runs the node and the wallet for you, and asks where to keep
+its data on the first start (the default is fine).
+
+The commands below are typed in a Command Prompt or PowerShell, in the folder
+that holds the programs (open the bin folder in File Explorer, click its address
+bar, type cmd and press Enter).
+
+1. Start the node
+-----------------
+    latarisd.exe
+
+That is all. The node joins the Lataris main network by default, finds other
+nodes by itself and starts downloading the chain. Leave the window open; press
+Ctrl+C in it to stop the node.
+
+Where the data goes. You do not have to give a data folder. Without --datadir
+every program keeps its data in
+
+    %LOCALAPPDATA%\Lataris
+
+which is C:\Users\<you>\AppData\Local\Lataris (type %LOCALAPPDATA% in File
+Explorer's address bar to get there). The node's chain is in the main folder
+under it, C:\Users\<you>\AppData\Local\Lataris\main. The desktop app keeps its
+own data elsewhere (%LOCALAPPDATA%\Lataris Desktop), so the two never meet.
+
+Check on it from a second window:
+
+    lataris-cli.exe getblockchaininfo
+
+lataris-cli.exe, ltr-walletd.exe, ltr-wallet-cli.exe and ltr-miner.exe look for
+the node's cookie (the file that lets them talk to it) in the same folder, so they
+need no settings either, as long as you start them without --datadir too.
+
+2. Make a wallet and an address
+-------------------------------
+    ltr-wallet-cli.exe create
+
+It asks for a password (twice) and prints 24 recovery words once. Write them on
+paper and keep them offline: they are the only way back to the wallet. Then,
+in one window leave the wallet service running:
+
+    ltr-walletd.exe
+
+and in another ask it for an address:
+
+    ltr-wallet-cli.exe call getnewaddress
+
+3. Mine with ltr-miner.exe
+--------------------------
+ltr-miner.exe is not in this zip (antivirus programs may flag any CPU miner). It
+is a separate file of the same release, lataris-miner-<version>-x86_64-pc-windows-gnu.zip,
+with its own README.txt. With the node from step 1 running and the address from step 2:
+
+    ltr-miner.exe --address <your address>
+
+It finds the node by itself in the same data folder. It uses all processor
+threads: add --threads 2 to use fewer. A reward is paid to the address when
+the node accepts a block you made.
+
+4. Another folder for the data
+------------------------------
+Give every program the same --datadir. Put the path in quotes when it holds
+a space:
+
+    latarisd.exe --datadir "D:\Lataris"
+    lataris-cli.exe --datadir "D:\Lataris" getblockchaininfo
+    ltr-walletd.exe --datadir "D:\Lataris"
+    ltr-wallet-cli.exe --datadir "D:\Lataris" call getnewaddress
+    ltr-miner.exe --datadir "D:\Lataris" --address <your address>
+
+The path must be a full one (D:\Lataris, not just Lataris). The node creates
+the folder if it is missing. Instead of repeating --datadir you can set it once
+for the window, in PowerShell:
+
+    $env:LTR_DATADIR = "D:\Lataris"
+
+or in a Command Prompt:
+
+    set LTR_DATADIR=D:\Lataris
+
+Every command above lists its options with --help, for example latarisd.exe --help.
+
+More: README.md, and https://github.com/lataris-network/lataris

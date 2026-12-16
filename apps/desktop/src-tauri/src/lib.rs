@@ -23,6 +23,8 @@ pub mod deeplink;
 pub mod diagnostics;
 pub mod links;
 pub mod miner;
+pub mod minerinstall;
+pub mod minerstats;
 pub mod native;
 pub mod open;
 pub mod payments;
@@ -598,6 +600,54 @@ fn set_mining(webview: Webview, state: State<'_, AppState>, on: bool) -> Result<
     Ok(())
 }
 
+/// Windows: let the person choose the `ltr-miner.exe` they downloaded (a file dialog), and take it if
+/// it is the miner this release expects. `None`: they closed the dialog. The answer is what the
+/// mining card shows next.
+#[tauri::command(async)]
+fn choose_miner(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<minerinstall::MinerFile>, String> {
+    only_main(&webview)?;
+    let Some(chosen) = app
+        .dialog()
+        .file()
+        .set_title("ltr-miner.exe")
+        .add_filter("ltr-miner.exe", &["exe"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    state.sup.accept_miner(path).map(Some)
+}
+
+/// The setup screen's "Change…": the folder the person picks in the system's folder dialog, as
+/// text for the data directory field (which is checked as typed text is), or `None` when they
+/// closed the dialog without picking one.
+#[tauri::command(async)]
+fn choose_data_folder(webview: Webview, app: AppHandle) -> Result<Option<String>, String> {
+    only_main(&webview)?;
+    let Some(chosen) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// [`choose_miner`] with the file named: what the dialog's answer goes through, and what the
+/// Windows smoke test calls. Whatever file is named, only the one with the expected SHA-256 is taken.
+#[tauri::command(async)]
+fn accept_miner(
+    webview: Webview,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<minerinstall::MinerFile, String> {
+    only_main(&webview)?;
+    state.sup.accept_miner(PathBuf::from(path))
+}
+
 /// Forget the notice about a `lataris:` link that was not opened.
 #[tauri::command]
 fn dismiss_link_notice(webview: Webview, state: State<'_, AppState>) -> Result<(), String> {
@@ -618,6 +668,8 @@ enum LinkRequest {
     Faucet,
     ExplorerAddress,
     ExplorerTx { txid: String },
+    ExplorerBlock { hash: String },
+    MinerDownload,
 }
 
 /// A receive address of the running wallet.
@@ -651,6 +703,8 @@ fn open_link(
             address: receive_address(&state)?,
         },
         LinkRequest::ExplorerTx { txid } => links::Link::ExplorerTx { txid },
+        LinkRequest::ExplorerBlock { hash } => links::Link::ExplorerBlock { hash },
+        LinkRequest::MinerDownload => links::Link::MinerDownload,
     };
     let url = links::url(&link, &links::Facts::here(network), network)?;
     open::url(&url)
@@ -1204,6 +1258,9 @@ pub fn run() {
             set_preferences,
             set_native_text,
             set_mining,
+            choose_miner,
+            choose_data_folder,
+            accept_miner,
             open_link,
             save_diagnostics,
             check_updates_now,

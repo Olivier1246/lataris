@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">挖矿</string>
+    <string name="notification_starting">正在启动</string>
+    <string name="notification_syncing">正在读取链</string>
+    <string name="notification_mining">正在挖矿：%1$s</string>
+    <string name="notification_paused_not_charging">等待中：未在充电</string>
+    <string name="notification_paused_hot">等待中：手机温度偏高</string>
+    <string name="notification_paused_battery_saver">等待中：省电模式已开启</string>
+    <string name="notification_clock_wrong">等待中：手机时钟不正确</string>
+    <string name="notification_error">已停止：矿工无法运行</string>
+    <string name="notification_stop">停止</string>
+</resources>

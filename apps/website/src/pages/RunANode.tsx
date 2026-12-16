@@ -97,6 +97,12 @@ devnet/down.sh`}</Block>
         </ul>
       </Section>
 
+      <Section id="data" title={x.t("node.data.title")}>
+        <p>{x.rich("node.data.p1")}</p>
+        <p>{x.rich("node.data.p2")}</p>
+        <p>{x.rich("node.data.p3")}</p>
+      </Section>
+
       <Section id="pruning" title={x.t("node.pruning.title")}>
         <p>
           {x.rich("node.pruning.p1", { gb: x.n(FULL_BLOCK_ESTIMATE.gbPerYear), least: x.n(3072), kept: x.n(2880) })}

@@ -63,13 +63,16 @@ export type Os = "windows" | "mac" | "linux" | "android";
 export type FileId =
   | "windowsInstaller"
   | "windowsPrograms"
+  | "windowsMiner"
   | "macArm"
   | "macIntel"
   | "linuxDeb"
   | "linuxAppImage"
   | "linuxPrograms"
   | "androidArm64"
-  | "androidX86_64";
+  | "androidX86_64"
+  | "androidMinerArm64"
+  | "androidMinerX86_64";
 
 export interface ReleaseFile {
   id: FileId;
@@ -82,6 +85,8 @@ export interface ReleaseFile {
 const ALL_FILES: readonly ReleaseFile[] = [
   { id: "windowsInstaller", os: "windows", name: `Lataris_${VERSION}_x64-setup.exe` },
   { id: "windowsPrograms", os: "windows", name: `lataris-${VERSION}-x86_64-pc-windows-gnu.zip` },
+  // The Windows miner: a release file of its own, not in the installer or the program zip (docs/RELEASE.md, "Windows").
+  { id: "windowsMiner", os: "windows", name: `lataris-miner-${VERSION}-x86_64-pc-windows-gnu.zip` },
   { id: "macArm", os: "mac", name: `Lataris_${VERSION}_aarch64.dmg` },
   { id: "macIntel", os: "mac", name: `Lataris_${VERSION}_x64.dmg` },
   { id: "linuxDeb", os: "linux", name: `Lataris_${VERSION}_amd64.deb` },
@@ -90,6 +95,9 @@ const ALL_FILES: readonly ReleaseFile[] = [
   // The Android app (apps/mobile): the release's version, signed with the release key (docs/RELEASE.md, "Android").
   { id: "androidArm64", os: "android", name: `lataris-${VERSION}-arm64.apk` },
   { id: "androidX86_64", os: "android", name: `lataris-${VERSION}-x86_64.apk` },
+  // Lataris Miner (apps/miner, org.lataris.miner): a separate Android app, listed in SHA256SUMS.android like the wallet's.
+  { id: "androidMinerArm64", os: "android", name: `lataris-miner-${VERSION}-arm64.apk` },
+  { id: "androidMinerX86_64", os: "android", name: `lataris-miner-${VERSION}-x86_64.apk` },
 ];
 
 /** Every file the Download page offers, in the order it lists them: the Android files only when the release has them. */

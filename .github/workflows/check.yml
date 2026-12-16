@@ -263,9 +263,9 @@ jobs:
   # stays a local job: it needs the main workspace's debug binaries, a second app build and a KVM emulator on
   # the 16 KB-page image, more than this job's budget (docs/TESTING.md, "Not in CI").
   android:
-    name: Android app - rustfmt, clippy -D warnings, tests, APKs (arm64 and x86_64), APK checks
+    name: Android apps (the wallet and Lataris Miner) - rustfmt, clippy -D warnings, tests, APKs (arm64 and x86_64), APK checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -279,6 +279,7 @@ jobs:
         run: |
           apps/mobile/scripts/icons_test.sh
           apps/mobile/scripts/signing_test.sh
+          apps/miner/scripts/icons_test.sh
       - name: Rust toolchain from rust-toolchain.toml, and the two Android targets
         run: |
           rustup toolchain install
@@ -291,7 +292,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             apps/mobile/src-tauri/target
-          key: android-cargo-${{ hashFiles('rust-toolchain.toml', 'apps/mobile/src-tauri/Cargo.lock') }}
+            apps/miner/src-tauri/target
+          key: android-cargo-${{ hashFiles('rust-toolchain.toml', 'apps/mobile/src-tauri/Cargo.lock', 'apps/miner/src-tauri/Cargo.lock') }}
           restore-keys: android-cargo-
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -325,7 +327,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-gradle-${{ hashFiles('apps/mobile/src-tauri/gen/android/**/*.kts', 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/src-tauri/gen/android/gradle.properties') }}
+          key: android-gradle-${{ hashFiles('apps/mobile/src-tauri/gen/android/**/*.kts', 'apps/mobile/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'apps/mobile/src-tauri/gen/android/gradle.properties', 'apps/miner/src-tauri/gen/android/**/*.kts') }}
           restore-keys: android-gradle-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -371,6 +373,48 @@ jobs:
             apps/mobile/out/lataris-arm64.apk
             apps/mobile/out/lataris-x86_64.apk
             apps/mobile/out/SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
+      # Everything of Lataris Miner comes after the wallet's APKs are built and kept: a failure of the miner never hides
+      # the wallet's APK.
+      - name: Lataris Miner's page (apps/miner/dist, which the app embeds)
+        run: |
+          pnpm --filter @ltr/miner run build
+          test -f apps/miner/dist/index.html
+      - name: Lataris Miner crate (apps/miner/src-tauri, its own Cargo workspace) - rustfmt, clippy -D warnings (host and both Android targets), tests
+        run: |
+          . apps/mobile/scripts/env.sh
+          cd apps/miner/src-tauri
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --target aarch64-linux-android -- -D warnings
+          cargo clippy --locked --all-targets --target x86_64-linux-android -- -D warnings
+          cargo test --locked
+      - name: Lataris Miner APKs - arm64 and x86_64, debug-signed (apps/miner/scripts/build-apk.sh)
+        run: scripts/heavy.sh apps/miner/scripts/build-apk.sh --debug-sign
+      - name: Lataris Miner APK checks (check-apk.sh) - signature, 16 KB alignment, its own permissions, no boot receiver, no smoke override
+        run: |
+          for abi in arm64 x86_64; do
+            echo "::group::lataris-miner-$abi.apk"
+            apps/mobile/scripts/check-apk.sh "apps/miner/out/lataris-miner-$abi.apk" --debug-signed
+            echo "::endgroup::"
+          done
+          (cd apps/miner/out && sha256sum -- *.apk | tee SHA256SUMS)
+      # The service's rules (when it mines, when it waits) are a plain Kotlin object with JUnit tests; the Gradle files the
+      # build above wrote are there now, and the tests need no Rust build of their own.
+      - name: Lataris Miner - the service's rules (JUnit)
+        run: |
+          . apps/mobile/scripts/env.sh
+          cd apps/miner/src-tauri/gen/android
+          ./gradlew testX86_64DebugUnitTest -x rustBuildX86_64Debug -x rustBuildArmDebug -x rustBuildUniversalDebug -x rustBuildX86Debug
+      - name: keep Lataris Miner's APKs (debug-signed, for testing, not a release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: miner-android-apks
+          path: |
+            apps/miner/out/lataris-miner-arm64.apk
+            apps/miner/out/lataris-miner-x86_64.apk
+            apps/miner/out/SHA256SUMS
           retention-days: 14
           if-no-files-found: error
 
@@ -646,20 +690,24 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm -r --filter "./packages/*" --if-present run build
           pnpm --filter @ltr/wallet-web run build
-      - name: the program zip (release_build_windows, release_windows_zip; the DLL gate)
+      - name: the program zip and the miner's zip (release_build_windows, release_windows_zip, release_windows_miner_zip; the DLL gate)
         run: |
           set -euo pipefail
           . scripts/release-env.sh
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           release_build_windows "$PWD" target
           release_windows_zip "$PWD" target "$RUNNER_TEMP/stage" "$RUNNER_TEMP/out" "$version" "$(git log -1 --format=%ct)"
+          release_windows_miner_zip "$PWD" target "$RUNNER_TEMP/stage" "$RUNNER_TEMP/out" "$version" "$(git log -1 --format=%ct)"
           (cd "$RUNNER_TEMP/out" && sha256sum -- *.zip >SHA256SUMS)
+      # --miner-zip: the app is built with the windows-miner feature and the SHA-256 of the miner's
+      # ltr-miner.exe; the installer itself carries no miner.
       - name: the installer (bundle-windows.sh; the DLL gate, every installed file checked)
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
-          bash apps/desktop/scripts/bundle-windows.sh --from-release "$RUNNER_TEMP"/out/*.zip --out "$RUNNER_TEMP/out"
+          bash apps/desktop/scripts/bundle-windows.sh --from-release "$(ls "$RUNNER_TEMP"/out/lataris-[0-9]*.zip)" \
+            --miner-zip "$(ls "$RUNNER_TEMP"/out/lataris-miner-*.zip)" --out "$RUNNER_TEMP/out"
           rm "$RUNNER_TEMP/out/SHA256SUMS"
           (cd "$RUNNER_TEMP/out" && sha256sum -- * && ls -la)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -670,7 +718,7 @@ jobs:
           if-no-files-found: error
 
   windows-smoke:
-    name: Windows - desktop smoke (silent install, regtest payment, UI over CDP, uninstall)
+    name: Windows - desktop smoke (silent install, the first-run screen with the default and a typed folder, regtest payment, UI over CDP, the miner accepted and mining, uninstall)
     needs: windows-package
     runs-on: windows-2025
     timeout-minutes: 45
@@ -694,7 +742,8 @@ jobs:
         shell: pwsh
         run: |
           $setup = Get-ChildItem "$env:RUNNER_TEMP\pkg\*_x64-setup.exe" | Select-Object -First 1
-          node apps/desktop/scripts/smoke.mjs --installer $setup.FullName --out "$env:RUNNER_TEMP\smoke"
+          $miner = Get-ChildItem "$env:RUNNER_TEMP\pkg\lataris-miner-*.zip" | Select-Object -First 1
+          node apps/desktop/scripts/smoke.mjs --installer $setup.FullName --miner-zip $miner.FullName --out "$env:RUNNER_TEMP\smoke"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: keep the app's log and the screenshots
         if: always()

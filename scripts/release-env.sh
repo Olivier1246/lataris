@@ -16,9 +16,13 @@ RELEASE_BINS=(latarisd lataris-cli ltr-miner ltr-walletd ltr-wallet-cli ltr-expl
 # The Windows release, cross-built on Linux in the pinned image (MinGW-w64): the programs of
 # lataris-VERSION-x86_64-pc-windows-gnu.zip (bin/, with web/walletd for ltr-walletd --web-dir), which the
 # desktop app's Windows installer carries too. The miner is not among them: until the programs are
-# code-signed, antivirus software quarantines an unsigned miner (docs/RELEASE.md).
+# code-signed, antivirus software quarantines an unsigned miner (docs/RELEASE.md). It is built in the
+# same run (RELEASE_WINDOWS_MINER_BIN) and shipped as a file of its own,
+# lataris-miner-VERSION-x86_64-pc-windows-gnu.zip (release_windows_miner_zip), which the desktop app
+# installer knows by its SHA-256 (bundle-windows.sh --miner-zip) and accepts when the person chooses it.
 RELEASE_WINDOWS_TRIPLE=x86_64-pc-windows-gnu
 RELEASE_WINDOWS_BINS=(latarisd lataris-cli ltr-walletd ltr-wallet-cli)
+RELEASE_WINDOWS_MINER_BIN=ltr-miner
 
 # Where the Windows programs and the desktop app for Windows are built from in the pinned image: the same
 # work directory, which release.sh --in-image mounts here as well as at RELEASE_CONTAINER_DIR, with the
@@ -197,7 +201,7 @@ release_wallet_marker() {
   fi
 }
 
-# release_build_windows SRC TARGET_DIR: build RELEASE_WINDOWS_BINS of the tree in SRC for
+# release_build_windows SRC TARGET_DIR: build RELEASE_WINDOWS_BINS, and RELEASE_WINDOWS_MINER_BIN, of the tree in SRC for
 # RELEASE_WINDOWS_TRIPLE into TARGET_DIR/<triple>/release, with MinGW-w64. The paths are remapped as for
 # Linux, and the linker writes no time stamp into the PE header (--no-insert-timestamp; it would otherwise
 # write the build's time). rustc makes the import libraries of raw-dylib crates with
@@ -209,7 +213,7 @@ release_build_windows() {
   target="$2"
   cargo_home="${CARGO_HOME:-$HOME/.cargo}"
   release_remap_check "$src" "$cargo_home" || return 2
-  for b in "${RELEASE_WINDOWS_BINS[@]}"; do bins+=(--bin "$b"); done
+  for b in "${RELEASE_WINDOWS_BINS[@]}" "$RELEASE_WINDOWS_MINER_BIN"; do bins+=(--bin "$b"); done
   (
     cd "$src"
     CARGO_TARGET_DIR="$target" \
@@ -221,8 +225,9 @@ release_build_windows() {
 
 # release_windows_zip SRC TARGET_DIR STAGE OUT_DIR VERSION EPOCH: OUT_DIR/lataris-VERSION-<triple>.zip from
 # the programs release_build_windows wrote to TARGET_DIR, staged in STAGE: bin/ (RELEASE_WINDOWS_BINS, .exe),
-# web/walletd (SRC/apps/wallet-web/dist, built before: ltr-walletd's pages), README.md, SECURITY.md and
-# LICENSE* of SRC. The
+# web/walletd (SRC/apps/wallet-web/dist, built before: ltr-walletd's pages), README.md, SECURITY.md,
+# WINDOWS.txt (SRC/contrib/windows/WINDOWS.txt: the quick start for the programs: starting the node, where its data
+# goes, the wallet, mining with the miner's zip, another data folder) and LICENSE* of SRC. The
 # programs pass release_pe_check first (x86_64-w64-mingw32-objdump).
 release_windows_zip() {
   local src="$1" target="$2" stage="$3" outdir="$4" version="$5" epoch="$6" name f
@@ -235,6 +240,8 @@ release_windows_zip() {
   done
   cp -R "$src/apps/wallet-web/dist" "$stage/$name/web/walletd"
   cp "$src/README.md" "$src/SECURITY.md" "$stage/$name/"
+  [ -f "$src/contrib/windows/WINDOWS.txt" ] || { echo "release_windows_zip: $src/contrib/windows/WINDOWS.txt is missing" >&2; return 1; }
+  cp "$src/contrib/windows/WINDOWS.txt" "$stage/$name/WINDOWS.txt"
   for f in "$src"/LICENSE*; do
     if [ -e "$f" ]; then cp "$f" "$stage/$name/"; fi
   done
@@ -242,6 +249,62 @@ release_windows_zip() {
   echo "    the DLLs the programs import (only Windows' own may be there):"
   release_pe_check x86_64-w64-mingw32-objdump "" "$stage/$name"/bin/*.exe || return 1
   release_zip "$stage" "$name" "$outdir/$name.zip" "$epoch"
+}
+
+# release_windows_miner_zip SRC TARGET_DIR STAGE OUT_DIR VERSION EPOCH: OUT_DIR/lataris-miner-VERSION-<triple>.zip,
+# the Windows miner as a file of its own: ltr-miner.exe (from TARGET_DIR, built by release_build_windows),
+# README.txt (SRC/contrib/windows-miner/README.txt: what it is, the antivirus warning, how to check it,
+# how to use it) and the LICENSE* files of SRC. The program passes release_pe_check as the others do.
+# Neither the program zip nor the installer holds it.
+release_windows_miner_zip() {
+  local src="$1" target="$2" stage="$3" outdir="$4" version="$5" epoch="$6" name f
+  name="lataris-miner-$version-$RELEASE_WINDOWS_TRIPLE"
+  [ -f "$src/contrib/windows-miner/README.txt" ] || { echo "release_windows_miner_zip: $src/contrib/windows-miner/README.txt is missing" >&2; return 1; }
+  rm -rf "${stage:?}/$name"
+  mkdir -p "$stage/$name" "$outdir"
+  install -m 0755 "$target/$RELEASE_WINDOWS_TRIPLE/release/$RELEASE_WINDOWS_MINER_BIN.exe" "$stage/$name/$RELEASE_WINDOWS_MINER_BIN.exe"
+  cp "$src/contrib/windows-miner/README.txt" "$stage/$name/README.txt"
+  for f in "$src"/LICENSE*; do
+    if [ -e "$f" ]; then cp "$f" "$stage/$name/"; fi
+  done
+  find "$stage/$name" -type f ! -name '*.exe' -exec chmod 0644 {} +
+  echo "    the DLLs the miner imports (only Windows' own may be there):"
+  release_pe_check x86_64-w64-mingw32-objdump "" "$stage/$name/$RELEASE_WINDOWS_MINER_BIN.exe" || return 1
+  release_zip "$stage" "$name" "$outdir/$name.zip" "$epoch"
+}
+
+# release_windows_pair_check INSTALLER MINER_ZIP: the Windows installer and the miner's zip belong together. The
+# app in the installer accepts only the ltr-miner.exe whose SHA-256 it was built with (LATARIS_WINDOWS_MINER_SHA256,
+# compiled into lataris-desktop.exe as text), so the SHA-256 of the zip's ltr-miner.exe must be in the installer's
+# app. A release patched in place must change both together, or neither: replacing one of them leaves an app that
+# refuses the published miner. Uses 7-Zip (RELEASE_7Z, default 7z) to read the app out of the installer.
+release_windows_pair_check() {
+  local installer="$1" zip="$2" sevenz="${RELEASE_7Z:-7z}" want tmp rc=0
+  command -v "$sevenz" >/dev/null || { echo "release_windows_pair_check: $sevenz is needed (7-Zip reads the app out of the installer)" >&2; return 1; }
+  want="$(python3 -I -c '
+import hashlib, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+names = [n for n in z.namelist() if n.endswith("/ltr-miner.exe")]
+if len(names) != 1:
+    sys.exit("the miner zip must hold exactly one ltr-miner.exe, it holds: " + repr(names))
+print(hashlib.sha256(z.read(names[0])).hexdigest())
+' "$zip")" || return 1
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/ltr-pair.XXXXXX")"
+  "$sevenz" e -y -so -bso0 -bsp0 "$installer" lataris-desktop.exe >"$tmp/app.exe" 2>/dev/null || rc=$?
+  if [ "$rc" != 0 ] || [ ! -s "$tmp/app.exe" ]; then
+    rm -rf "$tmp"
+    echo "release_windows_pair_check: cannot read lataris-desktop.exe out of $(basename "$installer")" >&2
+    return 1
+  fi
+  if grep -qaF "$want" "$tmp/app.exe"; then
+    rm -rf "$tmp"
+    echo "    $(basename "$installer") accepts the ltr-miner.exe of $(basename "$zip") (SHA-256 $want)"
+    return 0
+  fi
+  rm -rf "$tmp"
+  echo "release_windows_pair_check: FAILED: the app in $(basename "$installer") was not built for the ltr-miner.exe of $(basename "$zip") (SHA-256 $want)." >&2
+  echo "  The installer and the miner's zip are a pair: replace both together (docs/RELEASE.md, \"Windows\")." >&2
+  return 1
 }
 
 # release_pe_check OBJDUMP EXTRA FILE…: every FILE (a Windows program or DLL of the release) imports only
@@ -453,7 +516,7 @@ release_desktop_name() {
 
 # release_artifacts SRC VERSION TRIPLE DESKTOP WINDOWS: the names of the files a release of the tree SRC
 # holds, besides SHA256SUMS, sorted. DESKTOP=1 adds the desktop installers, WINDOWS=1 the Windows files
-# (the program zip, and with DESKTOP=1 the installer).
+# (the program zip, the miner's zip, and with DESKTOP=1 the installer).
 release_artifacts() {
   local src="$1" version="$2" triple="$3" desktop="$4" windows="$5" app
   {
@@ -470,5 +533,6 @@ release_artifacts() {
       [ "$windows" != 1 ] || echo "${app}_x64-setup.exe"
     fi
     [ "$windows" != 1 ] || echo "lataris-$version-$RELEASE_WINDOWS_TRIPLE.zip"
+    [ "$windows" != 1 ] || echo "lataris-miner-$version-$RELEASE_WINDOWS_TRIPLE.zip"
   } | LC_ALL=C sort
 }

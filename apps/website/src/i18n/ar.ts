@@ -607,6 +607,8 @@ export const ar: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 أو 11، 64 بت. يُثبَّت لحساب المستخدم الخاص بك، دون صلاحيات المسؤول.",
   "download.windows.programs": "برامج سطر الأوامر (.zip)",
+  "download.windows.miner": "المعدِّن الخاص بتطبيق سطح المكتب (.zip)",
+  "download.windows.miner.note": "المعدِّن تنزيل منفصل لأن برامج مكافحة الفيروسات قد تُبلغ عن أي معدِّن للمعالج؛ ويطلبه تطبيق سطح المكتب عندما تبدأ التعدين.",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} أو أحدث. في قائمة Apple، يعرض «نبذة عن هذا الـ Mac» «الشريحة» لأجهزة Apple silicon و«المعالج» لأجهزة Intel.",
   "download.mac.arm": "تنزيل لأجهزة Apple silicon",
@@ -615,6 +617,9 @@ export const ar: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} أو أحدث، على هاتف أو جهاز لوحي بمعالج ARM ‏64 بت (arm64).",
   "download.android.apk": "تنزيل لـ Android",
   "download.android.x86": "للمحاكيات وأجهزة Chromebooks: ملف x86_64",
+  "download.android.miner": "Lataris Miner لـ Android (arm64)",
+  "download.android.miner.x86": "Lataris Miner للمحاكيات وأجهزة Chromebooks: ملف x86_64",
+  "download.android.miner.note": "Lataris Miner تطبيق منفصل يعدّن على الهاتف. وهو غير موجود في Google Play ولا في App Store، لأن هذين المتجرين لا يسمحان بالتعدين على الجهاز.",
   "download.android.browser": "أو استخدم [المحفظة في متصفحك](url:wallet)، دون الحاجة إلى تثبيت أي شيء.",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const ar: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "مثبّت Windows",
   "download.file.windowsPrograms": "برامج سطر الأوامر لنظام Windows",
+  "download.file.windowsMiner": "معدِّن Windows لتطبيق سطح المكتب",
   "download.file.macArm": "macOS، Apple silicon",
   "download.file.macIntel": "macOS، Intel",
   "download.file.linuxDeb": "Debian وUbuntu",
@@ -642,6 +648,8 @@ export const ar: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "برامج سطر الأوامر لنظام Linux",
   "download.file.androidArm64": "هواتف Android والأجهزة اللوحية (arm64)",
   "download.file.androidX86_64": "محاكيات Android وأجهزة Chromebooks ‏(x86_64)",
+  "download.file.androidMinerArm64": "Lataris Miner لهواتف Android وأجهزتها اللوحية (arm64)",
+  "download.file.androidMinerX86_64": "Lataris Miner لمحاكيات Android وأجهزة Chromebooks (x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const ar: Readonly<Record<string, string>> = {
   "node.features.li2": "تشفّر اتصالات النظراء (ML-KEM-768 وX25519) ويمكنها تثبيت هوية نظير بـ `--addnode <address>#<fingerprint>`.",
   "node.features.li3": "تفسح مكانًا حين تمتلئ كل الخانات الواردة. ويُحمى أسرع النظراء ومن جلبوا معاملات أو كتلًا حديثًا. ويأتي النظير المُسقَط من نطاق الشبكة أو النظام المستقل الذي لديه أكثر الاتصالات.",
   "node.features.li4": "تقدّم مرشحات كتل مضغوطة للعملاء الخفيفين (`--blockfilterindex`)، وتحتفظ بفهرس معاملات عند الطلب (`--txindex`)، وتثبت أن معاملة موجودة في كتلة (`gettxoutproof` و`verifytxoutproof`).",
-  "node.features.li5": "تقرأ الإعدادات من `~/.lataris/lataris.toml`، بجدول لكل شبكة (`[testnet]` و`[main]` و`[regtest]`).",
+  "node.features.li5": "تقرأ الإعدادات من `lataris.toml` في مجلد بياناتها ([أين هو](/run-a-node#data))، بجدول لكل شبكة (`[testnet]` و`[main]` و`[regtest]`).",
+
+  "node.data.title": "أين تحفظ العقدة بياناتها",
+  "node.data.p1": "من دون `--datadir` تحفظ البرامج بيانات العقدة في `%LOCALAPPDATA%\\Lataris` على Windows (`C:\\Users\\<المستخدم>\\AppData\\Local\\Lataris`) وفي `~/.lataris` على Linux وmacOS. لا حاجة إلى كتابة شيء. لكل شبكة مجلد خاص بها داخله، وملف الإعدادات `lataris.toml` داخله أيضًا.",
+  "node.data.p2": "ينقله `--datadir \"<المجلد>\"`؛ ضع المسار بين علامتي اقتباس إن كان فيه مسافات. يجد `lataris-cli` و`ltr-miner` cookie العقدة هناك بنفسيهما، ويجد `ltr-wallet-cli` cookie خدمة المحفظة، عندما يستخدمون المجلد نفسه.",
+  "node.data.p3": "يحفظ تطبيق سطح المكتب بياناته الخاصة بمعزل: في `%LOCALAPPDATA%\\Lataris Desktop` على Windows، وفي `~/Library/Application Support/Lataris Desktop` على macOS، وفي `~/.lataris-desktop` على Linux. ويقترح هذا المجلد عند التشغيل الأول، ويمكنك الإبقاء عليه.",
 
   "node.pruning.title": "التقليم ومساحة القرص",
   "node.pruning.p1": "يضع وزن الكتلة حدًا أعلى: لو امتلأت كل كتلة مدتها دقيقة لنمت السلسلة نحو {gb} غيغابايت في السنة. يحذف `--prune <MiB>` ملفات الكتل والتراجع القديمة حين تتجاوز هذا الحجم. والحد الأدنى {least} MiB في الشبكة الرئيسية والتجريبية، والقيمة 0، وهي الافتراضية، تحتفظ بكل شيء. وتواصل العقدة التحقق من كل كتلة وتحتفظ بمجموعة العملات غير المنفقة كاملة. وهي تحتفظ دائمًا بآخر {kept} كتلة، وتخبر النظراء بأنها تقدّم الكتل الحديثة فقط.",
@@ -792,6 +805,13 @@ export const ar: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "لتشغيل الخدمات العامة للشبكة التجريبية بنفسك، انظر [الشبكة التجريبية](/testnet#deploy).",
   "mining.lede": "يمكن تعدين Lataris باستخدام RandomX، وهو إثبات عمل صُمّم للمعالجات العادية، سواءً منفردًا أو عبر مجمّع.",
 
+  "mining.pays.title": "متى تدفع الكتلة",
+  "mining.pays.p1": "الكتل من 1 إلى {free} لا تدفع مكافأة، بل رسومًا فقط: هذه [فترة الإطلاق](/monetary-policy#launch). الكتلة {first} هي أول كتلة تدفع {coins} LTR.",
+  "mining.pays.p2": "يمكن إنفاق مكافأة الكتلة بعد {blocks} كتلة منها. تعرض [صفحة العرض في المستكشف](https://explorer.lataris.com/supply) عدد كتل فترة الإطلاق المتبقية.",
+  "mining.odds.title": "كم مرة تجد كتلة",
+  "mining.odds.p1": "تجد الشبكة كتلة كل دقيقة تقريبًا. حصتك المتوقعة من الكتل هي معدل التجزئة لديك مقسومًا على معدل التجزئة للشبكة. على سبيل المثال، {mine} H/s في شبكة قدرتها {network} H/s تجد نحو كتلة واحدة من كل {ratio} كتلة، أي نحو كتلة كل {minutes} دقيقة.",
+  "mining.odds.p2": "تعرض [صفحة التعدين في المستكشف](https://explorer.lataris.com/mining) معدل التجزئة للشبكة. يدفع [المجمّع](/mining#pool) مبالغ أصغر بوتيرة أكبر.",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "إثبات العمل هو RandomX: برامج عشوائية من تعليمات الأعداد الصحيحة والفاصلة العائمة تعمل على مجموعة بيانات بحجم 2 GiB، وهو نوع العمل الذي تجيده المعالجات متعددة الأغراض أكثر من غيره. تستخدم Lataris الإصدار 2 مع ملح خاص بها، لذا فمجموعة بياناتها خاصة بها. تُبنى مجموعة البيانات من معرّف كتلة سابقة وتتغير كل ثلاثة أيام تقريبًا على الشبكة الرئيسية، ويُعلَن عن التغيير قبل نحو ساعتين.",
   "mining.randomx.p2": "**يحتاج التعدين السريع إلى نحو 2 GB من الذاكرة** لمجموعة البيانات. ويعدّن الحاسوب ذو الذاكرة الأقل في الوضع الخفيف مع ذاكرة تخزين مؤقت بحجم 256 MB، وبسرعة أبطأ عدة مرات. تتحقق العقد من الكتل في الوضع الخفيف.",
@@ -800,13 +820,20 @@ export const ar: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` على المعالج.** يستعلم من العقدة بالاستطلاع الطويل عن عمل جديد، ويمنح كل خيط extranonce خاصًا به وآلة RandomX افتراضية خاصة به، ويعيد بناء مجموعة البيانات عند تغير المفتاح. يختار `--mode` الوضع السريع أو الخفيف (تلقائيًا افتراضيًا)؛ ويستخدم `--large-pages` صفحات ذاكرة كبيرة حيث يسمح النظام بذلك.",
   "mining.software.pool": "**بروتوكول المجمّع، الإصدار 2، والمجمّع المرجعي** `ltr-pool`. تحمل مهامه ترويسة من 120 بايت ومفتاح RandomX، مع حصص PPLNS وصعوبة لكل اتصال (`ltr-miner --pool`).",
   "mining.software.api": "**واجهة تعدين العقدة:** `getblocktemplate` مع الاستطلاع الطويل، و`submitblock`.",
-  "mining.software.desktop": "**تطبيق سطح المكتب** يعدّن على الشبكة الرئيسية والشبكة التجريبية في الوضع السريع على حاسوب بذاكرة 8 GB أو أكثر و3 GB متاحة، وفي الوضع الخفيف خلاف ذلك.",
+  "mining.software.desktop": "**تطبيق سطح المكتب** يعدّن على Windows وmacOS وLinux، على الشبكة الرئيسية والشبكة التجريبية، في الوضع السريع على حاسوب بذاكرة 8 GB أو أكثر و3 GB متاحة، وفي الوضع الخفيف خلاف ذلك. وعلى Windows يستخدم المعدِّن من [تنزيل منفصل](/mining#windows).",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<عنوان {hrp}1...>",
   "mining.cli.your_address": "<عنوانك {hrp}1...>",
   "mining.cli.solo": "منفردًا",
   "mining.cli.bench": "معدل تجزئة هذا الجهاز، لا حاجة إلى عقدة",
+
+  "mining.windows.title": "على Windows",
+  "mining.windows.p1": "لا يتضمن تطبيق سطح المكتب لنظام Windows المعدِّن، لأن برامج مكافحة الفيروسات قد تُبلغ عن أي معدِّن للمعالج. نزِّل [{file}]({url})، واستخرج `ltr-miner.exe`، واخترْه عندما يطلبه التطبيق عند بدء التعدين. ولا يستخدمه التطبيق إلا إذا كان هو بالضبط ملف إصداره.",
+  "mining.windows.p2": "قد تحذف برامج مكافحة الفيروسات الملف أو تحظره رغم ذلك. قبل استخدامه، قارن SHA-256 للملف المضغوط بسطره في `SHA256SUMS` الموقَّع: توضح [صفحة التنزيل](/download#check) الطريقة.",
+  "mining.phone.title": "على الهاتف",
+  "mining.phone.p1": "**Lataris Miner** تطبيق Android مستقل بذاته، منفصل عن المحفظة. وهو يعدّن منفردًا إلى عنوان استلام المكافآت الذي تلصقه، دون محفظة ودون مفاتيح في التطبيق. وهو غير موجود في Google Play ولا في App Store، لأن هذين المتجرين لا يسمحان بالتعدين على الجهاز. وتجد الملفات في [صفحة التنزيل](/download#android).",
+  "mining.phone.p2": "نادرًا ما يجد الهاتف كتلة عندما تكون الشبكة كبيرة. وافتراضيًا يعدّن Lataris Miner فقط أثناء شحن الهاتف، ويتوقف مؤقتًا عندما يكون الهاتف ساخنًا أو وضع توفير الطاقة مفعّلًا.",
 
   "mining.rates.title": "معدلات التجزئة المقيسة",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -869,10 +896,10 @@ export const ar: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "اكتب كلمة المرور، Enter، Ctrl-D؛ 24 كلمة، مرة واحدة",
   "testnet.join.password": "يقرأ `createwallet -` كلمة المرور من الإدخال القياسي: اكتب كلمة مرور طويلة خاصة بك (وفيها أحرف: فالتي تتكون من أرقام فقط تُقرأ كرقم)، ثم Enter وCtrl-D. وهذا يُبقيها خارج سجل الصَّدَفة وقائمة العمليات. ويطبع كلمات الاستعادة الأربعًا والعشرين مرة واحدة. دوّنها.",
-  "testnet.join.build": "`--build` يترجم `latarisd` و`ltr-walletd`. ويمكن حذفه في التشغيلات اللاحقة. تعمل العقدة في الخلفية وبياناتها في `~/.lataris/devnet` (ينقلها `--datadir`).",
+  "testnet.join.build": "يصرّف `--build` كلًّا من `latarisd` و`ltr-walletd`. ويمكن حذفه في التشغيلات اللاحقة. تعمل العقدة في الخلفية وبياناتها في مجلد `devnet` ضمن مجلد بيانات السكربت `~/.lataris` (ينقله `--datadir`).",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` يضيف نظيرًا تعرفه، ويمكن تكراره. ويقبل `--listen` نظراء واردين على كل عنوان (الافتراضي loopback فقط). ويُبقي `--foreground` العقدة في الطرفية.",
-  "testnet.join.config": "ويمكن وضع النظراء أيضًا في `~/.lataris/lataris.toml`، في جدول `[testnet]`، فيجدهم أمر `latarisd --network testnet` العادي.",
+  "testnet.join.config": "يمكن أيضًا وضع النظراء في `lataris.toml` في مجلد بيانات العقدة ([أين هو](/run-a-node#data))، في جدول `[testnet]`، فيجدهم `latarisd --network testnet` العادي.",
   "testnet.join.desktop": "يقبل تطبيق سطح المكتب نظراء إضافيين في إعداداته، بعناوين IP فقط (`ip` أو `ip:port`، لا اسم مضيف).",
 
   "testnet.params.title": "المعاملات",

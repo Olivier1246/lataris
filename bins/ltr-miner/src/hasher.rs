@@ -114,6 +114,20 @@ impl Prepared {
         Ok(p)
     }
 
+    /// Light mode on `cache`, a cache made elsewhere for `seed` (the process's verification engine's, so one cache
+    /// serves both). Refused when the cache was made from another key.
+    pub fn light_from(seed: BlockHash, cache: Arc<Cache>) -> Result<Self, String> {
+        if cache.key() != seed.0.as_bytes() {
+            return Err(format!(
+                "the cache given for {seed} was made from another key"
+            ));
+        }
+        Ok(Self {
+            seed,
+            kind: Kind::Light(cache),
+        })
+    }
+
     /// Whether it holds the dataset.
     pub fn is_fast(&self) -> bool {
         matches!(self.kind, Kind::Fast(_))
@@ -224,6 +238,17 @@ impl Preparer {
             .as_ref()
             .filter(|p| p.seed == *seed)
             .cloned()
+    }
+
+    /// Let go of the preparation held (a stopped run gives its dataset back): the workers' copies keep it until they
+    /// drop theirs, and the next [`Preparer::get`] builds again.
+    pub fn release(&self) {
+        let held = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(held);
     }
 
     /// The preparation for `seed`, building it if needed. A caller must not hold another key's preparation while

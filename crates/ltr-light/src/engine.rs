@@ -9,9 +9,10 @@
 //! for the same range and the answers compared. At the first height where they differ the client
 //! fetches the block and each side's filter: a side whose filter does not hash to what it claimed,
 //! or cannot be that block's filter ([`crate::cfheaders::plausible`]), is banned; of the sides
-//! left, a strict majority of peers wins and the others are banned. A tie that nothing settles is
-//! a conflict: the client keeps what all agreed on below it and goes no further until another
-//! filter peer joins.
+//! left, a strict majority of network groups wins and the others are disconnected. A tie that
+//! nothing settles is a conflict: the client keeps the filter headers all agreed on below it and
+//! takes none past it until a round with a filter peer from another network group settles it;
+//! meanwhile the scan goes on in block mode (below), or waits there with `block_scan` off.
 //!
 //! **Block mode** (docs/LIGHT.md). While the filter peers connected are in fewer than
 //! `min_filter_peers` network groups, the cross-check cannot be made. With `block_scan` the scan
@@ -149,6 +150,9 @@ pub struct LightConfig {
     pub scan_checkpoint: Option<ScanCheckpoint>,
     /// Sent in `version`.
     pub user_agent: String,
+    /// Follow the header chain only: no filter headers, filters or blocks are asked for, and nothing
+    /// is scanned (a miner, which needs the tip and nothing a wallet needs). Off by default.
+    pub headers_only: bool,
 }
 
 impl LightConfig {
@@ -176,6 +180,7 @@ impl LightConfig {
             block_scan: true,
             scan_checkpoint: scan_checkpoint(network),
             user_agent: concat!("/lataris-light:", env!("CARGO_PKG_VERSION"), "/").into(),
+            headers_only: false,
         }
     }
 }
@@ -272,6 +277,11 @@ pub enum Input {
     /// The wallet needs every height from this one on, and none below: the scan starts there
     /// if it has not reached it yet, or goes back to it.
     ScanFrom(u32),
+    /// Send this block (a miner's), if it builds on the header tip, to every connected peer known
+    /// to have that tip, each followed by `getheaders`: a node takes an unrequested block that adds
+    /// work ([P2P-5]) and does not announce it back to its sender, so its header comes in the
+    /// answer. [`Engine::submitted`] tells how many peers it went to.
+    SubmitBlock(Box<Block>),
 }
 
 /// What the driver must do.
@@ -306,10 +316,19 @@ pub struct Status {
     pub tip: Option<Tip>,
     /// The last height whose filter header is verified.
     pub filter_headers: Option<u32>,
-    /// The last height up to which every height is decided for every watched lock.
+    /// The last height up to which every height is decided for every watched lock. Before the
+    /// scan decides a height from a start the wallet raised it to ([`Input::ScanFrom`], its next
+    /// height after a restart), the height below that start: the wallet's stored progress
+    /// decided it. Never above the header tip. That borrowed height is a height, not a block this
+    /// run decided: no block is served for it (only from [`Status::scan_from`] on), a wallet that
+    /// needs a lower height starts the scan again there (which drops it), and the wallet checks
+    /// its own blocks' hashes against the header chain; `LightSource::caught_up` needs a height
+    /// this run decided.
     pub decided: Option<u32>,
-    /// A height where filter-header peers disagree and nothing settles it: the scan waits there
-    /// until another filter peer breaks the tie.
+    /// A height where filter-header peers disagree and nothing settles it: no filter header past
+    /// it is taken until a filter peer from another network group that has the header tip breaks
+    /// the tie, or a reorganisation forks below it. Meanwhile the scan goes on in block mode, or
+    /// waits there with [`LightConfig::block_scan`] off.
     pub conflict: Option<u32>,
     /// Reorganisations seen.
     pub reorgs: u64,
@@ -348,6 +367,12 @@ struct Peer {
     filters: bool,
     /// The highest block of the active chain it is known to have.
     best: u32,
+    /// Its clock minus ours when its `version` came, in seconds.
+    clock: i64,
+    /// It has sent all the headers it had at some point (an empty answer, or a batch short of a
+    /// full one that connected): from then on its height is what it has shown, never what its
+    /// `version` claimed ([`Engine::best_peer_height`]).
+    shown_all: bool,
     branch: Branch,
     /// The last locator sent to it, with heights.
     hints: Vec<(BlockHash, u32)>,
@@ -512,6 +537,8 @@ pub struct Engine {
     bcasts: BTreeMap<Wtxid, Bcast>,
     conflict: Option<u32>,
     reorgs: u64,
+    /// The last block [`Input::SubmitBlock`] was given, and how many peers it went to.
+    submitted: Option<(BlockHash, usize)>,
     rotate: usize,
     without_peers_since: Option<u64>,
     now: Clock,
@@ -568,6 +595,7 @@ impl Engine {
             bcasts: BTreeMap::new(),
             conflict: None,
             reorgs: 0,
+            submitted: None,
             rotate: 0,
             without_peers_since: None,
             now: Clock::default(),
@@ -643,6 +671,7 @@ impl Engine {
                 self.want_block(h);
             }
             Input::ScanFrom(h) => self.scan_from(h),
+            Input::SubmitBlock(b) => self.submit_block(&b),
         }
         if self.failed.is_none() {
             self.drive();
@@ -752,7 +781,14 @@ impl Engine {
         self.retry.remove(&addr);
         self.addrs.connected(&addr);
         let filters = version.services & SERVICE_FILTERS != 0;
-        tracing::debug!(peer = id, %addr, filters, agent = %version.user_agent, "connected");
+        let clock = i64::try_from(i128::from(version.time) - i128::from(self.now.unix)).unwrap_or(
+            if version.time > self.now.unix {
+                i64::MAX
+            } else {
+                i64::MIN
+            },
+        );
+        tracing::debug!(peer = id, %addr, filters, agent = %version.user_agent, clock, "connected");
         self.peers.insert(
             id,
             Peer {
@@ -760,6 +796,8 @@ impl Engine {
                 version,
                 filters,
                 best: 0,
+                clock,
+                shown_all: false,
                 branch: Branch::default(),
                 hints: Vec::new(),
                 headers_since: None,
@@ -773,7 +811,7 @@ impl Engine {
         );
         self.ask_headers(id, None);
         // A conflict waits for a filter peer from a network group that was not in it
-        // ([`Engine::drive`], once the peer has the block it is about).
+        // ([`Engine::drive`], once the peer has the header tip).
     }
 
     /// Filter peers that have the block at `height` of the active chain, fewest timeouts first.
@@ -907,6 +945,7 @@ impl Engine {
         };
         p.headers_since = None;
         if hs.is_empty() {
+            p.shown_all = true;
             // Nothing after our locator, which starts below our tip: its chain ends on ours,
             // short of our tip.
             let best = p.version.start_height.min(tip.saturating_sub(1));
@@ -922,6 +961,8 @@ impl Engine {
             p.branch = branch;
             if result.is_ok() {
                 p.not_connecting = 0;
+                // Everything it had, and it connected: what it claimed no longer counts.
+                p.shown_all |= !full;
             }
         }
         match result {
@@ -1760,7 +1801,8 @@ impl Engine {
     /// height decided is the new start) and their pending block requests dropped. Once anything
     /// has moved the start, a higher one is ignored, so callers that need different heights (the
     /// wallet at its tip, a swap's index from its birth) never make the scan go back and forth:
-    /// it reads from the lowest once and goes on.
+    /// it reads from the lowest once and goes on. A raised start counts the height below it as
+    /// decided until the scan decides one ([`Scanner::raise`]); a lowered one does not.
     fn scan_from(&mut self, start: u32) {
         let lower = start < self.scan.start();
         let raise = start > self.scan.next()
@@ -1773,7 +1815,11 @@ impl Engine {
                 to = start,
                 "the scan starts again"
             );
-            self.scan.restart(start);
+            if raise {
+                self.scan.raise(start);
+            } else {
+                self.scan.restart(start);
+            }
             self.reader = None;
             self.start_moved = true;
         }
@@ -2053,6 +2099,31 @@ impl Engine {
         }
     }
 
+    /// [`Input::SubmitBlock`]: `block`, if it builds on the header tip at this moment, to every
+    /// connected peer that has shown that tip, and `getheaders` after it. A peer behind the tip or
+    /// on another branch is not sent it: to such a node it would be a block that adds no work, or
+    /// one without its parent, held against the sender ([P2P-5]).
+    fn submit_block(&mut self, block: &Block) {
+        let hash = block.hash();
+        let tip = self.chain.tip();
+        let ids: Vec<PeerId> = if block.header.prev_hash == tip.hash {
+            self.peers
+                .iter()
+                .filter(|(_, p)| p.best == tip.height)
+                .map(|(id, _)| *id)
+                .collect()
+        } else {
+            tracing::info!(block = %hash, "a block that does not build on the header tip: not sent");
+            Vec::new()
+        };
+        tracing::info!(block = %hash, peers = ids.len(), "sending a block");
+        for id in &ids {
+            self.send(*id, Message::Block(Box::new(block.clone())));
+            self.ask_headers(*id, None);
+        }
+        self.submitted = Some((hash, ids.len()));
+    }
+
     fn on_tx(&mut self, id: PeerId, tx: &Transaction) {
         let Some(addr) = self.peers.get(&id).map(|p| p.addr) else {
             return;
@@ -2288,11 +2359,13 @@ impl Engine {
 
     fn drive(&mut self) {
         if let Round::Conflict { groups } = &self.round {
-            let at = self.conflict.unwrap_or(0);
+            // Only a peer the next round will ask ends the wait: one short of the header tip
+            // would be left out of it, and the same tie would form again at once.
+            let tip = self.chain.tip().height;
             let fresh = self
                 .peers
                 .values()
-                .any(|p| p.filters && p.best >= at && !groups.contains(&netgroup(&p.addr)));
+                .any(|p| p.filters && p.best >= tip && !groups.contains(&netgroup(&p.addr)));
             if fresh {
                 self.round = Round::Idle;
             }
@@ -2303,9 +2376,11 @@ impl Engine {
             tracing::info!(from = ?self.mode, to = ?mode, "scan mode changed");
             self.mode = mode;
         }
-        self.drive_filter_headers();
-        self.drive_filters();
-        self.drive_block_scan();
+        if !self.cfg.headers_only {
+            self.drive_filter_headers();
+            self.drive_filters();
+            self.drive_block_scan();
+        }
         self.drive_blocks();
         self.drive_broadcasts();
     }
@@ -2317,8 +2392,11 @@ impl Engine {
     ///
     /// A cross-check that ended in a conflict nothing settles ([`Round::Conflict`]: the block
     /// showed no side impossible and no side has a majority of network groups) cannot be made
-    /// either, until another filter peer comes: one peer serving false filter headers would
-    /// otherwise stop the scan for as long as it stays. A conflict that can be settled never
+    /// either, until the verified filter headers reach the conflict's height (a round with a
+    /// filter peer from another network group settled it) or a reorganisation forks below it
+    /// ([`Engine::on_reorg`]): one peer serving false filter
+    /// headers would otherwise stop the scan for as long as it stays, and a round that only
+    /// forms the same tie again must not restart the wait. A conflict that can be settled never
     /// gets here (a majority, or the block, settles it in [`Round::Resolve`]), and whole blocks
     /// are checked against the header chain, so no filter peer gains from it.
     fn scan_mode(&mut self) -> ScanMode {
@@ -2328,7 +2406,7 @@ impl Engine {
             .filter(|(_, p)| p.filters)
             .map(|(id, _)| *id)
             .collect();
-        let unsettled = matches!(self.round, Round::Conflict { .. });
+        let unsettled = self.conflict.is_some();
         let cross_check = !unsettled && self.groups_of(&filter_peers) >= self.cfg.min_filter_peers;
         let since = if cross_check {
             self.no_cross_check_since = None;
@@ -2385,7 +2463,8 @@ impl Engine {
             tip: Some(tip),
             filter_headers: self.fh.last(),
             decided: if tip.work >= self.cfg.min_chain_work && checkpoint {
-                self.scan.decided()
+                // A raised start's height below it may not be on the header chain yet.
+                self.scan.decided().filter(|d| *d <= tip.height)
             } else {
                 None
             },
@@ -2401,6 +2480,45 @@ impl Engine {
             },
             scan_from: self.scan.start(),
         }
+    }
+
+    /// This device's clock minus the network's, in seconds: the median of the connected peers'
+    /// clocks as their `version` messages gave them (none without a peer). Headers more than two
+    /// hours ahead of this clock are refused ([BLK-8]), and a node refuses a block more than two
+    /// hours ahead of its own: a miner whose clock is that far off mines nothing that counts.
+    pub fn clock_offset(&self) -> Option<i64> {
+        let mut theirs: Vec<i64> = self.peers.values().map(|p| p.clock).collect();
+        theirs.sort_unstable();
+        theirs
+            .get(theirs.len() / 2)
+            .map(|median| median.saturating_neg())
+    }
+
+    /// How many peers the block `hash` went to, if it was the last one [`Input::SubmitBlock`]
+    /// was given (0: it was not sent).
+    pub fn submitted(&self, hash: &BlockHash) -> Option<usize> {
+        self.submitted.filter(|(h, _)| h == hash).map(|(_, n)| n)
+    }
+
+    /// What a block on top of the header tip must carry ([`crate::headers::NextBlock`]).
+    pub fn next_block(&mut self) -> Result<crate::headers::NextBlock, HeaderError> {
+        self.chain.next_block()
+    }
+
+    /// The highest height a connected peer has: until it has sent all the headers it had, the
+    /// higher of the height its `version` announced and what it has shown; from then on what it
+    /// has shown alone, so a peer that claims a height it never shows holds no one back.
+    pub fn best_peer_height(&self) -> Option<u32> {
+        self.peers
+            .values()
+            .map(|p| {
+                if p.shown_all {
+                    p.best
+                } else {
+                    p.version.start_height.max(p.best)
+                }
+            })
+            .max()
     }
 
     /// The active-chain hash at `height`.

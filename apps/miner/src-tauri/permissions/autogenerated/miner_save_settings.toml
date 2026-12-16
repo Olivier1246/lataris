@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-miner-save-settings"
+description = "Enables the miner_save_settings command without any pre-configured scope."
+commands.allow = ["miner_save_settings"]
+
+[[permission]]
+identifier = "deny-miner-save-settings"
+description = "Denies the miner_save_settings command without any pre-configured scope."
+commands.deny = ["miner_save_settings"]

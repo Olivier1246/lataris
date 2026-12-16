@@ -607,6 +607,8 @@ export const ru: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 или 11, 64-разрядная. Устанавливается для вашей учётной записи, без прав администратора.",
   "download.windows.programs": "Программы командной строки (.zip)",
+  "download.windows.miner": "Майнер для приложения для компьютера (.zip)",
+  "download.windows.miner.note": "Майнер скачивается отдельно, потому что антивирусы могут помечать любой майнер для процессора; приложение для компьютера запрашивает его, когда вы начинаете майнить.",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} или новее. В меню Apple пункт «Об этом Mac» указывает «Чип» для Apple silicon и «Процессор» для Intel.",
   "download.mac.arm": "Скачать для Apple silicon",
@@ -615,6 +617,9 @@ export const ru: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} или новее, на телефоне или планшете с 64-разрядным процессором ARM (arm64).",
   "download.android.apk": "Скачать для Android",
   "download.android.x86": "Для эмуляторов и Chromebooks: файл x86_64",
+  "download.android.miner": "Lataris Miner для Android (arm64)",
+  "download.android.miner.x86": "Lataris Miner для эмуляторов и Chromebooks: файл x86_64",
+  "download.android.miner.note": "Lataris Miner — отдельное приложение, которое майнит на телефоне. Его нет ни в Google Play, ни в App Store, потому что эти магазины не разрешают майнинг на устройстве.",
   "download.android.browser": "Или пользуйтесь [кошельком в браузере](url:wallet), ничего не устанавливая.",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const ru: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Установщик для Windows",
   "download.file.windowsPrograms": "Программы командной строки для Windows",
+  "download.file.windowsMiner": "Майнер для Windows для приложения для компьютера",
   "download.file.macArm": "macOS, Apple silicon",
   "download.file.macIntel": "macOS, Intel",
   "download.file.linuxDeb": "Debian и Ubuntu",
@@ -642,6 +648,8 @@ export const ru: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "Программы командной строки для Linux",
   "download.file.androidArm64": "Телефоны и планшеты Android (arm64)",
   "download.file.androidX86_64": "Эмуляторы Android и Chromebooks (x86_64)",
+  "download.file.androidMinerArm64": "Lataris Miner для телефонов и планшетов Android (arm64)",
+  "download.file.androidMinerX86_64": "Lataris Miner для эмуляторов Android и Chromebooks (x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const ru: Readonly<Record<string, string>> = {
   "node.features.li2": "Шифрует соединения между пирами (ML-KEM-768 и X25519) и может закрепить личность пира через `--addnode <address>#<fingerprint>`.",
   "node.features.li3": "Освобождает место, когда заняты все входящие слоты. Самые быстрые пиры и те, что недавно принесли транзакции или блоки, защищены. Отключаемый пир выбирается из диапазона сети или автономной системы, у которой больше всего соединений.",
   "node.features.li4": "Отдаёт компактные фильтры блоков лёгким клиентам (`--blockfilterindex`), по запросу ведёт индекс транзакций (`--txindex`) и доказывает, что транзакция есть в блоке (`gettxoutproof`, `verifytxoutproof`).",
-  "node.features.li5": "Читает настройки из `~/.lataris/lataris.toml`, с таблицей для каждой сети (`[testnet]`, `[main]`, `[regtest]`).",
+  "node.features.li5": "Читает настройки из `lataris.toml` в своей папке данных ([где она](/run-a-node#data)), с таблицей для каждой сети (`[testnet]`, `[main]`, `[regtest]`).",
+
+  "node.data.title": "Где узел хранит свои данные",
+  "node.data.p1": "Без `--datadir` программы хранят данные узла в `%LOCALAPPDATA%\\Lataris` в Windows (`C:\\Users\\<пользователь>\\AppData\\Local\\Lataris`) и в `~/.lataris` в Linux и macOS. Ничего вводить не нужно. У каждой сети внутри есть своя папка, и файл настроек `lataris.toml` тоже лежит в ней.",
+  "node.data.p2": "`--datadir \"<папка>\"` переносит её; если в пути есть пробелы, возьмите путь в кавычки. `lataris-cli` и `ltr-miner` сами находят там cookie узла, а `ltr-wallet-cli` — cookie службы кошелька, если они используют ту же папку.",
+  "node.data.p3": "Приложение для компьютера хранит свои данные отдельно: в `%LOCALAPPDATA%\\Lataris Desktop` в Windows, в `~/Library/Application Support/Lataris Desktop` в macOS и в `~/.lataris-desktop` в Linux. При первом запуске оно предлагает эту папку, и её можно оставить.",
 
   "node.pruning.title": "Обрезка и место на диске",
   "node.pruning.p1": "Вес блока задаёт верхнюю границу: если бы каждый минутный блок был полон, цепочка росла бы примерно на {gb} ГБ в год. `--prune <MiB>` удаляет старые файлы блоков и отката, когда они занимают больше этого объёма. Минимум — {least} MiB в основной и тестовой сетях, а 0, значение по умолчанию, сохраняет всё. Узел по-прежнему проверяет каждый блок и хранит весь набор непотраченных монет. Он всегда хранит последние {kept} блоков и сообщает пирам, что отдаёт только недавние блоки.",
@@ -792,6 +805,13 @@ export const ru: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "Чтобы запустить публичные сервисы тестовой сети самостоятельно, см. [Тестовая сеть](/testnet#deploy).",
   "mining.lede": "Lataris майнится с помощью RandomX — доказательства работы, разработанного для обычных процессоров, в одиночку или через пул.",
 
+  "mining.pays.title": "Когда блок платит",
+  "mining.pays.p1": "Блоки с 1 по {free} не платят награды, только комиссии: это [стартовый период](/monetary-policy#launch). Блок {first} — первый, который платит {coins} LTR.",
+  "mining.pays.p2": "Награду за блок можно потратить через {blocks} блоков после него. На [странице эмиссии обозревателя](https://explorer.lataris.com/supply) видно, сколько блоков стартового периода осталось.",
+  "mining.odds.title": "Как часто вы находите блок",
+  "mining.odds.p1": "Сеть находит блок примерно раз в минуту. Ваша ожидаемая доля блоков — это ваш хешрейт, делённый на хешрейт сети. Например, {mine} H/s в сети с {network} H/s находит примерно один блок из {ratio}, то есть примерно один раз в {minutes} минут.",
+  "mining.odds.p2": "На [странице майнинга обозревателя](https://explorer.lataris.com/mining) виден хешрейт сети. [Пул](/mining#pool) платит меньшие суммы чаще.",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "Доказательство работы — RandomX: случайные программы с целочисленными инструкциями и инструкциями с плавающей точкой, работающие с набором данных размером 2 GiB, — такая работа лучше всего подходит обычным процессорам. Lataris использует версию 2 с собственной солью, поэтому набор данных у него свой. Набор данных создаётся на основе идентификатора предыдущего блока и в основной сети меняется примерно раз в три дня; об изменении объявляют примерно за два часа.",
   "mining.randomx.p2": "**Для быстрого майнинга требуется около 2 GB памяти** для набора данных. Компьютер с меньшим объёмом майнит в light mode с кэшем 256 MB в несколько раз медленнее. Узлы проверяют блоки в light mode.",
@@ -800,13 +820,20 @@ export const ru: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` на процессоре.** Он long-poll-запросом получает у узла новую работу, даёт каждому потоку свой extranonce и свою виртуальную машину RandomX, а при смене ключа пересоздаёт набор данных. `--mode` выбирает fast или light (по умолчанию автоматически); `--large-pages` использует большие страницы памяти, если это позволяет система.",
   "mining.software.pool": "**Протокол пула версии 2 и эталонный пул** `ltr-pool`. Его задания содержат 120-байтовый заголовок и ключ RandomX, шары PPLNS и сложность для каждого соединения (`ltr-miner --pool`).",
   "mining.software.api": "**Майнинговый API узла:** `getblocktemplate` с long-poll и `submitblock`.",
-  "mining.software.desktop": "**Приложение для компьютера** майнит в основной сети и тестовой сети в fast mode на компьютере с 8 GB памяти или больше и 3 GB свободной памяти, а в остальных случаях — в light mode.",
+  "mining.software.desktop": "**Приложение для компьютера** майнит на Windows, macOS и Linux в основной сети и тестовой сети в fast mode на компьютере с 8 GB памяти или больше и 3 GB свободной памяти, а в остальных случаях — в light mode. В Windows оно использует майнер из [отдельной загрузки](/mining#windows).",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<адрес {hrp}1...>",
   "mining.cli.your_address": "<ваш адрес {hrp}1...>",
   "mining.cli.solo": "в одиночку",
   "mining.cli.bench": "хешрейт этой машины, узел не нужен",
+
+  "mining.windows.title": "В Windows",
+  "mining.windows.p1": "Приложение для компьютера под Windows не включает майнер, потому что антивирусы могут помечать любой майнер для процессора. Скачайте [{file}]({url}), распакуйте `ltr-miner.exe` и выберите его, когда приложение запросит файл при запуске майнинга. Приложение использует его, только если это в точности файл его собственной версии.",
+  "mining.windows.p2": "Антивирус всё равно может удалить или заблокировать файл. Перед использованием сверьте SHA-256 архива с его строкой в подписанном `SHA256SUMS`: как это сделать, показано на [странице загрузки](/download#check).",
+  "mining.phone.title": "На телефоне",
+  "mining.phone.p1": "**Lataris Miner** — отдельное приложение для Android, не связанное с кошельком. Оно майнит в одиночку на адрес для выплат, который вы вставляете, без кошелька и без ключей в приложении. Его нет ни в Google Play, ни в App Store, потому что эти магазины не разрешают майнинг на устройстве. Файлы есть на [странице загрузки](/download#android).",
+  "mining.phone.p2": "Когда сеть велика, телефон находит блок редко. По умолчанию Lataris Miner майнит только пока телефон заряжается и приостанавливается, когда телефон горячий или включён режим энергосбережения.",
 
   "mining.rates.title": "Измеренные хешрейты",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -863,10 +890,10 @@ export const ru: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "введите пароль, Enter, Ctrl-D; 24 слова, один раз",
   "testnet.join.password": "`createwallet -` читает пароль со стандартного ввода: введите свой длинный пароль (с буквами: пароль только из цифр читается как число), затем Enter и Ctrl-D. Так он не попадёт в историю оболочки и список процессов. Он один раз выводит 24 слова восстановления. Запишите их.",
-  "testnet.join.build": "`--build` компилирует `latarisd` и `ltr-walletd`. При следующих запусках его можно опустить. Узел работает в фоне, с данными в `~/.lataris/devnet` (`--datadir` переносит их).",
+  "testnet.join.build": "`--build` компилирует `latarisd` и `ltr-walletd`. При последующих запусках его можно не указывать. Узел работает в фоне, его данные лежат в папке `devnet` папки данных скрипта, `~/.lataris` (`--datadir` переносит её).",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` добавляет известного вам пира и может повторяться. `--listen` принимает входящих пиров на всех адресах (по умолчанию только loopback). `--foreground` оставляет узел в терминале.",
-  "testnet.join.config": "Пиров можно также указать в `~/.lataris/lataris.toml`, в таблице `[testnet]`, тогда обычный `latarisd --network testnet` их найдёт.",
+  "testnet.join.config": "Пиры можно также записать в `lataris.toml` в папке данных узла ([где она](/run-a-node#data)), в таблице `[testnet]`, чтобы простой `latarisd --network testnet` их находил.",
   "testnet.join.desktop": "Приложение для компьютера принимает дополнительных пиров в настройках, только в виде IP-адресов (`ip` или `ip:port`, не имя хоста).",
 
   "testnet.params.title": "Параметры",

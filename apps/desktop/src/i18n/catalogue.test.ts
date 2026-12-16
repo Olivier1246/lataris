@@ -200,7 +200,7 @@ describe("the thirteen catalogues", () => {
     expect(
       checkCatalogues(CATALOGUES, {
         // Texts that are the same word in several languages: a product word, a unit, a tray label.
-        allowSame: ["app.desktop", "app.lataris", "model.ping_ms", "model.peer_ipv4", "model.peer_ipv6", "model.peer_i2p", "panels.log_miner", "native.tray_tooltip", "native.notify_title", "native.wallet_window", "panels.mining_share_option", "model.regtest", "app.http", "model.folder_placeholder", "model.peer_onion", "app.pid_v0", "panels.peer_ping", "panels.version", "panels.updates", "panels.system", "panels.node_version", "native.dialog_text_files", "model.source_miner", "model.source_app", "model.payment_confirmations", "app.wallet", "app.transaction", "app.peers_optional", "app.peers", "app.outputs", "app.node", "duration.range"],
+        allowSame: ["app.desktop", "app.lataris", "model.ping_ms", "model.peer_ipv4", "model.peer_ipv6", "model.peer_i2p", "panels.log_miner", "native.tray_tooltip", "native.notify_title", "native.wallet_window", "panels.mining_share_option", "model.regtest", "app.http", "model.folder_placeholder", "model.peer_onion", "app.pid_v0", "panels.peer_ping", "panels.version", "panels.updates", "panels.system", "panels.node_version", "native.dialog_text_files", "model.source_miner", "model.source_app", "model.payment_confirmations", "app.wallet", "app.transaction", "app.peers_optional", "app.peers", "app.outputs", "app.node", "duration.range", "panels.mining_found_block"],
       }),
     ).toEqual([]);
   });

@@ -14,7 +14,8 @@
 # public/ folder of each app that has a manifest (apps/ui-kit/src/pwa-config.ts: ICON_FILES, PWA_APPS),
 # each app its own tone's (PWA_APP_TONES; make_marks.py APP_TONE says the same for the favicons).
 # `export.sh --pwa` renders and copies only those icons, leaving every other export as it is.
-# The Android app's launcher icons (apps/mobile; android_icons below says how each is built): the adaptive
+# The Android apps' launcher icons (the wallet, apps/mobile, in the brand's tone, and Lataris Miner, apps/miner,
+# in the miner tone: the key-tag red tile; android_icons below says how each is built): the adaptive
 # icon's foreground and monochrome layers and its background, the legacy square and round icons for every
 # density, and src-tauri/icons/icon.png. `export.sh --android` renders only those.
 # Playwright's Chromium (the one the web apps' end-to-end tests use) draws the app icon and the card:
@@ -88,9 +89,8 @@ pwa_icons() {
 #    of 66 dp. The maskable icon's plate is cut for the web's safe circle, 80 % of the tile; Android's is
 #    66/108, so the same mark at the same place is scaled by their ratio, 0.764: the plate is 43 % of the
 #    layer and its far corners sit 29.8 % of it, 32.2 dp, from the centre, inside the 33 dp circle.
-#  - apps/mobile/src-tauri/icons/icon.png (512 px, what tauri.conf.json names): the app icon.
-RES="$ROOT/apps/mobile/src-tauri/gen/android/app/src/main/res"
-MOBILE_ICONS="$ROOT/apps/mobile/src-tauri/icons"
+#  - src-tauri/icons/icon.png (512 px, what tauri.conf.json names): the app icon.
+#  The same code draws each app's set from its tone's two logo files; `android_icons <tone> <app>`.
 ANDROID_DENSITIES="mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432" # name:launcher px:layer px
 ANDROID_SAFE_DP=66; ANDROID_LAYER_DP=108; WEB_SAFE=0.8
 
@@ -101,8 +101,11 @@ PLAIN=(-strip -define png:exclude-chunk=time)
 # The first #rrggbb fill on a <tag> of a one-line SVG.
 svg_fill() { sed -n "s/.*<$2 [^>]*fill=\"\(#[0-9A-Fa-f]\{6\}\)\".*/\1/p" "$1" | head -1; }
 
-android_icons() {
-  local maskable="$B/logo/lataris-app-icon-maskable.svg" mono="$B/logo/lataris-app-icon-monochrome.svg"
+android_icons() { # tone app (the wallet is "brand" "mobile", Lataris Miner "miner" "miner")
+  local tone="$1" app="$2"
+  local icon maskable mono="$B/logo/lataris-app-icon-monochrome.svg"
+  icon="$(tone_svg "$tone" "")"; maskable="$(tone_svg "$tone" -maskable)"
+  local RES="$ROOT/apps/$app/src-tauri/gen/android/app/src/main/res" MOBILE_ICONS="$ROOT/apps/$app/src-tauri/icons"
   local ground plate monofill scale entry name px layer d
   ground="$(svg_fill "$maskable" rect)"; plate="$(svg_fill "$maskable" path)"; monofill="$(svg_fill "$mono" path)"
   if [ -z "$ground" ] || [ -z "$plate" ] || [ -z "$monofill" ]; then
@@ -121,7 +124,7 @@ android_icons() {
     d="$RES/mipmap-$name"; mkdir -p "$d"
     # The legacy icons: the app icon, and the same inside a circle (a mask drawn at 8 times the size and
     # averaged down, so its edge is smooth).
-    render "$B/logo/lataris-app-icon.svg" "$px" "$TMP/tile-$px.png"
+    render "$icon" "$px" "$TMP/tile-$px.png"
     convert "$TMP/tile-$px.png" "${PLAIN[@]}" "PNG32:$d/ic_launcher.png"
     convert -size "$((px * 8))x$((px * 8))" xc:black -fill white -draw "circle $((px * 4)),$((px * 4)) $((px * 4)),0" \
       -filter box -resize "${px}x${px}" "$TMP/round-$px.png"
@@ -136,7 +139,7 @@ android_icons() {
 
   cat > "$RES/drawable/ic_launcher_background.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Written by brand/tools/export.sh (its android mode) from the ground colour of brand/logo/lataris-app-icon-maskable.svg. -->
+<!-- Written by brand/tools/export.sh (its android mode) from the ground colour of brand/logo/$(basename "$maskable"). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -158,13 +161,14 @@ XML
 </adaptive-icon>
 XML
   done
-  render "$B/logo/lataris-app-icon.svg" 512 "$TMP/tile-512.png"
+  render "$icon" 512 "$TMP/tile-512.png"
   convert "$TMP/tile-512.png" "${PLAIN[@]}" "PNG32:$MOBILE_ICONS/icon.png"
 }
 
 if [ "$ANDROID_ONLY" = 1 ]; then
-  android_icons
-  ls -lR "$RES" "$MOBILE_ICONS"
+  android_icons brand mobile
+  android_icons miner miner
+  ls -l "$ROOT/apps/mobile/src-tauri/icons" "$ROOT/apps/miner/src-tauri/icons"
   exit 0
 fi
 
@@ -192,7 +196,8 @@ convert "$TMP/fav-16.png" "$TMP/fav-32.png" "$TMP/fav-48.png" "$OUT/favicon.ico"
 
 # apple-touch-icon.png, icon-192.png and icon-512.png come with each tone's set.
 pwa_icons
-android_icons
+android_icons brand mobile
+android_icons miner miner
 "$PW" screenshot --wait-for-timeout=300 --viewport-size=1200,630 "file://$B/tools/og-card.html" "$OUT/og-card.png" > /dev/null
 # The website's link-preview card (its pages' og:image, apps/website/src/seo.ts).
 cp "$OUT/og-card.png" "$ROOT/apps/website/public/og-card.png"

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The status bar icon: the brand mark's box and keyhole (brand/logo/favicon.svg), one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M2,1.5H22A0.5,0.5 0 0,1 22.5,2V22A0.5,0.5 0 0,1 22,22.5H2A0.5,0.5 0 0,1 1.5,22V2A0.5,0.5 0 0,1 2,1.5ZM12,11.87V15H16.5V18H9V11.87A3.6,3.6 0 1,1 12,11.87Z" />
+</vector>

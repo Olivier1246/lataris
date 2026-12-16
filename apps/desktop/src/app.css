@@ -388,7 +388,8 @@
    plate's box number engraved before it on the same baseline (as <Card number>). A plate that opens on a
    warning (.plate-open) keeps its number above. */
 .setup-plate > fieldset > legend,
-.plate-lead > .field:first-of-type > label {
+.plate-lead > .field:first-of-type > label,
+.plate-lead > .field:first-of-type > .field-label {
   margin-bottom: var(--s-3);
   padding-inline-start: 2.25rem;
   font-size: var(--t-h3);
@@ -408,6 +409,23 @@
 }
 .plate-lead > .field:first-of-type {
   gap: 0;
+}
+/* The data folder: a plain line (the folder in use), then "Change…" and the way back to the default. */
+.data-folder-line {
+  margin: 0;
+  max-width: var(--measure);
+}
+.data-folder-actions {
+  margin-top: var(--s-3);
+}
+.data-folder > .hint {
+  margin-top: var(--s-2);
+}
+.data-folder-typed {
+  margin-top: var(--s-2);
+}
+.data-folder-typed .field {
+  margin-top: var(--s-1);
 }
 .plate-lead > .field:first-of-type > .hint,
 .plate-lead > .field:first-of-type > .field-error {

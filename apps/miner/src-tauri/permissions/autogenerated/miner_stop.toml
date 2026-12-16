@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-miner-stop"
+description = "Enables the miner_stop command without any pre-configured scope."
+commands.allow = ["miner_stop"]
+
+[[permission]]
+identifier = "deny-miner-stop"
+description = "Denies the miner_stop command without any pre-configured scope."
+commands.deny = ["miner_stop"]

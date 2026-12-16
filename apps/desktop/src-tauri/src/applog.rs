@@ -166,7 +166,9 @@ impl RotatingLog {
     pub fn open(dir: &Path, max_files: usize, max_bytes: u64) -> io::Result<Self> {
         if !dir.is_dir() {
             if let Some(parent) = dir.parent() {
-                crate::config::create_datadir(parent)?;
+                // The default data folder, when this is its first use: the app makes it, so it
+                // marks it as its own (the setup screen's folder check then takes it).
+                crate::config::claim_datadir(parent)?;
             }
             crate::config::create_datadir(dir)?;
         }
@@ -300,6 +302,47 @@ mod tests {
         );
         let empty = parse_line("2026-12-11T10:20:30.123Z app").unwrap();
         assert_eq!(empty.text, "");
+    }
+
+    /// A fresh install: the app opens its log in the default data folder before anything is set up.
+    /// The setup screen's Start must then take that same folder (it holds only the app's log).
+    #[test]
+    fn the_default_folder_the_log_made_is_taken_at_start() {
+        use crate::config::{
+            DATADIR_MARKER, Platform, Settings, claim_datadir, datadir_for, datadir_is_ours,
+        };
+        let home = TempDir::new("fresh-home");
+        let datadir = datadir_for(Platform::Linux, home.path(), None);
+        assert!(!datadir.exists(), "a fresh home has no data folder");
+        let logs = datadir.join("logs");
+        {
+            let mut log = RotatingLog::open(&logs, 3, 200).unwrap();
+            for i in 0..30 {
+                log.write_line(&format!("launch line {i:03} with some padding to rotate\n"))
+                    .unwrap();
+            }
+        }
+        // The folder the app made is marked as its own, and holds nothing but its logs.
+        assert!(datadir.join(DATADIR_MARKER).is_file());
+        assert!(datadir_is_ours(&datadir).unwrap());
+        let mut names: Vec<String> = fs::read_dir(&datadir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, [DATADIR_MARKER, "logs"]);
+        // The default settings validate, and the folder is claimed again as Start does, with or
+        // without the marker (a folder from before the marker existed has only the logs).
+        let defaults = Settings::defaults(home.path());
+        defaults.validate().unwrap();
+        claim_datadir(&defaults.datadir).unwrap();
+        fs::remove_file(datadir.join(DATADIR_MARKER)).unwrap();
+        assert!(datadir_is_ours(&datadir).unwrap());
+        claim_datadir(&datadir).unwrap();
+        assert!(datadir.join(DATADIR_MARKER).is_file());
+        // The log is opened again at the next launch, rotating over the same files.
+        RotatingLog::open(&logs, 3, 200).unwrap();
+        assert!(datadir_is_ours(&datadir).unwrap());
     }
 
     #[test]

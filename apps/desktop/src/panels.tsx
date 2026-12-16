@@ -4,10 +4,17 @@
 import { Amount, Badge, Card, Digits, ErrorMessage, Field, formatDateL, formatRelativeL, Icon, Ledger, type LedgerRow, Table, useAnnounce, useLocale } from "@ltr/ui-kit";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { desktop, errorText, type LinkRequest, type Peer, type Preferences, type Status as AppStatus, type UpdateView } from "./api";
-import { t as tr } from "./i18n/t";
+import { num, t as tr } from "./i18n/t";
 import {
+  expectedBlockSeconds,
+  expectedBlockText,
   forwardingSteps,
+  hashrateText,
+  launchNotice,
   linkProblemText,
+  maturityText,
+  minerFileChoosable,
+  minerFileText,
   MINE_SHARES,
   miningText,
   nativeText,
@@ -462,14 +469,45 @@ export function MiningCard({ status }: { status: AppStatus }) {
   const prefs = status.preferences;
   const on = m.state !== "off";
   const ready = status.phase === "running" && status.wallet_info?.loaded === true;
+  const expected = expectedBlockSeconds(m);
+  const launch = launchNotice(m);
+  const maturity = maturityText(m);
+  const fileNote = minerFileText(m.miner_file);
+  // A file the person chose that was refused is what they need to read first, even when the copy already
+  // in the folder is fine (then Start stays).
+  const note = (m.refused ? minerFileText(m.refused) : null) ?? fileNote;
   const rows: LedgerRow[] = [
     { label: tr("panels.mining_state"), value: <Badge tone={m.state === "running" ? "ok" : "muted"}>{miningText(m)}</Badge> },
     { label: tr("panels.mining_threads"), value: <Digits value={m.threads} /> },
   ];
+  if (m.height !== null) rows.push({ label: tr("panels.mining_height"), value: num(m.height) });
+  if (m.hashrate !== null) rows.push({ label: tr("panels.mining_your_rate"), value: hashrateText(m.hashrate) });
+  if (m.network_hashrate !== null && m.network_hashrate > 0) rows.push({ label: tr("panels.mining_network_rate"), value: hashrateText(m.network_hashrate) });
+  if (expected !== null) rows.push({ label: tr("panels.mining_expected"), value: expectedBlockText(expected), sub: tr("panels.mining_expected_hint") });
+  const found: LedgerRow[] = m.found.map((b) => ({
+    label: tr("panels.mining_found_block", { height: num(b.height) }),
+    value: (
+      <button type="button" className="link-button" onClick={() => act(() => desktop.openLink({ kind: "explorer_block", hash: b.hash }))}>
+        {tr("panels.mining_view_block")}
+      </button>
+    ),
+  }));
   return (
     <Card title={main ? tr("panels.mining_title_main") : tr("panels.mining_title")} id="mining-title">
       <p className="hint">{main ? tr("panels.mining_hint_main") : tr("panels.mining_hint")}</p>
+      {launch && (
+        <p className="notice notice-info" role="status">
+          {launch}
+        </p>
+      )}
       <Ledger rows={rows} />
+      {maturity && <p className="hint">{maturity}</p>}
+      {found.length > 0 && (
+        <>
+          <h3 className="context-label">{tr("panels.mining_found_title")}</h3>
+          <Ledger rows={found} />
+        </>
+      )}
       <Field id="mine-share" label={tr("panels.mining_share")} hint={tr("panels.mining_share_hint")}>
         {(c) => (
           <select
@@ -487,10 +525,29 @@ export function MiningCard({ status }: { status: AppStatus }) {
           </select>
         )}
       </Field>
+      {note && (
+        <p className="notice notice-warn" role="status">
+          {note}
+        </p>
+      )}
       <div className="actions">
-        <button type="button" className={on ? "button-secondary" : undefined} disabled={!on && !ready} onClick={() => act(() => desktop.setMining(!on))}>
-          {on ? tr("panels.stop_mining") : tr("panels.start_mining")}
-        </button>
+        {fileNote ? (
+          minerFileChoosable(m.miner_file) && (
+            <>
+              <button type="button" onClick={() => act(() => desktop.chooseMiner())}>
+                {tr("panels.choose_miner")}
+              </button>
+              <button type="button" className="button-quiet" onClick={() => act(() => desktop.openLink({ kind: "miner_download" }))}>
+                {tr("panels.download_miner")}
+                <Icon name="external" size={16} />
+              </button>
+            </>
+          )
+        ) : (
+          <button type="button" className={on ? "button-secondary" : undefined} disabled={!on && !ready} onClick={() => act(() => desktop.setMining(!on))}>
+            {on ? tr("panels.stop_mining") : tr("panels.start_mining")}
+          </button>
+        )}
       </div>
       {m.note && <ErrorMessage title={tr("panels.not_changed")} detail={m.note} />}
       {error && <ErrorMessage title={tr("panels.not_changed")} detail={error} />}

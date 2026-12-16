@@ -8,7 +8,7 @@ export type Phase = "setup" | "starting" | "running" | "offline" | "stopping" | 
 /** The app's own node and wallet service; the wallet service against someone else's node; or an
  * offline signer that runs nothing and connects nowhere. */
 export type Mode = "local" | "remote" | "cold";
-export type ProblemKind = "settings" | "port_in_use" | "program_missing" | "start_failed" | "exited";
+export type ProblemKind = "settings" | "folder_not_ours" | "port_in_use" | "program_missing" | "start_failed" | "exited";
 
 export interface Settings {
   network: Network;
@@ -106,6 +106,12 @@ export interface Payment {
 
 export type MiningState = "off" | "running" | "paused_on_battery";
 
+/**
+ * The miner's file. Windows has none in the installer: the person chooses the downloaded one and the app
+ * accepts only the one it expects. Elsewhere it is always "ready".
+ */
+export type MinerFile = "ready" | "missing" | "not_available" | "wrong_file" | "changed" | "blocked" | "copy_failed" | "unreadable";
+
 /** "Mine testnet coins". */
 export interface Mining {
   /** Whether it can be offered now (this build, the miner installed, Testnet, the app's own node). */
@@ -113,6 +119,41 @@ export interface Mining {
   state: MiningState;
   threads: number;
   note: string | null;
+  /** The miner's hash rate in hashes a second, from its last report (null before the first, and while off). */
+  hashrate: number | null;
+  /** The blocks it found this session that the node accepted, newest first, at most 20. */
+  found: FoundBlock[];
+  /** The app's own node's height. */
+  height: number | null;
+  /** The network's hash rate in hashes a second, once the node has caught up. */
+  network_hashrate: number | null;
+  /** The hashes a block takes on average at the network's recent rate. */
+  block_hashes: number | null;
+  /** The launch period, on a network that has one. */
+  launch: Launch | null;
+  /** The target time between blocks, in seconds. */
+  block_seconds: number;
+  /** Blocks after which a block's reward can be spent. */
+  maturity: number;
+  miner_file: MinerFile;
+  /** Why the file the person chose last was not taken (null: nothing was refused). */
+  refused: MinerFile | null;
+}
+
+export interface FoundBlock {
+  height: number;
+  /** 64 hexadecimal digits. */
+  hash: string;
+}
+
+/** The blocks that pay no reward at the start of a network. */
+export interface Launch {
+  last_free_height: number;
+  first_paid_height: number;
+  /** Blocks with no reward still to be made (0 once the next block pays). */
+  blocks_left: number;
+  /** About how long until the first block with a reward, at the target block time. */
+  seconds_left: number;
 }
 
 /** Why a `lataris:` link was not opened. */
@@ -155,7 +196,9 @@ export interface UpdateView {
 /** The links the app opens in the browser: it makes each address itself. */
 export type LinkRequest =
   | { kind: "faq" | "discussions" | "download" | "report_bug" | "faucet" | "explorer_address" }
-  | { kind: "explorer_tx"; txid: string };
+  | { kind: "explorer_tx"; txid: string }
+  | { kind: "explorer_block"; hash: string }
+  | { kind: "miner_download" };
 
 /** The texts of the tray menu and the notifications (`src-tauri/src/native.rs`). */
 export interface NativeText {
@@ -322,6 +365,10 @@ export const desktop = {
   setPreferences: (preferences: Preferences) => invoke<Preferences>("set_preferences", { preferences }),
   setNativeText: (text: NativeText) => invoke<null>("set_native_text", { text }),
   setMining: (on: boolean) => invoke<null>("set_mining", { on }),
+  /** Windows: a file dialog for the downloaded ltr-miner.exe; the app takes it only if it is the expected one. Null: the dialog was closed. */
+  chooseMiner: () => invoke<MinerFile | null>("choose_miner"),
+  /** The system's folder dialog: the folder picked, or null when it was closed. */
+  chooseDataFolder: () => invoke<string | null>("choose_data_folder"),
   openLink: (link: LinkRequest) => invoke<null>("open_link", { link }),
   /** Ask where to save, then write the redacted diagnostics there; the path, or null if cancelled. */
   saveDiagnostics: () => invoke<string | null>("save_diagnostics"),

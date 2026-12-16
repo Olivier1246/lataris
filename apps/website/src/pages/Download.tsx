@@ -47,6 +47,7 @@ function Locker({
   req,
   files,
   more,
+  miner,
   alternative,
 }: {
   id: string;
@@ -56,6 +57,8 @@ function Locker({
   req: string;
   files: { id: FileId; label: string }[];
   more?: { id: FileId; label: string };
+  /** The miner, a download of its own on this system: its links (the first is the main one) and the sentence on why. */
+  miner?: { files: { id: FileId; label: string }[]; note: ReactNode };
   /** A sentence under the files, for another way to use Lataris on this system. */
   alternative?: ReactNode;
 }) {
@@ -77,6 +80,19 @@ function Locker({
         <p className="locker-more">
           <a href={downloadUrl(more.id)}>{more.label}</a>
         </p>
+      )}
+      {miner && (
+        <div className="locker-miner">
+          <p className="locker-more">
+            {miner.files.map((f, i) => (
+              <span key={f.id} className="locker-miner-link">
+                {i > 0 && " "}
+                <a href={downloadUrl(f.id)}>{f.label}</a>
+              </span>
+            ))}
+          </p>
+          <p className="locker-alt">{miner.note}</p>
+        </div>
       )}
       {alternative && <p className="locker-alt">{alternative}</p>}
     </section>
@@ -264,6 +280,7 @@ export function DownloadPage() {
           req={x.t("download.windows.req")}
           files={[{ id: "windowsInstaller", label: x.t("dd.windows.download") }]}
           more={{ id: "windowsPrograms", label: x.t("download.windows.programs") }}
+          miner={{ files: [{ id: "windowsMiner", label: x.t("download.windows.miner") }], note: x.t("download.windows.miner.note") }}
         />
         <Locker
           id="macos"
@@ -297,6 +314,13 @@ export function DownloadPage() {
             req={x.t("download.android.req", { version: ANDROID_MINIMUM })}
             files={[{ id: "androidArm64", label: x.t("download.android.apk") }]}
             more={{ id: "androidX86_64", label: x.t("download.android.x86") }}
+            miner={{
+              files: [
+                { id: "androidMinerArm64", label: x.t("download.android.miner") },
+                { id: "androidMinerX86_64", label: x.t("download.android.miner.x86") },
+              ],
+              note: x.t("download.android.miner.note"),
+            }}
             alternative={x.rich("download.android.browser")}
           />
         )}

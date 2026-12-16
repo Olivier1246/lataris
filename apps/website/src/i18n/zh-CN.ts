@@ -607,6 +607,8 @@ export const zhCN: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 或 11，64 位。为你的用户账户安装，无需管理员权限。",
   "download.windows.programs": "命令行程序（.zip）",
+  "download.windows.miner": "桌面应用的矿工程序（.zip）",
+  "download.windows.miner.note": "矿工程序是单独的下载，因为杀毒软件可能会报告任何 CPU 矿工程序；桌面应用会在你开始挖矿时请求它。",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} 或更高版本。在苹果菜单中，“关于本机”会为 Apple 芯片显示“芯片”，为 Intel 显示“处理器”。",
   "download.mac.arm": "下载 Apple 芯片版",
@@ -615,6 +617,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} 或更高版本，适用于配备 64 位 ARM 处理器（arm64）的手机或平板电脑。",
   "download.android.apk": "下载 Android 版",
   "download.android.x86": "用于模拟器和 Chromebooks：x86_64 文件",
+  "download.android.miner": "适用于 Android 的 Lataris Miner（arm64）",
+  "download.android.miner.x86": "用于模拟器和 Chromebooks 的 Lataris Miner：x86_64 文件",
+  "download.android.miner.note": "Lataris Miner 是一个单独的应用，在手机上挖矿。它不在 Google Play 或 App Store 上，因为这些应用商店不允许在设备上挖矿。",
   "download.android.browser": "或者使用[浏览器中的钱包](url:wallet)，无需安装任何内容。",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Windows 安装程序",
   "download.file.windowsPrograms": "Windows 命令行程序",
+  "download.file.windowsMiner": "桌面应用的 Windows 矿工程序",
   "download.file.macArm": "macOS，Apple 芯片",
   "download.file.macIntel": "macOS，Intel",
   "download.file.linuxDeb": "Debian 和 Ubuntu",
@@ -642,6 +648,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "Linux 命令行程序",
   "download.file.androidArm64": "Android 手机和平板电脑（arm64）",
   "download.file.androidX86_64": "Android 模拟器和 Chromebooks（x86_64）",
+  "download.file.androidMinerArm64": "适用于 Android 手机和平板的 Lataris Miner（arm64）",
+  "download.file.androidMinerX86_64": "适用于 Android 模拟器和 Chromebooks 的 Lataris Miner（x86_64）",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const zhCN: Readonly<Record<string, string>> = {
   "node.features.li2": "加密对等节点连接（ML-KEM-768 和 X25519），并可用 `--addnode <address>#<fingerprint>` 固定对等节点的身份。",
   "node.features.li3": "当所有入站名额都被占满时腾出空间。最快的对等节点，以及最近提供过交易或区块的对等节点受到保护。被断开的对等节点来自连接数最多的网段或自治系统。",
   "node.features.li4": "向轻客户端提供紧凑区块过滤器（`--blockfilterindex`），按需维护交易索引（`--txindex`），并证明某笔交易在某个区块中（`gettxoutproof`、`verifytxoutproof`）。",
-  "node.features.li5": "从 `~/.lataris/lataris.toml` 读取设置，每个网络一张表（`[testnet]`、`[main]`、`[regtest]`）。",
+  "node.features.li5": "从其数据文件夹中的 `lataris.toml` 读取设置（[位置见此](/run-a-node#data)），每个网络一张表（`[testnet]`、`[main]`、`[regtest]`）。",
+
+  "node.data.title": "节点把数据放在哪里",
+  "node.data.p1": "不带 `--datadir` 时，这些程序把节点数据放在 Windows 的 `%LOCALAPPDATA%\\Lataris`（`C:\\Users\\<用户名>\\AppData\\Local\\Lataris`）以及 Linux 和 macOS 的 `~/.lataris` 中。无需输入任何内容。每个网络在其中有各自的文件夹，设置文件 `lataris.toml` 也在其中。",
+  "node.data.p2": "`--datadir \"<文件夹>\"` 可以移动它；路径含空格时请加引号。当 `lataris-cli` 和 `ltr-miner` 使用同一个文件夹时，它们会自行在那里找到节点的 cookie，`ltr-wallet-cli` 则找到钱包服务的 cookie。",
+  "node.data.p3": "桌面应用把自己的数据单独存放：Windows 上在 `%LOCALAPPDATA%\\Lataris Desktop`，macOS 上在 `~/Library/Application Support/Lataris Desktop`，Linux 上在 `~/.lataris-desktop`。它在首次运行时建议使用该文件夹，你可以保留它。",
 
   "node.pruning.title": "修剪与磁盘空间",
   "node.pruning.p1": "区块权重给出一个上限：如果每个一分钟区块都满了，链每年约增长 {gb} GB。`--prune <MiB>` 会在旧的区块和撤销文件超过该大小后将其删除。主网和测试网上最小值为 {least} MiB，默认的 0 表示全部保留。节点仍然检查每个区块，并保留完整的未花费币集合。它始终保留最后 {kept} 个区块，并告知对等节点它只提供近期区块。",
@@ -792,6 +805,13 @@ export const zhCN: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "要自己运行测试网的公共服务，见[测试网](/testnet#deploy)。",
   "mining.lede": "Lataris 使用 RandomX 挖矿，这是一种为普通处理器设计的工作量证明，可单独挖矿或通过矿池挖矿。",
 
+  "mining.pays.title": "区块何时有奖励",
+  "mining.pays.p1": "区块 1 到 {free} 没有补贴，只有手续费：这是[启动期](/monetary-policy#launch)。区块 {first} 是第一个支付 {coins} LTR 的区块。",
+  "mining.pays.p2": "一个区块的奖励在该区块之后 {blocks} 个区块才能花费。区块浏览器的[供应量页面](https://explorer.lataris.com/supply)显示启动期还剩多少个区块。",
+  "mining.odds.title": "你多久能找到一个区块",
+  "mining.odds.p1": "全网大约每分钟找到一个区块。你预期占有的区块比例是你的哈希率除以全网哈希率。例如，{mine} H/s 对比 {network} H/s 的网络，大约每 {ratio} 个区块找到一个，也就是大约每 {minutes} 分钟一个。",
+  "mining.odds.p2": "区块浏览器的[挖矿页面](https://explorer.lataris.com/mining)显示全网哈希率。[矿池](/mining#pool)会更频繁地支付较小的金额。",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "工作量证明是 RandomX：在 2 GiB 数据集上运行由整数和浮点指令组成的随机程序，这类工作正是通用处理器最擅长的。Lataris 使用第 2 版和专属盐值，因此其数据集也是专属的。数据集根据较早一个区块的 ID 构建，大约每三天在主网上变化一次，并提前约两小时公布。",
   "mining.randomx.p2": "**快速挖矿需要约 2 GB 内存**来存放数据集。内存较少的计算机会以轻量模式挖矿，使用 256 MB 缓存，速度慢数倍。节点以轻量模式检查区块。",
@@ -800,13 +820,20 @@ export const zhCN: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**处理器上的 `ltr-miner`。** 它通过长轮询向节点请求新任务，为每个线程分配各自的额外随机数和 RandomX 虚拟机，并在密钥变化时重建数据集。`--mode` 选择快速或轻量模式（默认自动选择）；系统允许时，`--large-pages` 使用大内存页。",
   "mining.software.pool": "**第 2 版矿池协议和参考矿池** `ltr-pool`。它的任务包含 120 字节的区块头和 RandomX 密钥，使用 PPLNS 份额和按连接设定的难度（`ltr-miner --pool`）。",
   "mining.software.api": "**节点的挖矿 API：** 带长轮询的 `getblocktemplate`，以及 `submitblock`。",
-  "mining.software.desktop": "**桌面应用**在内存为 8 GB 或以上且有 3 GB 可用内存的计算机上以快速模式在主网和测试网挖矿，否则以轻量模式挖矿。",
+  "mining.software.desktop": "**桌面应用**在 Windows、macOS 和 Linux 上，于主网和测试网挖矿：在内存为 8 GB 或以上且有 3 GB 可用内存的计算机上以快速模式，否则以轻量模式。在 Windows 上，它使用[单独下载](/mining#windows)的矿工程序。",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<一个 {hrp}1... 地址>",
   "mining.cli.your_address": "<你的 {hrp}1... 地址>",
   "mining.cli.solo": "单独挖矿",
   "mining.cli.bench": "测量此机器的哈希率，无需节点",
+
+  "mining.windows.title": "在 Windows 上",
+  "mining.windows.p1": "Windows 版桌面应用不包含矿工程序，因为杀毒软件可能会报告任何 CPU 矿工程序。下载 [{file}]({url})，解压出 `ltr-miner.exe`，并在你开始挖矿时应用请求它的时候选择它。只有当它恰好是应用自身版本的文件时，应用才会使用它。",
+  "mining.windows.p2": "杀毒软件仍可能删除或拦截该文件。使用之前，请把 zip 的 SHA-256 与已签名的 `SHA256SUMS` 中它那一行核对：[下载页面](/download#check)说明了方法。",
+  "mining.phone.title": "在手机上",
+  "mining.phone.p1": "**Lataris Miner** 是一个独立的 Android 应用，与钱包分开。它单独挖矿，奖励付到你粘贴的收款地址，应用中没有钱包，也没有密钥。它不在 Google Play 或 App Store 上，因为这些应用商店不允许在设备上挖矿。[下载页面](/download#android)提供这些文件。",
+  "mining.phone.p2": "网络很大时，手机很少能找到区块。默认情况下，Lataris Miner 只在手机充电时挖矿，并在手机温度偏高或省电模式开启时暂停。",
 
   "mining.rates.title": "实测哈希率",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -854,10 +881,10 @@ export const zhCN: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "输入密码，回车，Ctrl-D；24 个词，只显示一次",
   "testnet.join.password": "`createwallet -` 从标准输入读取密码：输入你自己的一个长密码（要带字母：只由数字组成的密码会被当作数字读取），然后回车并按 Ctrl-D。这样密码不会出现在 shell 历史和进程列表中。它会打印一次 24 个恢复助记词。请把它们写下来。",
-  "testnet.join.build": "`--build` 会编译 `latarisd` 和 `ltr-walletd`。之后再运行时可以省略。节点在后台运行，数据存放在 `~/.lataris/devnet`（用 `--datadir` 可以移动）。",
+  "testnet.join.build": "`--build` 会编译 `latarisd` 和 `ltr-walletd`。之后再运行可以省略它。节点在后台运行，数据在脚本的数据文件夹 `~/.lataris` 的 `devnet` 文件夹中（`--datadir` 可以移动它）。",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` 添加你认识的对等节点，可以重复使用。`--listen` 在所有地址上接受入站对等节点（默认仅回环地址）。`--foreground` 让节点保持在终端中运行。",
-  "testnet.join.config": "对等节点也可以写在 `~/.lataris/lataris.toml` 的 `[testnet]` 表中，这样直接运行 `latarisd --network testnet` 就能找到它们。",
+  "testnet.join.config": "对等节点也可以写在节点数据文件夹中的 `lataris.toml` 里（[位置见此](/run-a-node#data)），放在 `[testnet]` 表中，这样直接运行 `latarisd --network testnet` 就能找到它们。",
   "testnet.join.desktop": "桌面应用在其设置中接受额外的对等节点，只能是 IP 地址（`ip` 或 `ip:port`，不能是主机名）。",
 
   "testnet.params.title": "参数",

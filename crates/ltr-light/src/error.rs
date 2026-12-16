@@ -91,4 +91,7 @@ pub enum LightError {
     /// Starting a thread failed.
     #[error("could not start a thread: {0}")]
     Thread(std::io::Error),
+    /// The header chain could not answer.
+    #[error(transparent)]
+    Header(#[from] HeaderError),
 }

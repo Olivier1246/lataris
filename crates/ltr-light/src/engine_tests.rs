@@ -210,6 +210,10 @@ struct SimPeer {
     held: Vec<Message>,
     mempool: BTreeMap<Wtxid, Transaction>,
     sent: Vec<Message>,
+    /// The height its `version` claims, when not its chain's.
+    claims: Option<u32>,
+    /// The clock its `version` carries.
+    time: u64,
 }
 
 impl SimPeer {
@@ -225,6 +229,8 @@ impl SimPeer {
             held: Vec::new(),
             mempool: BTreeMap::new(),
             sent: Vec::new(),
+            claims: None,
+            time: 0,
         }
     }
 
@@ -239,12 +245,12 @@ impl SimPeer {
         Version {
             protocol: PROTOCOL_VERSION,
             services: 1 | if self.filters { SERVICE_FILTERS } else { 0 },
-            time: 0,
+            time: self.time,
             receiver: addr(1),
             listen_port: 0,
             nonce: 7,
             user_agent: "/sim/".into(),
-            start_height: self.chain.tip(),
+            start_height: self.claims.unwrap_or(self.chain.tip()),
             relay: true,
         }
     }
@@ -729,15 +735,18 @@ fn an_unsettled_conflict_hands_the_scan_to_blocks_until_a_third_peer_settles_it(
     assert!(sim.engine.is_matched(400));
     assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
     // A third group settles it: back to filters, from where blocks left the scan.
-    for id in [1, 3] {
+    sim.add(2, SimPeer::honest(&a));
+    let st = sim.status();
+    assert_eq!(st.conflict, None, "at once");
+    assert_eq!(st.scan, ScanMode::Filters);
+    assert!(!sim.peers.contains_key(&3), "outvoted and dropped");
+    for id in [1, 2] {
         sim.peers.get_mut(&id).unwrap().chain = Arc::clone(&b);
+        sim.feed(Input::Message {
+            id,
+            msg: Message::Headers(b.headers(601, 640)),
+        });
     }
-    sim.add(2, SimPeer::honest(&b));
-    assert_eq!(sim.status().scan, ScanMode::Filters, "at once");
-    sim.feed(Input::Message {
-        id: 1,
-        msg: Message::Headers(b.headers(601, 640)),
-    });
     sim.settle();
     let st = sim.status();
     assert_eq!(st.conflict, None);
@@ -791,7 +800,7 @@ fn a_liar_reconnecting_does_not_end_the_tie_a_new_network_group_does() {
 }
 
 #[test]
-fn a_peer_of_a_new_group_that_could_not_take_part_ends_the_tie_once_it_has_the_block() {
+fn a_peer_of_a_new_group_that_could_not_take_part_ends_the_tie_once_it_has_the_tip() {
     let c = chain(
         600,
         &Spec {
@@ -824,6 +833,170 @@ fn a_peer_of_a_new_group_that_could_not_take_part_ends_the_tie_once_it_has_the_b
     assert!(!sim.peers.contains_key(&3), "outvoted and dropped");
     assert_eq!(st.filter_headers, Some(600));
     assert_eq!(st.scan, ScanMode::Filters);
+}
+
+/// The `getcfheaders` messages `id` was sent.
+fn cfheaders_asks(sim: &Sim, id: PeerId) -> usize {
+    sim.peers[&id]
+        .sent
+        .iter()
+        .filter(|m| matches!(m, Message::GetCFHeaders(_)))
+        .count()
+}
+
+#[test]
+fn a_peer_of_a_new_group_short_of_the_tip_neither_restarts_the_tie_nor_holds_the_scan() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    // Honest, in a third group, with the block the tie is about but not the tip: a round to the
+    // tip cannot ask it.
+    let short = Arc::new(SimChain::prefix(&c, 450));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&short));
+    sim.tick(1);
+    sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.conflict, Some(300));
+    assert!(matches!(sim.engine.round, Round::Conflict { .. }));
+    assert_eq!(st.scan, ScanMode::Blocks, "the tie holds the cross-check");
+    assert_eq!(st.decided, Some(600), "the scan goes on from whole blocks");
+    assert!(sim.engine.is_matched(300));
+    assert!(sim.engine.is_matched(400));
+    let asked = cfheaders_asks(&sim, 1);
+    sim.settle();
+    assert_eq!(cfheaders_asks(&sim, 1), asked, "no round runs again");
+    assert!(sim.disconnected.is_empty(), "{:?}", sim.disconnected);
+    // Once it has the tip it takes part: the vote settles it.
+    sim.peers.get_mut(&2).unwrap().chain = Arc::clone(&c);
+    sim.feed(Input::Message {
+        id: 2,
+        msg: Message::Headers(c.headers(451, 600)),
+    });
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(st.conflict, None);
+    assert!(!sim.peers.contains_key(&3), "outvoted and dropped");
+    assert_eq!(st.filter_headers, Some(600));
+    assert_eq!(st.scan, ScanMode::Filters);
+}
+
+#[test]
+fn a_mute_filter_peer_of_a_new_group_does_not_hold_the_scan_at_a_tie() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
+    assert_eq!(sim.status().conflict, Some(300));
+    // In a third group, with the tip, it never answers about filters; dropped for that, it is
+    // dialled again.
+    let mute = || SimPeer {
+        silent_cf: true,
+        ..SimPeer::honest(&c)
+    };
+    let mut id = 10;
+    sim.add_at(id, addr(2), mute());
+    for _ in 0..120 {
+        sim.tick(1);
+        if !sim.peers.contains_key(&id) {
+            id += 1;
+            sim.add_at(id, addr(2), mute());
+        }
+    }
+    assert!(id > 10, "it was dropped and came back");
+    let st = sim.status();
+    assert_eq!(st.conflict, Some(300));
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!(st.decided, Some(600), "the scan goes on from whole blocks");
+    assert!(sim.engine.is_matched(400));
+}
+
+#[test]
+fn a_filter_peer_of_a_new_group_hanging_up_mid_round_does_not_hold_the_scan_at_a_tie() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
+    assert_eq!(sim.status().conflict, Some(300));
+    // In a third group, with the tip: it starts a round, never answers, hangs up and comes back.
+    for id in 10..70 {
+        sim.add_at(
+            id,
+            addr(2),
+            SimPeer {
+                silent_cf: true,
+                ..SimPeer::honest(&c)
+            },
+        );
+        disconnect(&mut sim, id);
+        sim.tick(1);
+        sim.tick(1);
+    }
+    let st = sim.status();
+    assert_eq!(st.conflict, Some(300));
+    assert_eq!(st.scan, ScanMode::Blocks);
+    assert_eq!(st.decided, Some(600), "the scan goes on from whole blocks");
+}
+
+#[test]
+fn a_reorganisation_above_a_tie_keeps_the_tie_and_block_mode() {
+    let c = chain(
+        600,
+        &Spec {
+            pays: vec![(400, lock(10))],
+            spend_at: Some(300),
+        },
+    );
+    let b = Arc::new(grow(Some(&c), 590, 612, &Spec::default(), 2));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(3, SimPeer::lying(&c, Lie::Alternative(300)));
+    for _ in 0..20 {
+        sim.tick(1);
+    }
+    assert_eq!(sim.status().scan, ScanMode::Blocks);
+    // Both move to a heavier chain that forks at 590, above the tie at 300.
+    let mut seen = Vec::new();
+    for id in [1, 3] {
+        sim.peers.get_mut(&id).unwrap().chain = Arc::clone(&b);
+        sim.feed(Input::Message {
+            id,
+            msg: Message::Headers(b.headers(591, 612)),
+        });
+        seen.push(sim.status().scan);
+    }
+    for _ in 0..20 {
+        sim.tick(1);
+        seen.push(sim.status().scan);
+    }
+    let st = sim.status();
+    assert!(seen.iter().all(|m| *m == ScanMode::Blocks), "{seen:?}");
+    assert_eq!(st.reorgs, 1);
+    assert_eq!(st.conflict, Some(300));
+    assert_eq!(tip_height(&st), Some(612));
+    assert_eq!(st.decided, Some(612));
 }
 
 #[test]
@@ -2213,12 +2386,13 @@ fn the_scan_starts_where_the_wallet_needs_it() {
     assert_eq!(sim.status().decided, Some(60));
     assert!(asked_block(&sim, 4, c.hash(10)), "read now");
     assert!(sim.engine.is_matched(10));
-    // A scan asked to start above the tip has nothing to decide yet.
+    // A scan asked to start above the tip has nothing to decide yet: the wallet's progress
+    // below its start counts.
     let mut sim = Sim::new(|_| {});
     sim.feed(Input::ScanFrom(61));
     sim.add(4, plain(&c));
     sim.settle();
-    assert_eq!(sim.status().decided, None);
+    assert_eq!(sim.status().decided, Some(60));
     assert_eq!(sim.status().scan_from, 61);
 }
 
@@ -2261,6 +2435,79 @@ fn the_scan_s_start_is_raised_once_and_then_only_lowered() {
 }
 
 #[test]
+fn a_restart_at_the_tip_is_at_the_tip_at_once() {
+    let c = chain(
+        60,
+        &Spec {
+            pays: vec![(10, lock(10)), (50, lock(10))],
+            spend_at: None,
+        },
+    );
+    let d = Arc::new(grow(Some(&c), 60, 61, &Spec::default(), 1));
+    // The wallet's stored progress reaches the tip: it needs every height from 61 on.
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::Watch(vec![enc(10)]));
+    sim.feed(Input::ScanFrom(61));
+    assert_eq!(sim.status().decided, None, "no header chain yet");
+    sim.add(4, plain(&c));
+    let st = sim.status();
+    assert_eq!(st.scan_from, 61);
+    assert_eq!(st.decided, Some(60), "at once, with no block read");
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(60));
+    for h in [10, 50, 60] {
+        assert!(
+            !asked_block(&sim, 4, c.hash(h)),
+            "nothing below is read: {h}"
+        );
+    }
+    // The next block is decided by the scan.
+    sim.peers.get_mut(&4).unwrap().chain = Arc::clone(&d);
+    sim.feed(Input::Message {
+        id: 4,
+        msg: Message::Headers(d.headers(61, 61)),
+    });
+    sim.settle();
+    assert_eq!(sim.status().decided, Some(61));
+    assert!(sim.engine.scan.is_whole(61));
+    // A start the scan was lowered to counts nothing below it.
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::ScanFrom(61));
+    sim.feed(Input::ScanFrom(5));
+    sim.add(4, plain(&c));
+    assert_eq!(tip_height(&sim.status()), Some(60));
+    assert_eq!(sim.status().decided, None);
+}
+
+#[test]
+fn a_restart_above_the_header_tip_claims_no_tip() {
+    let c = chain(60, &Spec::default());
+    // The wallet stands at 60; the light client's header chain reaches 40 only (its files were
+    // lost, or it has not caught up yet).
+    let short = Arc::new(SimChain::prefix(&c, 40));
+    let mut sim = Sim::new(|_| {});
+    sim.feed(Input::ScanFrom(61));
+    sim.add(4, plain(&short));
+    sim.settle();
+    let st = sim.status();
+    assert_eq!(tip_height(&st), Some(40));
+    assert_eq!(st.scan_from, 61);
+    assert_eq!(st.decided, None, "nothing above the header tip");
+    // One below: still none.
+    sim.feed(Input::Message {
+        id: 4,
+        msg: Message::Headers(c.headers(41, 59)),
+    });
+    assert_eq!(tip_height(&sim.status()), Some(59));
+    assert_eq!(sim.status().decided, None);
+    sim.feed(Input::Message {
+        id: 4,
+        msg: Message::Headers(c.headers(60, 60)),
+    });
+    assert_eq!(sim.status().decided, Some(60));
+}
+
+#[test]
 fn a_late_first_start_still_raises_a_scan_that_has_not_reached_it() {
     let c = chain(
         60,
@@ -2289,8 +2536,9 @@ fn a_late_first_start_still_raises_a_scan_that_has_not_reached_it() {
     let st = sim.status();
     assert_eq!(st.scan_from, 41);
     assert_eq!(
-        st.decided, None,
-        "nothing below the start, and no gap reported"
+        st.decided,
+        Some(40),
+        "of the scan's own heights none below the start: the wallet's progress below it, no gap"
     );
     assert!(
         !sim.engine.is_matched(10),
@@ -2363,4 +2611,149 @@ fn the_scan_does_not_skip_ahead_while_a_late_height_is_untold() {
     sim.feed(Input::ScanFrom(70));
     assert_eq!(sim.status().scan_from, 0);
     assert_eq!(sim.engine.take_late(), Some(30));
+}
+
+#[test]
+fn headers_only_follows_the_header_chain_and_asks_for_nothing_else() {
+    let c = chain(300, &Spec::default());
+    // Two filter peers (the filter cross-check could run), then one alone for long enough that
+    // block mode would start: neither asks for a filter header, a filter or a block.
+    for peers in [2, 1] {
+        let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+        for id in 1..=peers {
+            sim.add(id, SimPeer::honest(&c));
+        }
+        sim.settle();
+        sim.settle();
+        assert_eq!(tip_height(&sim.status()), Some(300));
+        for p in sim.peers.values() {
+            assert!(
+                !p.sent.iter().any(|m| matches!(
+                    m,
+                    Message::GetCFCheckpt { .. }
+                        | Message::GetCFHeaders(_)
+                        | Message::GetCFilters(_)
+                        | Message::GetData(_)
+                )),
+                "{peers} peers: {:?}",
+                p.sent
+            );
+        }
+    }
+}
+
+#[test]
+fn a_submitted_block_goes_to_every_peer_and_its_header_comes_back() {
+    let c = chain(20, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&c));
+    sim.settle();
+    assert_eq!(tip_height(&sim.status()), Some(20));
+    assert_eq!(sim.engine.best_peer_height(), Some(20));
+    let next = sim.engine.next_block().unwrap();
+    assert_eq!((next.height, next.prev_hash), (21, c.hash(20)));
+    // The miner's block at 21. The nodes take it when it arrives (a node does not announce a
+    // block back to the peer that sent it): the `getheaders` after it brings its header.
+    let grown = Arc::new(grow(Some(&c), 20, 21, &Spec::default(), 9));
+    let block = grown.blocks[21].clone();
+    for p in sim.peers.values_mut() {
+        p.chain = Arc::clone(&grown);
+        p.sent.clear();
+    }
+    sim.feed(Input::SubmitBlock(Box::new(block.clone())));
+    for (id, p) in &sim.peers {
+        assert!(
+            matches!(p.sent.first(), Some(Message::Block(b)) if b.hash() == block.hash()),
+            "peer {id}: {:?}",
+            p.sent
+        );
+        assert!(
+            matches!(p.sent.get(1), Some(Message::GetHeaders { .. })),
+            "peer {id}"
+        );
+    }
+    let tip = sim.status().tip.unwrap();
+    assert_eq!((tip.height, tip.hash), (21, block.hash()));
+    assert_eq!(sim.engine.submitted(&block.hash()), Some(2));
+}
+
+#[test]
+fn a_submitted_block_goes_only_on_the_tip_and_only_to_peers_that_have_it() {
+    let c = chain(20, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    sim.add(1, SimPeer::honest(&c));
+    sim.settle();
+    // Peer 2 has not shown the tip yet (its answers are held).
+    let mut behind = SimPeer::honest(&c);
+    behind.hold = true;
+    sim.add(2, behind);
+    let grown = Arc::new(grow(Some(&c), 20, 22, &Spec::default(), 9));
+    for p in sim.peers.values_mut() {
+        p.sent.clear();
+    }
+    // A block on a parent that is not the tip (the tip moved meanwhile) goes nowhere.
+    let stale = grown.blocks[22].clone();
+    sim.feed(Input::SubmitBlock(Box::new(stale.clone())));
+    assert_eq!(sim.engine.submitted(&stale.hash()), Some(0));
+    assert!(sim.peers.values().all(|p| p.sent.is_empty()));
+    // A block on the tip goes to the peer that has it, not to the one that has shown nothing.
+    let block = grown.blocks[21].clone();
+    sim.feed(Input::SubmitBlock(Box::new(block.clone())));
+    assert_eq!(sim.engine.submitted(&block.hash()), Some(1));
+    assert!(matches!(
+        sim.peers[&1].sent.first(),
+        Some(Message::Block(_))
+    ));
+    assert!(
+        !sim.peers[&2]
+            .sent
+            .iter()
+            .any(|m| matches!(m, Message::Block(_)))
+    );
+    assert_eq!(
+        sim.engine.submitted(&stale.hash()),
+        None,
+        "only the last block is told"
+    );
+}
+
+#[test]
+fn a_peer_that_claims_a_height_it_never_shows_holds_no_one_back() {
+    let c = chain(20, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    sim.add(1, SimPeer::honest(&c));
+    sim.settle();
+    assert_eq!(tip_height(&sim.status()), Some(20));
+    // Its `version` claims 1,000 blocks; its headers stop at 20, as everyone's.
+    let mut liar = SimPeer::honest(&c);
+    liar.claims = Some(1_000);
+    liar.hold = true;
+    sim.add(2, liar);
+    // Until it has answered, its claim counts: the chain may be behind it.
+    assert_eq!(sim.engine.best_peer_height(), Some(1_000));
+    sim.release(2);
+    assert!(sim.peers.contains_key(&2));
+    // It has sent everything it had: what it showed counts, not what it claimed.
+    assert_eq!(sim.engine.best_peer_height(), Some(20));
+}
+
+#[test]
+fn the_clock_offset_is_this_clock_minus_the_peers_median() {
+    let c = chain(5, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    assert_eq!(sim.engine.clock_offset(), None, "no peer, no network clock");
+    let at = |sim: &Sim, ahead: i64| sim.now.unix.checked_add_signed(ahead).unwrap();
+    // One peer three hours ahead of this clock: this clock is three hours behind.
+    let mut p = SimPeer::honest(&c);
+    p.time = at(&sim, 3 * 3_600);
+    sim.add(1, p);
+    assert_eq!(sim.engine.clock_offset(), Some(-3 * 3_600));
+    // Two more on this clock's time, give or take a minute: the median is theirs.
+    for (id, ahead) in [(2, 60), (3, -30)] {
+        let mut p = SimPeer::honest(&c);
+        p.time = at(&sim, ahead);
+        sim.add(id, p);
+    }
+    assert_eq!(sim.engine.clock_offset(), Some(-60));
 }

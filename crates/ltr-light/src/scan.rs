@@ -97,6 +97,9 @@ pub struct Scanner {
     whole: BTreeMap<u32, u32>,
     late: BTreeSet<u32>,
     cache: FilterCache,
+    /// Whether every height below `start` was decided before this scan began
+    /// ([`Scanner::raise`]).
+    below_decided: bool,
 }
 
 /// Whether the cached filter `f` holds any of `elements`.
@@ -119,6 +122,7 @@ impl Scanner {
             whole: BTreeMap::new(),
             late: BTreeSet::new(),
             cache: FilterCache::new(cache_bytes),
+            below_decided: false,
         }
     }
 
@@ -302,9 +306,12 @@ impl Scanner {
     }
 
     /// The last height up to which every height is decided for every watched lock: the forward
-    /// scan, held below the first height a re-check has not reached.
+    /// scan, held below the first height a re-check has not reached; before it has decided a
+    /// height, the one below a raised start ([`Scanner::raise`]), and none below any other.
     pub fn decided(&self) -> Option<u32> {
-        let mut d = self.scanned?;
+        let Some(mut d) = self.scanned else {
+            return self.start.checked_sub(1).filter(|_| self.below_decided);
+        };
         for r in &self.rechecks {
             d = d.min(r.next.checked_sub(1)?);
         }
@@ -351,6 +358,17 @@ impl Scanner {
         self.rechecks.clear();
         self.matched.clear();
         self.whole.clear();
+        self.below_decided = false;
+    }
+
+    /// [`Scanner::restart`] at `start`, every height below which was decided before this scan
+    /// began: the wallet's next height after a restart, below which its stored progress decided
+    /// every height (during a restore's first scan or a rescan, its birth, below which it has
+    /// nothing). Until the scan decides a height, the one below `start` counts as decided; a
+    /// reorganisation below it, or another restart, ends that.
+    pub fn raise(&mut self, start: u32) {
+        self.restart(start);
+        self.below_decided = true;
     }
 
     /// The chain lost every block above `fork`.
@@ -361,6 +379,10 @@ impl Scanner {
             .filter(|s| *s >= self.start);
         if fork < self.start {
             self.scanned = None;
+        }
+        if fork.saturating_add(1) < self.start {
+            // The blocks below the start the wallet's progress decided are gone.
+            self.below_decided = false;
         }
         self.matched.retain(|h| *h <= fork);
         cut_runs(&mut self.whole, fork);
@@ -528,6 +550,31 @@ mod tests {
         assert_eq!(s.decided(), Some(2), "nothing from the start on is decided");
         assert_eq!(s.advance(Some(5)), vec![3, 5]);
         assert_eq!(s.decided(), Some(5));
+    }
+
+    #[test]
+    fn a_raised_start_counts_the_height_below_it_until_a_lower_start_or_a_reorg_below() {
+        let mut s = Scanner::new(0, 1 << 20);
+        s.watch([el(1)]);
+        s.raise(3);
+        assert_eq!(s.decided(), Some(2), "the wallet's progress");
+        feed(&mut s, 3..=5, 5);
+        assert_eq!(s.decided(), Some(5));
+        // A reorganisation above the start's block below keeps it.
+        s.rewind(2);
+        assert_eq!(s.decided(), Some(2));
+        // One below it does not.
+        s.rewind(1);
+        assert_eq!(s.decided(), None);
+        // Nor does a start lowered by a caller, or one the scan was given at first.
+        s.raise(3);
+        s.restart(2);
+        assert_eq!(s.decided(), None);
+        assert_eq!(Scanner::new(3, 1 << 20).decided(), None);
+        assert_eq!(Scanner::new(0, 1 << 20).decided(), None);
+        let mut s = Scanner::new(0, 1 << 20);
+        s.raise(0);
+        assert_eq!(s.decided(), None, "nothing below height 0");
     }
 
     #[test]

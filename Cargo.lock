@@ -2157,6 +2157,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "ltr-light-miner"
+version = "0.1.1"
+dependencies = [
+ "getrandom 0.4.4",
+ "hex",
+ "ltr-consensus",
+ "ltr-crypto",
+ "ltr-functional-tests",
+ "ltr-light",
+ "ltr-miner",
+ "ltr-node",
+ "ltr-primitives",
+ "ltr-randomx",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "ltr-maker"
 version = "0.1.1"
 dependencies = [

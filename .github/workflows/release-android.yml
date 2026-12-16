@@ -1,5 +1,5 @@
-# The Android app's release APKs (arm64 and x86_64), signed with the project's release key, and their own
-# SHA256SUMS.android (docs/ANDROID.md, "Release signing"; docs/RELEASE.md, "Android").
+# The Android apps' release APKs (the wallet's and Lataris Miner's, each arm64 and x86_64), signed with the project's
+# release key, and their own SHA256SUMS.android (docs/ANDROID.md, "Release signing"; docs/RELEASE.md, "Android").
 # Actions are pinned by commit SHA, the same ones (and the same Node, pnpm, JDK and Android toolchain) as
 # check.yml, which builds the same APKs debug-signed on every push.
 #
@@ -7,7 +7,8 @@
 # jobs, so that no build dependency ever runs where the signing key is (review F, M2):
 #   build  no secrets, no Environment: every third-party piece (pnpm and the web wallet's packages, each crate's
 #          build.rs, the Gradle plugins) runs here. It builds the release APKs unsigned
-#          (build-apk.sh --unsigned) and uploads them as the artifact lataris-android-unsigned.
+#          (build-apk.sh --unsigned, the wallet's and then apps/miner's) and uploads them as the artifact
+#          lataris-android-unsigned.
 #   sign   the GitHub Environment "release", which holds the signing secrets below and admits v* tags only (the
 #          same Environment as release-desktop.yml; docs/RELEASE.md, "The desktop installers' signing secrets"
 #          lists how it is set up). It checks out nothing to build and runs nothing of the build: it downloads
@@ -51,8 +52,9 @@
 # (the same zipalign, apksigner, certificate comparison and check-apk.sh as the jobs below, and the same
 # SHA256SUMS.android; docs/ANDROID.md, "Release signing"). The build job's summary says which of the two applies.
 #
-# The artifact lataris-android holds lataris-<version>-arm64.apk and lataris-<version>-x86_64.apk with
-# SHA256SUMS.android over them. A maintainer downloads it into the release directory beside what
+# The artifact lataris-android holds lataris-<version>-arm64.apk and lataris-<version>-x86_64.apk, the same two for
+# Lataris Miner (lataris-miner-<version>-arm64.apk and lataris-miner-<version>-x86_64.apk), with SHA256SUMS.android
+# over the four. A maintainer downloads it into the release directory beside what
 # scripts/release.sh wrote, signs SHA256SUMS.android offline (docs/RELEASE.md, "Signing"), and
 # scripts/publish_release.sh uploads it with the rest; release.sh --verify checks it.
 name: release-android
@@ -89,7 +91,7 @@ env:
 
 jobs:
   build:
-    name: unsigned release APKs (arm64, x86_64), built without any secret
+    name: unsigned release APKs (the wallet's and the miner's, arm64 and x86_64), built without any secret
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -136,8 +138,9 @@ jobs:
           workspace="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           case "$GITHUB_REF" in refs/tags/v*) version="${GITHUB_REF_NAME#v}" ;; *) version="$workspace" ;; esac
           app="$(sed -n 's/^  "version": "\(.*\)",/\1/p' apps/mobile/src-tauri/tauri.conf.json | head -1)"
-          [ "$version" = "$workspace" ] && [ "$version" = "$app" ] ||
-            { echo "$GITHUB_REF_NAME, Cargo.toml $workspace, apps/mobile tauri.conf.json $app: they must agree" >&2; exit 1; }
+          miner="$(sed -n 's/^  "version": "\(.*\)",/\1/p' apps/miner/src-tauri/tauri.conf.json | head -1)"
+          [ "$version" = "$workspace" ] && [ "$version" = "$app" ] && [ "$version" = "$miner" ] ||
+            { echo "$GITHUB_REF_NAME, Cargo.toml $workspace, apps/mobile tauri.conf.json $app, apps/miner tauri.conf.json $miner: they must agree" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Tauri's Linux build dependencies (the app's host build)
         if: steps.gate.outputs.enabled == 'true'
@@ -159,7 +162,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: release-android-sources-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/mobile/src-tauri/Cargo.lock') }}
+          key: release-android-sources-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/mobile/src-tauri/Cargo.lock', 'apps/miner/src-tauri/Cargo.lock') }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: steps.gate.outputs.enabled == 'true'
         with:
@@ -197,7 +200,12 @@ jobs:
       - name: APKs - arm64 and x86_64, unsigned (apps/mobile/scripts/build-apk.sh --unsigned)
         if: steps.gate.outputs.enabled == 'true'
         run: scripts/heavy.sh apps/mobile/scripts/build-apk.sh --unsigned
-      - name: lataris-<version>-<abi>-unsigned.apk
+      # Lataris Miner (apps/miner), one job after the wallet: its own Cargo workspace and Gradle project, the same
+      # toolchain. A runner runs one build at a time, so the memory of the two never adds up.
+      - name: Lataris Miner APKs - arm64 and x86_64, unsigned (apps/miner/scripts/build-apk.sh --unsigned)
+        if: steps.gate.outputs.enabled == 'true'
+        run: scripts/heavy.sh apps/miner/scripts/build-apk.sh --unsigned
+      - name: lataris-<version>-<abi>-unsigned.apk and lataris-miner-<version>-<abi>-unsigned.apk
         if: steps.gate.outputs.enabled == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -207,6 +215,7 @@ jobs:
           mkdir -p "$out"
           for abi in arm64 x86_64; do
             cp "apps/mobile/out/lataris-$abi-unsigned.apk" "$out/lataris-$VERSION-$abi-unsigned.apk"
+            cp "apps/miner/out/lataris-miner-$abi-unsigned.apk" "$out/lataris-miner-$VERSION-$abi-unsigned.apk"
           done
           ls -l "$out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -306,12 +315,14 @@ jobs:
             { echo "keytool cannot open the keystore with that alias and store password" >&2; exit 1; }
           out="$RUNNER_TEMP/android"
           mkdir -p "$out"
-          for abi in arm64 x86_64; do
-            # 4-byte zip alignment, uncompressed native libraries on 16 KB pages; signing comes after, never before.
-            zipalign -P 16 -f 4 "$RUNNER_TEMP/unsigned/lataris-$VERSION-$abi-unsigned.apk" "$RUNNER_TEMP/aligned-$abi.apk"
-            apksigner sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-              --out "$out/lataris-$VERSION-$abi.apk" "$RUNNER_TEMP/aligned-$abi.apk"
+          for app in lataris lataris-miner; do
+            for abi in arm64 x86_64; do
+              # 4-byte zip alignment, uncompressed native libraries on 16 KB pages; signing comes after, never before.
+              zipalign -P 16 -f 4 "$RUNNER_TEMP/unsigned/$app-$VERSION-$abi-unsigned.apk" "$RUNNER_TEMP/aligned-$app-$abi.apk"
+              apksigner sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+                --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+                --out "$out/$app-$VERSION-$abi.apk" "$RUNNER_TEMP/aligned-$app-$abi.apk"
+            done
           done
       - name: delete the keystore
         if: always()
@@ -320,8 +331,7 @@ jobs:
         run: |
           set -eu
           cd "$RUNNER_TEMP/android"
-          for abi in arm64 x86_64; do
-            f="lataris-$VERSION-$abi.apk"
+          for f in lataris-$VERSION-arm64.apk lataris-$VERSION-x86_64.apk lataris-miner-$VERSION-arm64.apk lataris-miner-$VERSION-x86_64.apk; do
             certs="$(apksigner verify --print-certs "$f")"
             digests="$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' <<<"$certs")"
             [ "$digests" = "$EXPECTED_CERT_SHA256" ] ||
@@ -332,8 +342,9 @@ jobs:
         run: |
           set -eu
           cd "$RUNNER_TEMP/android"
-          sha256sum "lataris-$VERSION-arm64.apk" "lataris-$VERSION-x86_64.apk" > SHA256SUMS.android
-          [ "$(wc -l < SHA256SUMS.android)" = 2 ] || { echo "expected 2 files (arm64 and x86_64)" >&2; exit 1; }
+          sha256sum "lataris-$VERSION-arm64.apk" "lataris-$VERSION-x86_64.apk" \
+            "lataris-miner-$VERSION-arm64.apk" "lataris-miner-$VERSION-x86_64.apk" > SHA256SUMS.android
+          [ "$(wc -l < SHA256SUMS.android)" = 4 ] || { echo "expected 4 files (the wallet's and the miner's, arm64 and x86_64)" >&2; exit 1; }
           {
             echo '```'
             cat SHA256SUMS.android
@@ -393,9 +404,9 @@ jobs:
           set -eu
           . apps/mobile/scripts/env.sh
           (cd "$RUNNER_TEMP/android" && sha256sum -c SHA256SUMS.android)
-          for abi in arm64 x86_64; do
-            echo "::group::lataris-$VERSION-$abi.apk"
-            apps/mobile/scripts/check-apk.sh "$RUNNER_TEMP/android/lataris-$VERSION-$abi.apk"
+          for f in lataris-$VERSION-arm64.apk lataris-$VERSION-x86_64.apk lataris-miner-$VERSION-arm64.apk lataris-miner-$VERSION-x86_64.apk; do
+            echo "::group::$f"
+            apps/mobile/scripts/check-apk.sh "$RUNNER_TEMP/android/$f"
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

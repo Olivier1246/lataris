@@ -71,8 +71,8 @@ distinct locks than the block creates plus one per input it spends; a side whose
 is banned. If more than one side is left, the one with strictly more network groups than all the
 others together wins; the others are disconnected but not banned, since the block could not show
 them wrong. A tie that nothing settles is reported as `Status::conflict`: the cross-check cannot be made
-there, so the scan goes on in block mode (below) until another filter peer breaks the tie, or
-waits there with block mode off.
+there, so the scan goes on in block mode (below) until a filter peer from another network group
+breaks the tie, or waits there with block mode off.
 A peer whose checkpoints contradict filter headers already verified is banned; one whose filter
 headers contradict them is disconnected.
 
@@ -104,8 +104,10 @@ before).
   decided in order, one after the other: a height neither mode checked is never decided, and none
   is skipped.
 - **Switching.** Filter mode is used whenever the cross-check can be made, at once when a second
-  filter peer joins; after a tie, when a filter peer connects from a network group that was not
-  part of it (a peer of the tie reconnecting, the liar included, does not end it); block mode
+  filter peer joins; after a tie, only once a new round settles it, and that round starts when a
+  filter peer from a network group that took no part in the tie's round has the header tip
+  (connected before or after the tie; a peer of the tie's groups reconnecting, the liar included,
+  starts none; a round that ends in the same tie again leaves block mode running); block mode
   only while it cannot. A disagreement
   that a majority of network groups or the block settles never leads to block mode. The scan goes on from the first height not
   yet decided, in whichever mode. Heights below a verified filter header are still taken from
@@ -113,13 +115,23 @@ before).
   hash into were already cross-checked). A reorganisation rewinds both alike. The scan's progress
   is kept in memory only; after a restart it begins at the wallet's next height
   (`Input::ScanFrom`, sent by `LightSource::with_from`, as the app's `LightNode` does), or at its
-  birth height while a restore's first scan or a rescan runs. That start is raised only once, and
-  only before anything is decided: a wallet that gives no starting height in time (it is busy
-  when the light client starts) leaves the scan reading from the first block. A caller that needs a lower height starts the scan again there:
+  birth height while a restore's first scan or a rescan runs. Until the scan decides a height
+  there, the height below that start counts as decided (the wallet's stored progress decided
+  it), never above the header tip: a wallet restarted at the network's tip is given that tip
+  at once, not after the next block. It is a height, not a block: no block is served or applied
+  for it that this run did not decide (blocks come only from the scan's start on, a wallet that
+  needs a lower height starts the scan again there, and the wallet checks its own blocks' hashes
+  against the header chain). That start is raised only once, and
+  only to a height the scan has not reached yet, even when it has decided some heights below it
+  (those are then forgotten and nothing is reported for them): only a wallet that gives its
+  starting height after the scan has already gone past it (the wallet busy for that long when
+  the light client starts) leaves the scan reading from the first block. A caller that needs a lower height starts the scan again there:
   a rollback, another wallet, or an open swap (or a pending swap restore), whose index reads the
   chain again from ten blocks below the wallet's birth at every start of the app. The scan then
   reads from there once and is never raised again in that run, so the blocks below the wallet's
-  tip are read again while a swap is open; without one, nothing below the tip is.
+  tip are read again while a swap is open; without one, nothing below the tip is. A swap's index
+  also reads again from ten blocks below the birth whenever the block it read last leaves the
+  chain, a reorganisation of the tip included (`docs/KNOWN_ISSUES.md`).
 - **A wallet's new addresses.** A height read whole needs no re-check when the wallet's address
   window grows: the wallet saw all of it. Heights decided by filters are re-checked as before; if
   no filter peer is left to serve their filters, they are read whole too and the wallet goes back
@@ -175,9 +187,8 @@ before).
   filter per block and only the blocks that concern the wallet: block mode is for a network with
   too few filter servers, not the normal way. After a restart the scan normally starts at the
   wallet's next height, so only the blocks since its last sync are fetched again; from ten blocks
-  below the wallet's birth while a swap is open (above); and from the first block when the
-  wallet gives no starting height before the scan decides its first height (it is busy, for
-  one, when the light client starts).
+  below the wallet's birth while a swap is open (above); and from the first block only when the
+  scan has already gone past the wallet's next height before the wallet gives it.
 - **Privacy.** Every block from where the scan starts is fetched, so the peer learns nothing from
   which ones, but it does learn where the scan starts: after a restart, the height after the
   wallet's tip, which tells it when the wallet last synced. With one filter peer connected,
@@ -289,10 +300,16 @@ node.follow_wallet(move || weak.upgrade()?.wallet()); // whose locks to watch
   `Wallet::watched_locks()` (every key of the window, multisig P2PQMS and savings locks), asked for
   again whenever the wallet may have widened its window. When a re-check finds a payment in a block
   already passed, `rescan_from` reports it and `ltr_wallet::sync` rolls back to just below it.
-  `caught_up` holds when every height up to a tip less than a day old is decided and, in filter
+  `caught_up` holds when every height up to a tip less than a day old is decided, the tip by
+  this run's scan (a height borrowed from the wallet's stored progress after a restart never
+  ends a restore's first scan or a rescan), and, in filter
   mode, every header has its filter header verified with at least two filter peers connected and no
   conflict (in block mode the blocks were checked). `tip_height` waits (up to a minute) for a first
-  decided height; the wallet's background sync calls it. In block mode a height that was decided by
+  decided height, or gives the header tip while the scan starts above it (nothing to decide
+  until the chain reaches the start); it is never above the header tip, so a wallet whose own
+  tip is above the header chain (the light client's files lost, the wallet kept) rolls back to
+  the header chain and syncs again as headers arrive, rather than asking again and again for a
+  height with no header. The wallet's background sync calls it. In block mode a height that was decided by
   its block comes as that block.
 - **Mempool:** the client's own broadcasts not yet seen in a block, while a peer they were not
   sent to has shown it holds them, or for 10 minutes after sending (a light client hears of no
@@ -340,6 +357,29 @@ L2). A swap's Lataris side takes this rate: the lock's funding and the claim and
 
 `ltr-light` depends on `ltr-p2p` without its `node` feature: `cargo tree -p ltr-light -e normal`
 lists no `ltr-node`, `ltr-chain`, `ltr-mempool` or `ltr-storage`.
+
+## Header-only mode (the miner)
+
+The Lataris Miner app mines solo over the light client ([`crates/ltr-light-miner`](../crates/ltr-light-miner/README.md)),
+which needs the chain's tip and nothing a wallet needs:
+
+- **`LightConfig::headers_only`** follows the header chain only: no filter headers, filters or blocks are asked for,
+  and nothing is scanned. The headers are checked as above (the window, the last day, samples, and every header of a
+  heavier fork), and the scan checkpoint still has to be reached on main.
+- **`Light::next_block`** (`NextBlock`) gives what the header chain demands of the tip's child, from the same walk
+  that checks each incoming header: its height and parent, `bits` (ASERT from the anchor, [DIFF-1]), the median time
+  past it must exceed ([BLK-7]), its RandomX key and the next one ([POW-2]). `Light::best_peer_height` gives the highest
+  height among the peers, so a miner waits until the header chain has caught up: a peer's `version` height counts only
+  until it has sent all the headers it has, and from then on only the heights it has shown, so a peer that claims a
+  height it never serves holds no one back.
+- **`Light::submit_block`** sends a block only if it builds on the header tip at that moment, and only to the peers
+  that have shown that tip, each followed by `getheaders`; it returns how many peers it went to. A node takes an
+  unrequested block that adds work ([P2P-5]) and does not announce it back to its sender, so its header comes back in
+  the answer and the header tip moves to it. A block that adds no work would cost the miner misbehaviour points.
+- **`Light::clock_offset`** gives the device's clock minus the median of the peers' clocks (from their `version`
+  messages). Headers more than 2 hours ahead of the device's clock are refused ([BLK-8]), and nodes refuse a block more
+  than 2 hours ahead of theirs, so the miner stops hashing (`clock_wrong`) while the device's clock is more than 100
+  minutes off.
 
 ## Testing
 

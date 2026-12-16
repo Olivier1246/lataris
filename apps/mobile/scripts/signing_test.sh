@@ -57,8 +57,9 @@ EOF
 cat >"$sdk2/build-tools/99.0.0/aapt2" <<'EOF'
 #!/usr/bin/env bash
 case "$2" in
-  badging) for p in $FAKE_PERMS; do echo "uses-permission: name='$p'"; done ;;
-  xmltree) echo "A: android:allowBackup(0x01010280)=false"; echo "A: android:dataExtractionRules(0x0101063e)=@0x7f150000" ;;
+  badging) echo "package: name='${FAKE_PKG:-org.lataris.wallet}' versionCode='1001' versionName='0.1.1'"; for p in $FAKE_PERMS; do echo "uses-permission: name='$p'"; done ;;
+  xmltree) echo "A: android:allowBackup(0x01010280)=false"; echo "A: android:dataExtractionRules(0x0101063e)=@0x7f150000"
+           echo "A: android:foregroundServiceType(0x01010599)=0x40000000"; [ -z "${FAKE_BOOT:-}" ] || echo "A: android:name(0x01010003)=\"android.intent.action.BOOT_COMPLETED\"" ;;
 esac
 EOF
 chmod +x "$sdk2/build-tools/99.0.0/"*
@@ -69,6 +70,18 @@ grep -q "== native libraries" <<<"$out" || fail "check-apk stopped before the na
 out="$(FAKE_PERMS="android.permission.INTERNET android.permission.CAMERA" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" &&
   fail "check-apk passed a dangerous permission"
 grep -q "unexpected permission android.permission.CAMERA" <<<"$out" || fail "check-apk did not name the dangerous permission: $out"
+
+# Lataris Miner (org.lataris.miner) has its own permissions: the foreground service, the wake lock and the
+# notification, no biometrics and no boot; the wallet has none of them.
+miner="android.permission.INTERNET android.permission.FOREGROUND_SERVICE android.permission.FOREGROUND_SERVICE_SPECIAL_USE android.permission.WAKE_LOCK android.permission.POST_NOTIFICATIONS"
+out="$(FAKE_PKG=org.lataris.miner FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" || true
+grep -q "== native libraries" <<<"$out" || fail "check-apk refused the miner's own permissions: $out"
+out="$(FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk let the wallet have a foreground service"
+grep -q "only Lataris Miner runs a foreground service" <<<"$out" || fail "check-apk did not say why: $out"
+out="$(FAKE_PKG=org.lataris.miner FAKE_PERMS="$miner android.permission.USE_BIOMETRIC" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk let the miner unlock by biometrics"
+out="$(FAKE_PKG=org.lataris.miner FAKE_BOOT=1 FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed a miner that listens for the boot"
+grep -q "listens for the boot" <<<"$out" || fail "check-apk did not name the boot listener: $out"
+out="$(FAKE_PKG=org.example.other FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed an unknown package"
 
 # sign-release.sh (the release machine's signing): a signature whose certificate is not the one
 # contrib/android-release-cert.sha256 names writes nothing to --out; the right certificate goes on to the APK
@@ -123,6 +136,11 @@ else
   out="$(sign "$committed" "$tmp/signed2" "$tmp/pass")" && fail "sign-release passed an APK check-apk.sh fails"
   grep -q "FAKE-AAPT2-REACHED" <<<"$out" || fail "sign-release did not run check-apk.sh on the signed APK: $out"
   [ -z "$(ls -A "$tmp/signed2" 2>/dev/null)" ] || fail "sign-release wrote files although check-apk.sh failed"
+  # Lataris Miner's APKs are signed with the wallet's, both abis or none.
+  touch "$tmp/unsigned/lataris-miner-$version-arm64-unsigned.apk"
+  out="$(sign "$committed" "$tmp/signed6" "$tmp/pass")" && fail "sign-release took a miner release with one APK missing"
+  grep -q "no lataris-miner-$version-x86_64-unsigned.apk" <<<"$out" || fail "sign-release did not name the missing miner APK: $out"
+  rm "$tmp/unsigned/lataris-miner-$version-arm64-unsigned.apk"
   # apksigner 37 names the signer by signature scheme, one line each: the same certificate twice is one signer.
   out="$(FAKE_SIGNER="V3.0 Signer:" sign "$committed" "$tmp/signed4" "$tmp/pass")" || true
   grep -q "FAKE-AAPT2-REACHED" <<<"$out" || fail "sign-release did not read apksigner 37's certificate line: $out"

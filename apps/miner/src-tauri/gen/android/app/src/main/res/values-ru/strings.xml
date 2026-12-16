@@ -1,0 +1,12 @@
+<resources>
+    <string name="notification_channel">Майнинг</string>
+    <string name="notification_starting">Запуск</string>
+    <string name="notification_syncing">Чтение цепочки</string>
+    <string name="notification_mining">Идёт майнинг: %1$s</string>
+    <string name="notification_paused_not_charging">Ожидание: не заряжается</string>
+    <string name="notification_paused_hot">Ожидание: телефон горячий</string>
+    <string name="notification_paused_battery_saver">Ожидание: включено энергосбережение</string>
+    <string name="notification_clock_wrong">Ожидание: часы телефона показывают неверное время</string>
+    <string name="notification_error">Остановлен: майнер не смог работать</string>
+    <string name="notification_stop">Остановить</string>
+</resources>

@@ -39,6 +39,11 @@ import {
   durationRange,
   hasErrors,
   initialForm,
+  joinPath,
+  pathStyleOf,
+  pickedFolder,
+  problemIsSettings,
+  problemTitle,
   swapEthServersText,
   swapServersText,
   keepsSavedPassword,
@@ -130,12 +135,12 @@ async function readFile(e: ChangeEvent<HTMLInputElement>): Promise<{ name: strin
 
 /** A file path that breaks only after a slash where the line is too short for it (then anywhere). */
 function Path({ value }: { value: string }) {
-  const parts = value.split("/");
+  // Split after each separator (/ or \\), so a Windows path wraps where a Unix one does, and keep the separators.
+  const parts = value.split(/(?<=[\\/])/);
   return (
-    <code className="path">
+    <code className="path" dir="ltr">
       {parts.map((p, i) => (
         <span key={i}>
-          {i > 0 && "/"}
           {i > 0 && <wbr />}
           {p}
         </span>
@@ -319,9 +324,11 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tries, setTries] = useState(0);
+  const [typing, setTyping] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const saved: SavedRemote = { remote: current?.remote, passwordSaved: status.remote_password_saved };
-  const errors = checkSetup(form, d, status.prune_supported, saved);
+  const style = pathStyleOf(status.app.os);
+  const errors = checkSetup(form, d, status.prune_supported, saved, style);
   const shown = submitted ? errors : {};
   const min = minPruneMib(form.network, d);
   const set = (patch: Partial<SetupForm>) => setForm(updateForm(form, patch, current?.mode === "remote" ? current.remote : undefined));
@@ -353,6 +360,21 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
   }
 
   const walletFolder = form.watchOnly ? "watch-only" : "wallet";
+  // The folders the node and the wallet will really use, under the folder as it stands in the form.
+  const base = form.datadir.trim() || tr("model.folder_placeholder");
+  const nodeDir = joinPath(style, base, form.network);
+  const walletDir = joinPath(style, base, form.network, walletFolder);
+  const usingDefault = form.datadir.trim() === d.datadir;
+  /** The system's folder dialog; the root of a disk gets a folder of its own under it. */
+  async function pickFolder() {
+    setSaveError(null);
+    try {
+      const chosen = await desktop.chooseDataFolder();
+      if (chosen) set({ datadir: pickedFolder(style, chosen) });
+    } catch (err) {
+      setSaveError(errorText(err));
+    }
+  }
   const developerNetwork = networks().some((n) => n.developer && n.id === form.network);
   const networkChoice = (n: NetworkOption) => (
     <label className="choice" key={n.id} aria-disabled={!n.enabled || undefined}>
@@ -415,34 +437,55 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
             </Choices>
           </Panel>
           <Panel number={plate()} className="setup-plate plate-lead">
-            <Field
-              id="datadir"
-              label={tr("app.data_directory")}
-              hint={
-                form.mode === "local"
-                  ? tr("app.the_node_keeps_its_data_in", { network: form.network, walletFolder, folder: tr("model.folder_placeholder") })
-                  : tr("app.the_wallet_is_kept_in_folder", { network: form.network, walletFolder, folder: tr("model.folder_placeholder") })
-              }
-              error={shown.datadir}
-            >
-              {(c) => (
-                <input
-                  {...c}
-                  type="text"
-                  className="path-input"
-                  spellCheck={false}
-                  autoComplete="off"
-                  value={form.datadir}
-                  onChange={(e) => set({ datadir: e.target.value })}
-                />
-              )}
-            </Field>
+            <div className="field data-folder" role="group" aria-labelledby="datadir-title">
+              <p className="field-label" id="datadir-title">
+                {tr("app.data_directory")}
+              </p>
+              <p className="data-folder-line" id="datadir-line">
+                {rich("app.data_folder_is", { path: <Path value={base} /> })}
+              </p>
+              <div className="actions data-folder-actions">
+                <button type="button" className="button-secondary" onClick={() => void pickFolder()} aria-describedby="datadir-line">
+                  {tr("app.change_folder")}
+                </button>
+                {!usingDefault && (
+                  <button type="button" className="button-quiet" onClick={() => set({ datadir: d.datadir })}>
+                    {tr("app.use_default_folder")}
+                  </button>
+                )}
+              </div>
+              <p className="hint" id="datadir-hint">
+                {form.mode === "local"
+                  ? rich("app.the_node_keeps_its_data_in", { nodeDir: <Path value={nodeDir} />, walletDir: <Path value={walletDir} /> })
+                  : rich("app.the_wallet_is_kept_in_folder", { walletDir: <Path value={walletDir} /> })}
+              </p>
+              <details className="disclosure data-folder-typed" open={typing || Boolean(shown.datadir) || undefined} onToggle={(e) => setTyping(e.currentTarget.open)}>
+                <summary>
+                  {tr("app.type_a_path_instead")}
+                  <Icon name="disclosure" size={18} />
+                </summary>
+                <Field id="datadir" label={tr("app.data_directory")} error={shown.datadir}>
+                  {(c) => (
+                    <input
+                      {...c}
+                      type="text"
+                      className="path-input"
+                      dir="ltr"
+                      spellCheck={false}
+                      autoComplete="off"
+                      value={form.datadir}
+                      onChange={(e) => set({ datadir: e.target.value })}
+                    />
+                  )}
+                </Field>
+              </details>
+            </div>
             {form.mode !== "cold" && (
               <label className="check watch-only-choice">
                 <input type="checkbox" checked={form.watchOnly} onChange={(e) => set({ watchOnly: e.target.checked })} />
                 <span>
                   {tr("app.watch_only_wallet")}
-                  <small>{rich("app.watch_only_hint", { path: <code>{folderPath(form.network, "watch-only")}</code> })}</small>
+                  <small>{rich("app.watch_only_hint", { path: <Path value={joinPath(style, base, form.network, "watch-only")} /> })}</small>
                 </span>
               </label>
             )}
@@ -567,7 +610,7 @@ export function Setup({ status, onDone, onCancel }: { status: AppStatus; onDone:
           {form.mode === "cold" && (
             <p className="notice mode-note">
               <Icon name="lock" size={18} />
-              <span>{rich("app.cold_mode_note", { path: <code>{folderPath(form.network, "wallet")}</code> })}</span>
+              <span>{rich("app.cold_mode_note", { path: <Path value={joinPath(style, base, form.network, "wallet")} /> })}</span>
             </p>
           )}
           {saveError && <ErrorMessage title={tr("app.not_saved")} detail={saveError} />}
@@ -814,11 +857,11 @@ function Problem({ status: s }: { status: AppStatus }) {
       <div className="error" role="alert">
         <p className="error-title" id="problem-title">
           <NodeGlyph kind="failed" />
-          {s.problem.message}
+          {problemTitle(s.problem.kind, s.problem.message)}
         </p>
         <p className="error-detail">{advice(s.problem.kind)}</p>
       </div>
-      {s.problem.kind !== "settings" && s.settings && (
+      {!problemIsSettings(s.problem.kind) && s.settings && (
         <div className="actions">
           <button type="button" className={restartClass(s)} onClick={() => act(desktop.restart)} disabled={s.phase === "starting" || s.phase === "stopping"}>
             {tr("app.restart")}
@@ -843,7 +886,7 @@ export function Dashboard({ status }: { status: AppStatus }) {
   const watchOnly = s.settings?.watch_only ?? false;
   const canOpen = s.phase === "running" && !(watchOnly && watchOnlyWallet(s.wallet_info) !== "watchonly");
   // A problem offers its own Restart beside its cause; the ledger's would be the same action twice.
-  const problemRestarts = !!s.problem && s.problem.kind !== "settings" && !!s.settings;
+  const problemRestarts = !!s.problem && !problemIsSettings(s.problem.kind) && !!s.settings;
 
   // Restart and Quit belong with what they act on: at the foot of the programs' plate (Settings is on the rail).
   const programActions = (
@@ -1097,7 +1140,7 @@ function RemoteLedger({ status: s, actions }: { status: AppStatus; actions: Reac
 
 function SignerLedger({ status: s, actions }: { status: AppStatus; actions: ReactNode }) {
   const net = s.settings?.network ?? "devnet";
-  const walletDir = s.settings ? `${s.settings.datadir}/${net}/wallet` : "";
+  const walletDir = s.settings ? joinPath(pathStyleOf(s.app.os), s.settings.datadir, net, "wallet") : "";
   return (
     <ProgramsPlate id="signer-title" title={tr("app.this_computer")} actions={actions} note={<p className="hint side-hint">{tr("app.the_app_opens_no_connection_in")}</p>}>
       <Ledger
@@ -1212,11 +1255,6 @@ function WatchOnlyCard({ status: s }: { status: AppStatus }) {
   );
 }
 
-/** `<folder>/devnet/wallet/` as the screen shows a place under the chosen folder. */
-function folderPath(network: string, wallet: string): string {
-  return `${tr("model.folder_placeholder")}/${network}/${wallet}/`;
-}
-
 function shellQuote(p: string): string {
   return `'${p.replaceAll("'", "'\\''")}'`;
 }
@@ -1233,7 +1271,7 @@ export function ColdSigner({ status: s }: { status: AppStatus }) {
   const [busy, setBusy] = useState(false);
   const ready = s.phase === "offline";
   const net = s.settings?.network ?? "devnet";
-  const walletDir = s.settings ? `${s.settings.datadir}/${net}/wallet` : "";
+  const walletDir = s.settings ? joinPath(pathStyleOf(s.app.os), s.settings.datadir, net, "wallet") : "";
 
   function reset() {
     setImported(null);

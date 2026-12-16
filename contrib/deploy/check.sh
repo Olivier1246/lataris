@@ -1365,6 +1365,8 @@ if "merge-base --is-ancestor" not in build or "fetch-depth: 0" not in build:
     problems.append("the build does not check the tagged commit is on main")
 if not re.search(r"scripts/heavy.sh apps/mobile/scripts/build-apk.sh --unsigned$", build, re.M):
     problems.append("the build does not make the release APKs unsigned (build-apk.sh --unsigned)")
+if not re.search(r"scripts/heavy.sh apps/miner/scripts/build-apk.sh --unsigned$", build, re.M):
+    problems.append("the build does not make Lataris Miner's release APKs unsigned (apps/miner/scripts/build-apk.sh --unsigned)")
 if "build-apk.sh --debug-sign" in text or "build-apk.sh --smoke" in text:
     problems.append("a release APK is built as a test build")
 if not re.search(r"^  --unsigned\)", build_apk, re.M):
@@ -1428,8 +1430,8 @@ for secret in ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_
         problems.append("%s is not read from the Environment's secrets in the sign job" % secret)
     if not re.search(r"HAS_\w+: \$\{\{ secrets\.%s != '' \}\}" % secret, sign):
         problems.append("%s is not required before signing" % secret)
-if not re.search(r'lataris-\$VERSION-\$abi\.apk', sign):
-    problems.append("no SHA256SUMS.android over lataris-<version>-<abi>.apk")
+if not re.search(r'\$app-\$VERSION-\$abi\.apk', sign) or "lataris-miner-$VERSION-x86_64.apk" not in sign:
+    problems.append("no SHA256SUMS.android over lataris-<version>-<abi>.apk and lataris-miner-<version>-<abi>.apk")
 # The expected certificate: empty until the owner fills it, then one SHA-256.
 digest = [l.strip() for l in cert.splitlines() if l.strip() and not l.startswith("#")]
 if len(digest) > 1 or (digest and not re.fullmatch(r"[0-9a-f]{64}", digest[0])):

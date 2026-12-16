@@ -1,8 +1,8 @@
 # The end-of-wave checks that need a machine with memory and time to spare, on GitHub's runners instead of a
 # contributor's: the staging rehearsal and the seed memory test (contrib/deploy/README.md, "Staging"), and the
 # devnet's end-to-end success check (docs/DEVNET.md), and the website's and the desktop-mode wallet's Playwright
-# suites on Firefox and WebKit (check.yml runs them on Chromium), and the Android app's emulator smoke test
-# (apps/mobile/scripts/smoke.mjs; check.yml builds the app but does not run it). Weekly, on release tags, and by hand
+# suites on Firefox and WebKit (check.yml runs them on Chromium), and the Android apps' emulator smoke tests
+# (apps/mobile/scripts/smoke.mjs for the wallet, apps/miner/scripts/smoke.mjs for Lataris Miner; check.yml builds the apps but does not run them). Weekly, on release tags, and by hand
 # (docs/TESTING.md, "Continuous integration"). check.yml runs on every push and does not repeat them.
 # Actions are pinned by commit SHA; the comment beside each names the release it was taken from.
 name: rehearsal
@@ -13,6 +13,12 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Run everything (all), or only Lataris Miner's emulator smoke test (miner-smoke)"
+        type: choice
+        options: [all, miner-smoke]
+        default: all
 
 permissions:
   contents: read
@@ -41,6 +47,8 @@ jobs:
   # networks. The seed memory test then runs the image that up built, as a seed with 200 peers and 30,000
   # blocks under a 4 GB limit. The rehearsal publishes Caddy on 127.0.0.1 ports 80 and 443, free on a runner.
   staging:
+    # By hand with only=miner-smoke, the other jobs are skipped.
+    if: ${{ inputs.only != 'miner-smoke' }}
     name: staging rehearsal, smoke test, seed memory under 4 GB
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -114,6 +122,8 @@ jobs:
   # caches taken out of the 4 GB limit (seed-memory.sh --network main). The rehearsal publishes Caddy on 127.0.0.1
   # ports 80 and 443, free on a runner (its own job, so never beside the regtest one).
   staging-main:
+    # By hand with only=miner-smoke, the other jobs are skipped.
+    if: ${{ inputs.only != 'miner-smoke' }}
     name: staging rehearsal of main, smoke test, seed memory under 4 GB
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -185,6 +195,8 @@ jobs:
   # three-hour wait for maturity. Fast mode adds one 2 GiB dataset, in the miner only: the nodes verify in light
   # mode, 256 MiB each, so the whole devnet is some 5 GB, well inside the runner's 16.
   devnet:
+    # By hand with only=miner-smoke, the other jobs are skipped.
+    if: ${{ inputs.only != 'miner-smoke' }}
     name: devnet end-to-end success check
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -252,6 +264,8 @@ jobs:
   # more, a good hour on top of every push. The browser wallet's suite (e2e-browser, the wasm core, Chromium
   # only) is not part of check.yml today and is not run here either.
   browsers:
+    # By hand with only=miner-smoke, the other jobs are skipped.
+    if: ${{ inputs.only != 'miner-smoke' }}
     name: Playwright on Firefox and WebKit - website, wallet
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -316,6 +330,8 @@ jobs:
   # x86_64 APK). It runs on the regtest the build names, so it does not touch main or the testnet. The same script
   # as on a developer's machine, one job on its own runner, where the 16 GB the emulator and the nodes want exist.
   android-smoke:
+    # By hand with only=miner-smoke, the other jobs are skipped.
+    if: ${{ inputs.only != 'miner-smoke' }}
     name: Android app - emulator smoke test (x86_64, 16 KB pages, KVM)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -476,6 +492,149 @@ jobs:
             apps/mobile/smoke-out-2/
             apps/mobile/smoke-one-out/
             apps/mobile/smoke-one-out-2/
+            smoke-tmp/**/*.log
+          retention-days: 14
+          if-no-files-found: warn
+
+  # Lataris Miner's emulator smoke test (docs/ANDROID.md, "Lataris Miner"), beside the wallet's, on a runner of its own:
+  # one regtest latarisd and a regtest ltr-walletd (which only gives a payout address), the x86_64 emulator under KVM,
+  # the smoke build of the app (the test-only regtest override, built in), and apps/miner/scripts/smoke.mjs driving the
+  # page: a payout address saved, mining started, the foreground service, the blocks the node accepted, the rules for
+  # charging and heat, Stop, and no start by itself after the app is killed.
+  miner-smoke:
+    name: Lataris Miner - emulator smoke test (x86_64, 16 KB pages, KVM)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GitHub's documented way to let the runner user open /dev/kvm (the emulator's hardware acceleration).
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      # The emulator image, the Gradle build and two cargo targets need room; the runner's preinstalled SDKs are not
+      # used (the job installs its own, pinned).
+      - name: free disk space (the SDKs this job does not use)
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Tauri's Linux build dependencies (the build scripts of the app's crate)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+      - name: Rust toolchain from rust-toolchain.toml, and the Android target
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-linux-android
+          rustc -vV
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+            apps/miner/src-tauri/target
+          key: miner-smoke-cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/miner/src-tauri/Cargo.lock') }}
+          restore-keys: miner-smoke-cargo-
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.ANDROID_JAVA_VERSION }}
+      - name: Android SDK location (ANDROID_HOME, NDK_HOME) for the later steps
+        run: |
+          echo "ANDROID_HOME=$HOME/android-sdk" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$HOME/android-sdk/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/android-sdk
+          key: miner-smoke-sdk-${{ env.ANDROID_CMDLINE_TOOLS_BUILD }}-${{ env.ANDROID_PLATFORM }}-${{ env.ANDROID_BUILD_TOOLS }}-${{ env.ANDROID_NDK_VERSION }}-${{ env.ANDROID_SMOKE_IMAGE }}
+      - name: Android SDK - command-line tools (SHA-256 checked), platform, build-tools, NDK, emulator, platform-tools, the 16 KB image
+        run: |
+          if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmdline-tools.zip" \
+              "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_BUILD}_latest.zip"
+            echo "$ANDROID_CMDLINE_TOOLS_SHA256  $RUNNER_TEMP/cmdline-tools.zip" | sha256sum -c -
+            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$RUNNER_TEMP/cmdline-tools"
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            mv "$RUNNER_TEMP/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          fi
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
+          # sdkmanager checks every package against the SHA-1 in Google's index; the emulator and platform-tools are
+          # the current ones (they are not versioned in this file), the image is the one smoke.mjs creates its AVD from.
+          "$sdkmanager" --install "platforms;$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION" \
+            "emulator" "platform-tools" "$ANDROID_SMOKE_IMAGE"
+          "$sdkmanager" --list_installed
+          test -d "$NDK_HOME" && java -version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: miner-smoke-gradle-${{ hashFiles('apps/miner/src-tauri/gen/android/**/*.kts', 'apps/miner/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties', 'apps/miner/src-tauri/gen/android/gradle.properties') }}
+          restore-keys: miner-smoke-gradle-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: pnpm, the version package.json names
+        run: npm install -g "pnpm@$PNPM_VERSION" && pnpm --version
+      - name: the app's web page (apps/miner/dist, which the app embeds)
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm -r --filter "./packages/*" --if-present run build
+          pnpm --filter @ltr/miner run build
+          test -f apps/miner/dist/index.html
+      # What smoke.mjs starts beside the emulator, from target/debug.
+      - name: the regtest services (debug builds of latarisd and ltr-walletd)
+        run: scripts/heavy.sh cargo build --locked -p latarisd -p ltr-walletd
+      # The smoke build mines on the regtest node through 10.0.2.2, the emulator's name for the runner's loopback. The
+      # release code's APK (debug-signed: CI has no release key) is checked beside it for the absence of the override.
+      - name: APKs - the release code's x86_64, debug-signed, and the smoke build
+        env:
+          LATARIS_ONLY_X86_64: "1"
+        run: |
+          scripts/heavy.sh apps/miner/scripts/build-apk.sh --debug-sign
+          scripts/heavy.sh apps/miner/scripts/build-apk.sh --smoke 10.0.2.2:38701
+      - name: APK checks (apps/mobile/scripts/check-apk.sh)
+        run: |
+          apps/mobile/scripts/check-apk.sh apps/miner/out/lataris-miner-x86_64.apk --debug-signed
+          apps/mobile/scripts/check-apk.sh apps/miner/out/lataris-miner-x86_64-smoke.apk --smoke
+      # TMPDIR is in the workspace so the test's logs (the node's, the wallet's, the emulator's) can be kept. A failed run
+      # is tried once more from a fresh emulator, each attempt in a folder of its own, as the wallet's test does.
+      - name: smoke test (apps/miner/scripts/smoke.mjs)
+        id: smoke
+        env:
+          TMPDIR: ${{ github.workspace }}/smoke-tmp
+          LATARIS_EMU_MEMORY: "4096"
+        run: |
+          mkdir -p "$TMPDIR"
+          smoke() {
+            scripts/heavy.sh node apps/miner/scripts/smoke.mjs --apk apps/miner/out/lataris-miner-x86_64-smoke.apk --out "$1"
+          }
+          if ! smoke apps/miner/smoke-out; then
+            echo "second_attempt=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Lataris Miner's emulator smoke test failed and is run once more; the first attempt's screenshots and logs are kept in the miner-smoke artifact."
+            smoke apps/miner/smoke-out-2
+          fi
+      # Regtest only. Kept when the step failed, and also when only its first attempt did.
+      - name: keep the logs and screenshots of a failed run or a failed first attempt
+        if: ${{ !cancelled() && (failure() || steps.smoke.outputs.second_attempt == 'true') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: miner-smoke
+          path: |
+            apps/miner/smoke-out/
+            apps/miner/smoke-out-2/
             smoke-tmp/**/*.log
           retention-days: 14
           if-no-files-found: warn

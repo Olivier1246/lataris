@@ -46,6 +46,8 @@ getrandom = "0.4"
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519"] }
+# The SHA-256 of the miner a Windows user chooses (`minerinstall.rs`); the same sha2 as ssh-key's.
+sha2 = { version = "0.11", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -607,6 +607,8 @@ export const ja: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 または 11、64 ビット。管理者権限なしで、お使いのユーザーアカウント用にインストールされます。",
   "download.windows.programs": "コマンドラインプログラム（.zip）",
+  "download.windows.miner": "デスクトップアプリ用のマイナー（.zip）",
+  "download.windows.miner.note": "マイナーは別のダウンロードです。ウイルス対策ソフトはどの CPU マイナーも検出することがあるためで、デスクトップアプリはマイニングを始めるときにこれを求めます。",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} 以降。アップルメニューの「このMacについて」に、Apple シリコンなら「チップ」、Intel なら「プロセッサ」と表示されます。",
   "download.mac.arm": "Apple シリコン版をダウンロード",
@@ -615,6 +617,9 @@ export const ja: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} 以降、64 ビット ARM プロセッサ（arm64）を搭載したスマートフォンまたはタブレット。",
   "download.android.apk": "Android 版をダウンロード",
   "download.android.x86": "エミュレーターと Chromebooks の場合：x86_64 ファイル",
+  "download.android.miner": "Android 版 Lataris Miner（arm64）",
+  "download.android.miner.x86": "エミュレーターと Chromebooks 向けの Lataris Miner：x86_64 ファイル",
+  "download.android.miner.note": "Lataris Miner は、スマートフォンでマイニングする別個のアプリです。Google Play や App Store にはありません。これらのストアは、端末上でのマイニングを認めていないためです。",
   "download.android.browser": "または、インストール不要の[ブラウザーのウォレット](url:wallet)を使ってください。",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const ja: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Windows インストーラー",
   "download.file.windowsPrograms": "Windows 用コマンドラインプログラム",
+  "download.file.windowsMiner": "デスクトップアプリ用の Windows マイナー",
   "download.file.macArm": "macOS、Apple シリコン",
   "download.file.macIntel": "macOS、Intel",
   "download.file.linuxDeb": "Debian と Ubuntu",
@@ -642,6 +648,8 @@ export const ja: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "Linux 用コマンドラインプログラム",
   "download.file.androidArm64": "Android のスマートフォンとタブレット（arm64）",
   "download.file.androidX86_64": "Android のエミュレーターと Chromebooks（x86_64）",
+  "download.file.androidMinerArm64": "Android スマートフォンとタブレット向けの Lataris Miner（arm64）",
+  "download.file.androidMinerX86_64": "Android エミュレーターと Chromebooks 向けの Lataris Miner（x86_64）",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const ja: Readonly<Record<string, string>> = {
   "node.features.li2": "ピア接続を暗号化し（ML-KEM-768 と X25519）、`--addnode <address>#<fingerprint>` でピアの身元を固定できます。",
   "node.features.li3": "着信の枠がすべて埋まったときに空きを作ります。最も速いピアと、最近トランザクションやブロックをもたらしたピアは保護されます。切断されるピアは、接続を最も多く持つネットワーク範囲または自律システムから選ばれます。",
   "node.features.li4": "軽量クライアントにコンパクトブロックフィルターを提供し（`--blockfilterindex`）、要求に応じてトランザクションインデックスを保持し（`--txindex`）、トランザクションがブロックに含まれることを証明します（`gettxoutproof`、`verifytxoutproof`）。",
-  "node.features.li5": "設定を `~/.lataris/lataris.toml` から読み、ネットワークごとにテーブルがあります（`[testnet]`、`[main]`、`[regtest]`）。",
+  "node.features.li5": "設定を、データフォルダー内の `lataris.toml` から読み（[場所はこちら](/run-a-node#data)）、ネットワークごとにテーブルがあります（`[testnet]`、`[main]`、`[regtest]`）。",
+
+  "node.data.title": "ノードがデータを置く場所",
+  "node.data.p1": "`--datadir` を指定しない場合、プログラムはノードのデータを、Windows では `%LOCALAPPDATA%\\Lataris`（`C:\\Users\\<ユーザー名>\\AppData\\Local\\Lataris`）に、Linux と macOS では `~/.lataris` に置きます。何も入力する必要はありません。ネットワークごとにその中に専用のフォルダーがあり、設定ファイル `lataris.toml` もその中にあります。",
+  "node.data.p2": "`--datadir \"<フォルダー>\"` で移動できます。パスに空白が含まれる場合は引用符で囲んでください。`lataris-cli` と `ltr-miner` は、同じフォルダーを使っていれば、ノードの cookie をそこから自動的に見つけ、`ltr-wallet-cli` はウォレットサービスの cookie を見つけます。",
+  "node.data.p3": "デスクトップアプリは自分のデータを別に保管します。Windows では `%LOCALAPPDATA%\\Lataris Desktop`、macOS では `~/Library/Application Support/Lataris Desktop`、Linux では `~/.lataris-desktop` です。初回起動時にこのフォルダーを提案し、そのまま使うこともできます。",
 
   "node.pruning.title": "プルーニングとディスク容量",
   "node.pruning.p1": "ブロックの重さが上限を決めます。1 分ブロックがすべて満杯なら、チェーンは年に約 {gb} GB 増えます。`--prune <MiB>` は、古いブロックと undo ファイルがそれを超えたときに削除します。最小値はメインネットとテストネットで {least} MiB で、既定の 0 はすべて保持します。ノードはそれでもすべてのブロックを確認し、未使用コインの全体を保持します。常に直近 {kept} ブロックを保持し、最近のブロックだけを提供することをピアに伝えます。",
@@ -792,6 +805,13 @@ export const ja: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "テストネットの公開サービスをご自身で動かすには、[テストネット](/testnet#deploy)を参照してください。",
   "mining.lede": "Lataris は RandomX でマイニングします。一般的なプロセッサ向けに設計されたプルーフ・オブ・ワークで、ソロでもプールでも行えます。",
 
+  "mining.pays.title": "ブロックが報酬を支払うとき",
+  "mining.pays.p1": "ブロック 1 から {free} まではブロック報酬がなく、手数料だけです。これが[ローンチ期間](/monetary-policy#launch)です。ブロック {first} が、{coins} LTR を支払う最初のブロックです。",
+  "mining.pays.p2": "ブロックの報酬は、そのブロックの {blocks} ブロック後から使えます。エクスプローラーの[供給量ページ](https://explorer.lataris.com/supply)には、ローンチ期間の残りブロック数が表示されます。",
+  "mining.odds.title": "ブロックを見つける頻度",
+  "mining.odds.p1": "ネットワークは約 1 分ごとに 1 ブロックを見つけます。ブロックに対するあなたの期待シェアは、あなたのハッシュレートをネットワークのハッシュレートで割った値です。たとえば、{network} H/s のネットワークで {mine} H/s なら、約 {ratio} ブロックに 1 ブロックを見つけ、約 {minutes} 分に 1 回になります。",
+  "mining.odds.p2": "エクスプローラーの[マイニングページ](https://explorer.lataris.com/mining)にネットワークのハッシュレートが表示されます。[プール](/mining#pool)は、より少額をより頻繁に支払います。",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "プルーフ・オブ・ワークは RandomX です。2 GiB のデータセット上で整数と浮動小数点数の命令からなるランダムなプログラムを実行します。これは汎用プロセッサが最も得意とする種類の処理です。Lataris は独自のソルトを使うバージョン 2 を採用しているため、データセットも独自のものです。データセットは過去のブロックの ID から作られ、メインネットでは約 3 日ごとに変わり、約 2 時間前に告知されます。",
   "mining.randomx.p2": "**高速マイニングにはデータセット用に約 2 GB のメモリが必要です。** メモリが少ないコンピューターは、256 MB のキャッシュを使うライトモードでマイニングし、速度は数倍遅くなります。ノードはライトモードでブロックを検証します。",
@@ -800,13 +820,20 @@ export const ja: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**プロセッサ上の `ltr-miner`。** ロングポーリングでノードに新しい仕事を問い合わせ、各スレッドに専用のエクストラナンスと RandomX 仮想マシンを割り当て、キーが変わるとデータセットを再構築します。`--mode` は高速またはライトを選びます（デフォルトは自動）。システムが対応していれば、`--large-pages` はラージページを使用します。",
   "mining.software.pool": "**バージョン 2 のプールプロトコルとリファレンスプール** `ltr-pool`。ジョブには 120 バイトのヘッダーと RandomX キーが含まれ、PPLNS シェアと接続ごとの難易度を使用します（`ltr-miner --pool`）。",
   "mining.software.api": "**ノードのマイニング API：** ロングポーリング付きの `getblocktemplate` と `submitblock`。",
-  "mining.software.desktop": "**デスクトップアプリ**は、メモリが 8 GB 以上あり、3 GB の空きがあるコンピューターでは高速モードでメインネットとテストネットのコインをマイニングし、それ以外ではライトモードでマイニングします。",
+  "mining.software.desktop": "**デスクトップアプリ**は Windows、macOS、Linux で、メモリが 8 GB 以上あり、3 GB の空きがあるコンピューターでは高速モードでメインネットとテストネットのコインをマイニングし、それ以外ではライトモードでマイニングします。Windows では、[別のダウンロード](/mining#windows)のマイナーを使います。",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<{hrp}1... のアドレス>",
   "mining.cli.your_address": "<あなたの {hrp}1... アドレス>",
   "mining.cli.solo": "ソロ",
   "mining.cli.bench": "このマシンのハッシュレート。ノード不要",
+
+  "mining.windows.title": "Windows の場合",
+  "mining.windows.p1": "Windows 版のデスクトップアプリにはマイナーが含まれていません。ウイルス対策ソフトはどの CPU マイナーも検出することがあるためです。[{file}]({url})をダウンロードして `ltr-miner.exe` を展開し、マイニングを始めるときにアプリが求めたら、そのファイルを選んでください。アプリは、それが自分のバージョンのファイルとまったく同じ場合にのみ使います。",
+  "mining.windows.p2": "ウイルス対策ソフトがそれでもファイルを削除またはブロックすることがあります。使う前に、zip の SHA-256 を、署名済みの `SHA256SUMS` にある同じ行と照合してください。方法は[ダウンロードページ](/download#check)に載っています。",
+  "mining.phone.title": "スマートフォンの場合",
+  "mining.phone.p1": "**Lataris Miner** は、ウォレットとは別の Android 専用アプリです。貼り付けた受け取り用アドレスに向けてソロでマイニングし、アプリにはウォレットも鍵もありません。Google Play や App Store にはありません。これらのストアは、端末上でのマイニングを認めていないためです。ファイルは[ダウンロードページ](/download#android)にあります。",
+  "mining.phone.p2": "ネットワークが大きいと、スマートフォンがブロックを見つけることはまれです。既定では、Lataris Miner は充電中のみマイニングし、スマートフォンが熱くなっているときやバッテリーセーバーがオンのときは一時停止します。",
 
   "mining.rates.title": "実測したハッシュレート",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -854,10 +881,10 @@ export const ja: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "パスワードを入力、Enter、Ctrl-D。24 語は一度だけ表示",
   "testnet.join.password": "`createwallet -` は、パスワードを標準入力から読み取ります。自分だけの長いパスワードを入力し（文字を含めてください。数字だけのものは数値として読まれます）、Enter と Ctrl-D を押します。これで、シェルの履歴とプロセス一覧にパスワードが残りません。24 語のリカバリーワードが一度だけ表示されます。書き留めてください。",
-  "testnet.join.build": "`--build` は `latarisd` と `ltr-walletd` をコンパイルします。次回以降は省略できます。ノードはバックグラウンドで動き、データは `~/.lataris/devnet` にあります（`--datadir` で移動できます）。",
+  "testnet.join.build": "`--build` は `latarisd` と `ltr-walletd` をコンパイルします。次回以降は省略できます。ノードはバックグラウンドで動き、データはスクリプトのデータフォルダー `~/.lataris` の `devnet` フォルダーにあります（`--datadir` で移動できます）。",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` は、知っているピアを追加し、繰り返し使えます。`--listen` は、すべてのアドレスで着信ピアを受け付けます（既定ではループバックのみ）。`--foreground` は、ノードをターミナルに留めます。",
-  "testnet.join.config": "ピアは `~/.lataris/lataris.toml` の `[testnet]` テーブルにも書けるので、ただの `latarisd --network testnet` でも見つかります。",
+  "testnet.join.config": "ピアは、ノードのデータフォルダー内の `lataris.toml`（[場所はこちら](/run-a-node#data)）の `[testnet]` テーブルにも書けるので、ただの `latarisd --network testnet` でも見つかります。",
   "testnet.join.desktop": "デスクトップアプリは、設定で追加のピアを受け付けます。IP アドレス（`ip` または `ip:port`）のみで、ホスト名は使えません。",
 
   "testnet.params.title": "パラメーター",

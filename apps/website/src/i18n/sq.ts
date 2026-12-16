@@ -607,6 +607,8 @@ export const sq: Readonly<Record<string, string>> = {
 
   "download.windows.req": "Windows 10 ose 11, 64-bit. Instalohet për llogarinë tënde të përdoruesit, pa të drejta administratori.",
   "download.windows.programs": "Programe të linjës së komandës (.zip)",
+  "download.windows.miner": "Minuesi për aplikacionin për desktop (.zip)",
+  "download.windows.miner.note": "Minuesi është një shkarkim i veçantë sepse programet antivirus mund të sinjalizojnë çdo minues CPU-je; aplikacioni për desktop e kërkon kur fillon të minosh.",
   // "About This Mac", "Chip" and "Processor" are the words macOS itself shows: use the ones of macOS in your language
   "download.mac.req": "macOS {version} ose më i ri. Në menunë Apple, Rreth këtij Mac tregon një Çip për Apple silicon, një Procesor për Intel.",
   "download.mac.arm": "Shkarko për Apple silicon",
@@ -615,6 +617,9 @@ export const sq: Readonly<Record<string, string>> = {
   "download.android.req": "Android {version} ose më i ri, në një telefon ose tablet me procesor ARM 64-bit (arm64).",
   "download.android.apk": "Shkarko për Android",
   "download.android.x86": "Për emulatorë dhe Chromebooks: skedari x86_64",
+  "download.android.miner": "Lataris Miner për Android (arm64)",
+  "download.android.miner.x86": "Lataris Miner për emulatorë dhe Chromebooks: skedari x86_64",
+  "download.android.miner.note": "Lataris Miner është një aplikacion i veçantë që minon në telefon. Nuk është në Google Play as në App Store, sepse ato dyqane nuk lejojnë minimin në pajisje.",
   "download.android.browser": "Ose përdor [portofolin në shfletuesin tënd](url:wallet), pa pasur nevojë të instalosh asgjë.",
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
@@ -635,6 +640,7 @@ export const sq: Readonly<Record<string, string>> = {
   // What each file of the release is for, in the table of files
   "download.file.windowsInstaller": "Instaluesi për Windows",
   "download.file.windowsPrograms": "Programe të linjës së komandës për Windows",
+  "download.file.windowsMiner": "Minuesi i Windows për aplikacionin për desktop",
   "download.file.macArm": "macOS, Apple silicon",
   "download.file.macIntel": "macOS, Intel",
   "download.file.linuxDeb": "Debian dhe Ubuntu",
@@ -642,6 +648,8 @@ export const sq: Readonly<Record<string, string>> = {
   "download.file.linuxPrograms": "Programe të linjës së komandës për Linux",
   "download.file.androidArm64": "Telefonat dhe tabletët Android (arm64)",
   "download.file.androidX86_64": "Emulatorët Android dhe Chromebooks (x86_64)",
+  "download.file.androidMinerArm64": "Lataris Miner për telefona dhe tabletë Android (arm64)",
+  "download.file.androidMinerX86_64": "Lataris Miner për emulatorë Android dhe Chromebooks (x86_64)",
 
   // The first run: what Windows and macOS show when an app from the web opens for the first time. The words in
   // **bold** and in quotes are those the system shows: use the ones Windows and macOS use in your language
@@ -773,7 +781,12 @@ export const sq: Readonly<Record<string, string>> = {
   "node.features.li2": "Enkripton lidhjet mes peer-eve (ML-KEM-768 dhe X25519) dhe mund ta fiksojë identitetin e një peer-i me `--addnode <address>#<fingerprint>`.",
   "node.features.li3": "Bën vend kur janë zënë të gjitha vendet hyrëse. Peer-et më të shpejtë dhe ata që kanë sjellë së fundi transaksione ose blloqe mbrohen. Peer-i i hequr vjen nga diapazoni i rrjetit ose sistemi autonom që ka më shumë lidhje.",
   "node.features.li4": "Shërben filtra blloqesh kompakte për klientët e lehtë (`--blockfilterindex`), mban një indeks transaksionesh sipas kërkesës (`--txindex`) dhe provon se një transaksion është në një bllok (`gettxoutproof`, `verifytxoutproof`).",
-  "node.features.li5": "Lexon cilësimet nga `~/.lataris/lataris.toml`, me një tabelë për çdo rrjet (`[testnet]`, `[main]`, `[regtest]`).",
+  "node.features.li5": "Lexon cilësimet nga `lataris.toml` në dosjen e vet të të dhënave ([ku është](/run-a-node#data)), me një tabelë për çdo rrjet (`[testnet]`, `[main]`, `[regtest]`).",
+
+  "node.data.title": "Ku i mban nyja të dhënat e saj",
+  "node.data.p1": "Pa `--datadir`, programet i mbajnë të dhënat e nyjës në `%LOCALAPPDATA%\\Lataris` në Windows (`C:\\Users\\<përdoruesi>\\AppData\\Local\\Lataris`) dhe në `~/.lataris` në Linux dhe macOS. Nuk ka nevojë të shkruash asgjë. Çdo rrjet ka brenda tij dosjen e vet, dhe skedari i cilësimeve `lataris.toml` është gjithashtu aty.",
+  "node.data.p2": "`--datadir \"<dosja>\"` e zhvendos; vendose shtegun në thonjëza nëse ka hapësira. `lataris-cli` dhe `ltr-miner` e gjejnë vetë aty cookie-n e nyjës, dhe `ltr-wallet-cli` atë të shërbimit të portofolit, kur përdorin të njëjtën dosje.",
+  "node.data.p3": "Aplikacioni për desktop i mban të dhënat e veta veçmas: në `%LOCALAPPDATA%\\Lataris Desktop` në Windows, në `~/Library/Application Support/Lataris Desktop` në macOS dhe në `~/.lataris-desktop` në Linux. E propozon këtë dosje në nisjen e parë, dhe mund ta mbash.",
 
   "node.pruning.title": "Krasitja dhe hapësira në disk",
   "node.pruning.p1": "Pesha e bllokut vendos një kufi të sipërm: nëse çdo bllok një-minutësh do të ishte plot, zinxhiri do të rritej rreth {gb} GB në vit. `--prune <MiB>` i fshin skedarët e vjetër të blloqeve dhe të zhbërjes sapo zënë më shumë se aq. Minimumi është {least} MiB në rrjetin kryesor dhe në atë provë, dhe 0, parazgjedhja, ruan gjithçka. Nyja i kontrollon prapë të gjithë blloqet dhe mban gjithë bashkësinë e monedhave të pashpenzuara. Mban gjithmonë {kept} blloqet e fundit, dhe u thotë peer-eve se shërben vetëm blloqe të kohëve të fundit.",
@@ -792,6 +805,13 @@ export const sq: Readonly<Record<string, string>> = {
   "node.privacy.deploy": "Për t’i xhiruar vetë shërbimet publike të rrjetit provë, shih [Rrjeti provë](/testnet#deploy).",
   "mining.lede": "Lataris minohet me RandomX, një provë pune e projektuar për procesorë të zakonshëm, vetëm ose përmes një pool-i.",
 
+  "mining.pays.title": "Kur paguan një bllok",
+  "mining.pays.p1": "Blloqet 1 deri në {free} nuk paguajnë shpërblim, vetëm tarifa: kjo është [periudha e nisjes](/monetary-policy#launch). Blloku {first} është i pari që paguan {coins} LTR.",
+  "mining.pays.p2": "Shpërblimi i një blloku mund të shpenzohet {blocks} blloqe pas tij. [Faqja e ofertës e eksploruesit](https://explorer.lataris.com/supply) tregon sa blloqe të periudhës së nisjes kanë mbetur.",
+  "mining.odds.title": "Sa shpesh gjen një bllok",
+  "mining.odds.p1": "Rrjeti gjen një bllok afërsisht çdo minutë. Pjesa jote e pritur e blloqeve është shpejtësia jote e hashit pjesëtuar me shpejtësinë e hashit të rrjetit. Për shembull, {mine} H/s kundër një rrjeti prej {network} H/s gjen afërsisht një bllok nga {ratio}, domethënë afërsisht një çdo {minutes} minuta.",
+  "mining.odds.p2": "[Faqja e minimit e eksploruesit](https://explorer.lataris.com/mining) tregon shpejtësinë e hashit të rrjetit. Një [pool](/mining#pool) paguan shuma më të vogla më shpesh.",
+
   "mining.randomx.title": "RandomX",
   "mining.randomx.p1": "Prova e punës është RandomX: programe të rastësishme me udhëzime për numra të plotë dhe me presje lëvizëse mbi një dataset 2 GiB, llojin e punës që procesorët me përdorim të përgjithshëm kryejnë më mirë. Lataris përdor versionin 2 me një salt të vetin, ndaj dataset-i i tij është i veçantë. Dataset-i ndërtohet nga ID-ja e një blloku të mëparshëm dhe ndryshon rreth çdo tre ditë në rrjetin kryesor, me njoftim rreth dy orë përpara.",
   "mining.randomx.p2": "**Minimi i shpejtë kërkon rreth 2 GB memorie** për dataset-in. Një kompjuter me më pak memorie minon në modalitetin e lehtë, me cache 256 MB, disa herë më ngadalë. Nyjet i kontrollojnë blloqet në modalitetin e lehtë.",
@@ -800,13 +820,20 @@ export const sq: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` me procesorin.** Pyet nyjen me long-polling për punë të re, i jep çdo thread-i extranonce-n e vet dhe makinën e vet virtuale RandomX, dhe rindërton dataset-in kur ndryshon çelësi. `--mode` zgjedh modalitetin e shpejtë ose të lehtë (automatik si parazgjedhje); `--large-pages` përdor faqe të mëdha memorieje kur e lejon sistemi.",
   "mining.software.pool": "**Protokolli i pool-it, versioni 2, dhe pool-i i referencës** `ltr-pool`. Punët e tij mbartin kokën 120-bajtëshe dhe çelësin RandomX, me share-e PPLNS dhe vështirësi për lidhje (`ltr-miner --pool`).",
   "mining.software.api": "**API-ja e minimit të nyjes:** `getblocktemplate` me long-poll, dhe `submitblock`.",
-  "mining.software.desktop": "**Aplikacioni për desktop** minon në rrjetin kryesor dhe në rrjetin provë në modalitetin e shpejtë në një kompjuter me të paktën 8 GB memorie dhe 3 GB të lira, dhe në modalitetin e lehtë përndryshe.",
+  "mining.software.desktop": "**Aplikacioni për desktop** minon në Windows, macOS dhe Linux, në rrjetin kryesor dhe në rrjetin provë, në modalitetin e shpejtë në një kompjuter me të paktën 8 GB memorie dhe 3 GB të lira, dhe në modalitetin e lehtë përndryshe. Në Windows përdor minuesin nga [një shkarkim i veçantë](/mining#windows).",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<një adresë {hrp}1...>",
   "mining.cli.your_address": "<adresa jote {hrp}1...>",
   "mining.cli.solo": "vetëm",
   "mining.cli.bench": "shpejtësia e hashit të kësaj makine, pa pasur nevojë për nyje",
+
+  "mining.windows.title": "Në Windows",
+  "mining.windows.p1": "Aplikacioni për desktop i Windows nuk e përfshin minuesin, sepse programet antivirus mund të sinjalizojnë çdo minues CPU-je. Shkarko [{file}]({url}), nxirr `ltr-miner.exe` dhe zgjidhe kur aplikacioni e kërkon në fillim të minimit. Aplikacioni e përdor vetëm nëse është saktësisht skedari i versionit të tij.",
+  "mining.windows.p2": "Antivirusi mund ta heqë ose ta bllokojë skedarin prapëseprapë. Para se ta përdorësh, krahaso SHA-256 e zip-it me rreshtin e tij në `SHA256SUMS` të nënshkruar: [faqja e shkarkimit](/download#check) tregon si.",
+  "mining.phone.title": "Në telefon",
+  "mining.phone.p1": "**Lataris Miner** është një aplikacion Android më vete, i ndarë nga portofoli. Minon vetëm në një adresë pagese që ngjit, pa portofol dhe pa çelësa në aplikacion. Nuk është në Google Play as në App Store, sepse ato dyqane nuk lejojnë minimin në pajisje. [Faqja e shkarkimit](/download#android) ka skedarët.",
+  "mining.phone.p2": "Një telefon gjen rrallë një bllok kur rrjeti është i madh. Si parazgjedhje, Lataris Miner minon vetëm kur telefoni është duke u karikuar dhe ndalon përkohësisht kur telefoni është i nxehtë ose kursimi i baterisë është aktiv.",
 
   "mining.rates.title": "Shpejtësitë e matura të hashit",
   // {machine} is the machine's description, {date} the day of the measurement.
@@ -857,10 +884,10 @@ export const sq: Readonly<Record<string, string>> = {
   // Comment after the command that creates a wallet
   "testnet.join.cmd.createwallet": "shkruaj fjalëkalimin, Enter, Ctrl-D; 24 fjalë, një herë",
   "testnet.join.password": "`createwallet -` e lexon fjalëkalimin nga hyrja standarde: shkruaj një fjalëkalim të gjatë tëndin (me shkronja brenda: një i përbërë vetëm nga shifra lexohet si numër), pastaj Enter dhe Ctrl-D. Kjo e mban jashtë historikut të shell-it dhe listës së proceseve. Printon 24 fjalët e rikuperimit një herë. Shkruaji.",
-  "testnet.join.build": "`--build` kompilon `latarisd` dhe `ltr-walletd`. Xhirimet e mëvonshme mund ta heqin. Nyja xhiron në prapaskenë me të dhënat në `~/.lataris/devnet` (`--datadir` i lëviz).",
+  "testnet.join.build": "`--build` kompilon `latarisd` dhe `ltr-walletd`. Ekzekutimet e mëvonshme mund ta lënë jashtë. Nyja punon në prapavijë me të dhënat e saj në dosjen `devnet` të dosjes së të dhënave të skriptit, `~/.lataris` (`--datadir` e zhvendos).",
   // <host> is a placeholder the reader replaces with a host name
   "testnet.join.peers": "`--addnode <host>:{port}` shton një peer që e njeh, dhe përsëritet. `--listen` pranon peer-e hyrës në çdo adresë (parazgjedhja është vetëm loopback). `--foreground` e mban nyjen në terminal.",
-  "testnet.join.config": "Peer-et mund të shkojnë edhe në `~/.lataris/lataris.toml`, në një tabelë `[testnet]`, kështu që një `latarisd --network testnet` i thjeshtë i gjen.",
+  "testnet.join.config": "Bashkëlidhësit mund të shkojnë edhe në `lataris.toml` në dosjen e të dhënave të nyjës ([ku është](/run-a-node#data)), në një tabelë `[testnet]`, kështu që një `latarisd --network testnet` i thjeshtë i gjen.",
   "testnet.join.desktop": "Aplikacioni për kompjuter pranon peer-e shtesë në cilësimet e veta, vetëm si adresa IP (`ip` ose `ip:port`, jo emër hosti).",
 
   "testnet.params.title": "Parametrat",

@@ -19,7 +19,7 @@
 #
 # Before anything it checks, and stops on any failure: the notes exist; the directory holds this version's
 # Linux tarball; when it holds SHA256SUMS.android, both Android APKs (lataris-VERSION-arm64.apk and
-# -x86_64.apk) are there and named by it (a release without Android files has neither, and a note says so,
+# -x86_64.apk, and Lataris Miner's lataris-miner-VERSION-<abi>.apk when the sums name them) are there and named by it (a release without Android files has neither, and a note says so,
 # as for SHA256SUMS.macos); every file matches SHA256SUMS (and SHA256SUMS.macos, SHA256SUMS.android, when
 # there); the directory holds nothing those files do not name besides them and their signatures;
 # `scripts/release.sh --verify` passes on it (two valid signatures by distinct keys of the signers file): a
@@ -74,10 +74,15 @@ notes="${notes:-$ROOT/docs/release-notes/$version.md}"
 # never half: with a SHA256SUMS.android, both APKs are there and named by it.
 sums=(SHA256SUMS)
 if [ -e "$dist/SHA256SUMS.android" ]; then
-  for abi in arm64 x86_64; do
-    apk="lataris-$version-$abi.apk"
-    [ -f "$dist/$apk" ] || fail "no $apk in $dist (release-android.yml's artifact)"
-    grep -qE "^[0-9a-fA-F]{64} [ *](\./)?$apk\$" "$dist/SHA256SUMS.android" || fail "SHA256SUMS.android does not name $apk"
+  # The wallet's two APKs, and Lataris Miner's two (lataris-miner-VERSION-<abi>.apk) when the sums name any of them.
+  apps=(lataris)
+  ! grep -q " [ *]\?\(\./\)\?lataris-miner-" "$dist/SHA256SUMS.android" || apps+=(lataris-miner)
+  for app in "${apps[@]}"; do
+    for abi in arm64 x86_64; do
+      apk="$app-$version-$abi.apk"
+      [ -f "$dist/$apk" ] || fail "no $apk in $dist (release-android.yml's artifact)"
+      grep -qE "^[0-9a-fA-F]{64} [ *](\./)?$apk\$" "$dist/SHA256SUMS.android" || fail "SHA256SUMS.android does not name $apk"
+    done
   done
   sums+=(SHA256SUMS.android)
 fi

@@ -1,0 +1,8 @@
+<resources>
+    <!-- Android 12 and newer draw a launch screen from the launcher icon. Its ground is the icon's own
+         (brand/logo/lataris-app-icon-maskable.svg, the colour of drawable/ic_launcher_background.xml), in
+         light and dark mode alike, so the plate never stands on a white screen. -->
+    <style name="Theme.lataris_miner" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#111315</item>
+    </style>
+</resources>

@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { formatNumber } from "@ltr/ui-kit";
-import type { Defaults, LogLine, Peer, UpdateView } from "./api";
+import type { Defaults, LogLine, Mining, Peer, UpdateView } from "./api";
 import {
   addSample,
   advice,
+  badName,
   appendLogs,
   backupReminder,
   checkSetup,
+  joinPath,
+  pathStyleOf,
+  pickedFolder,
+  problemIsSettings,
+  problemTitle,
   choiceFromForm,
   durationRange,
   estimateText,
@@ -20,6 +26,8 @@ import {
   swapServersText,
   isLoopbackHost,
   linkProblemText,
+  minerFileChoosable,
+  minerFileText,
   MINE_SHARES,
   miningText,
   nativeText,
@@ -32,6 +40,11 @@ import {
   standingText,
   testnetServices,
   explorerOffered,
+  expectedBlockSeconds,
+  expectedBlockText,
+  hashrateText,
+  launchNotice,
+  maturityText,
   updateLine,
   MAX_PEERS,
   MIN_SPAN_MS,
@@ -103,6 +116,153 @@ describe("first-run form", () => {
     for (const bad of ["", "  ", "data", "./x", "/a/../b", "/"]) {
       expect(checkSetup({ ...form, datadir: bad }, d, true).datadir, bad).toBeTruthy();
     }
+    for (const good of ["/data/ltr", "~", "~/Lataris", "  /data/ltr  "]) {
+      expect(checkSetup({ ...form, datadir: good }, d, true).datadir, good).toBeUndefined();
+    }
+  });
+
+  it("knows each system's way of writing a path", () => {
+    expect(pathStyleOf("windows x86_64")).toBe("windows");
+    expect(pathStyleOf("Windows 11")).toBe("windows");
+    expect(pathStyleOf("linux x86_64")).toBe("unix");
+    expect(pathStyleOf("macos aarch64")).toBe("unix");
+    expect(pathStyleOf("Linux 6.8")).toBe("unix");
+  });
+
+  it("takes every way a Windows user writes a folder, the default first", () => {
+    const win = (datadir: string) => checkSetup({ ...form, datadir }, d, true, { passwordSaved: false }, "windows").datadir;
+    for (const good of [
+      "C:\\Users\\you\\AppData\\Local\\Lataris Desktop",
+      "c:\\Lataris",
+      "C:/Users/you/Lataris",
+      "D:\\Lataris\\",
+      "  D:\\Lataris  ",
+      "C:\\Program Files\\Lataris",
+      "\\\\server\\share\\Lataris",
+      "//server/share/Lataris",
+      "C:\\Users\\you\\.lataris-desktop",
+      "C:\\console\\comfort\\Lataris.v2\\lpt10",
+      "~",
+      "~\\Lataris",
+      "~/Lataris",
+    ]) {
+      expect(win(good), good).toBeUndefined();
+    }
+  });
+
+  it("refuses what is not a full Windows folder, each with its own words", () => {
+    const win = (datadir: string) => checkSetup({ ...form, datadir }, d, true, { passwordSaved: false }, "windows").datadir;
+    const full = "Enter a full path, such as C:\\Users\\you\\Lataris.";
+    for (const relative of ["Lataris", ".\\Lataris", "C:Lataris", "C:", "\\Lataris", "/home/you", "\\\\server", "\\\\server\\", "~you\\x"]) {
+      expect(win(relative), relative).toBe(full);
+    }
+    for (const parent of ["C:\\a\\..\\b", "C:/a/../b", "C:\\a/..\\b", "~\\..\\x", "~/../x", "C:\\.."]) {
+      expect(win(parent), parent).toBe("The path may not contain “..”.");
+    }
+    for (const root of ["C:\\", "c:/", "C:\\.", "\\\\server\\share", "\\\\server\\share\\"]) {
+      expect(win(root), root).toBe("Choose a folder, not the root of the disk.");
+    }
+    expect(win("")).toBe("Enter a folder.");
+  });
+
+  it("refuses the names and device paths Windows does not take, saying which name", () => {
+    const win = (datadir: string) => checkSetup({ ...form, datadir }, d, true, { passwordSaved: false }, "windows").datadir;
+    const name = (n: string) =>
+      `“${n}” cannot be used in a Windows path. A name may not end with a dot or a space, may not be a reserved name (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9), and may not contain : < > " | ? *.`;
+    for (const [bad, n] of [
+      ["C:\\Users\\you\\Lataris.", "Lataris."],
+      ["C:\\a \\b", "a "],
+      ["C:\\a\\b.\\c", "b."],
+      ["C:\\CON", "CON"],
+      ["C:\\x\\nul.txt", "nul.txt"],
+      ["D:\\x\\Aux", "Aux"],
+      ["C:\\x\\prn", "prn"],
+      ["C:\\x\\COM1", "COM1"],
+      ["C:\\x\\lpt9.log", "lpt9.log"],
+      ["C:\\x\\COM\u00b9", "COM\u00b9"],
+      ["C:\\a\\b:c", "b:c"],
+      ["C:\\a:b", "a:b"],
+      ["C:\\a\\b?", "b?"],
+      ["C:\\a\\<b>", "<b>"],
+      ["\\\\server\\share\\a:b", "a:b"],
+      ["~\\con", "con"],
+      ["~/x:y", "x:y"],
+    ] as const) {
+      expect(win(bad), bad).toBe(name(n));
+    }
+    const device = "Paths that start with \\\\?\\ or \\\\.\\ are not accepted. Enter a full path, such as C:\\Users\\you\\Lataris.";
+    for (const bad of ["\\\\?\\C:\\Lataris", "\\\\.\\C:\\Lataris", "\\\\?\\UNC\\server\\share\\x", "//?/C:/Lataris", "\\\\.\\PhysicalDrive0"]) {
+      expect(win(bad), bad).toBe(device);
+    }
+    // The cookie file is judged the same way.
+    const remote = { ...form, mode: "remote" as const, remoteHost: "192.168.1.20", remotePort: "47432", remoteAuth: "cookie" as const, remoteUnderstood: true };
+    expect(checkSetup({ ...remote, remoteCookie: "C:\\keys\\nul" }, d, true, { passwordSaved: false }, "windows").remoteCookie).toBe(name("nul"));
+    expect(badName("C:\\Lataris", "windows")).toBeUndefined();
+    expect(badName("\\\\server\\share\\Lataris", "windows")).toBeUndefined();
+    // None of this is a Unix rule.
+    const unix = (datadir: string) => checkSetup({ ...form, datadir }, d, true, { passwordSaved: false }, "unix").datadir;
+    for (const fine of ["/data/Lataris.", "/data/con", "/Volumes/a:b/x", "/data/a b "]) expect(unix(fine), fine).toBeUndefined();
+  });
+
+  it("keeps the Unix rules on macOS and Linux, and a backslash path is not a Unix path", () => {
+    const unix = (datadir: string) => checkSetup({ ...form, datadir }, d, true, { passwordSaved: false }, "unix").datadir;
+    expect(unix("C:\\Lataris")).toBe("Enter a full path, starting with / or ~/.");
+    expect(unix("~\\Lataris")).toBe("Enter a full path, starting with / or ~/.");
+    expect(unix("/a/../b")).toBe("The path may not contain “..”.");
+    expect(unix("/")).toBe("Choose a folder, not the root of the disk.");
+    // A backslash is a letter in a Unix file name.
+    expect(unix("/data/a\\..\\b")).toBeUndefined();
+    expect(unix("/Users/you/Library/Application Support/Lataris Desktop")).toBeUndefined();
+  });
+
+  it("names the node cookie's path as the system writes it", () => {
+    const remote = { ...form, mode: "remote" as const, remoteHost: "192.168.1.20", remotePort: "47432", remoteAuth: "cookie" as const, remoteUnderstood: true };
+    const win = (remoteCookie: string) => checkSetup({ ...remote, remoteCookie }, d, true, { passwordSaved: false }, "windows").remoteCookie;
+    expect(win("C:\\Users\\you\\node.cookie")).toBeUndefined();
+    expect(win("node.cookie")).toBe("Enter a full path, such as C:\\Users\\you\\node.cookie.");
+    expect(win("C:\\")).toBe("Enter a full path, such as C:\\Users\\you\\node.cookie.");
+    expect(win("C:\\a\\..\\.cookie")).toBe("The path may not contain “..”.");
+  });
+
+  it("shows the folders the node and the wallet will really use", () => {
+    expect(joinPath("windows", "C:\\Users\\you\\Lataris", "main", "wallet")).toBe("C:\\Users\\you\\Lataris\\main\\wallet");
+    expect(joinPath("windows", "D:\\", "main")).toBe("D:\\main");
+    expect(joinPath("windows", "D:/Lataris/", "main")).toBe("D:/Lataris/main");
+    expect(joinPath("unix", "/home/you/.lataris-desktop", "main")).toBe("/home/you/.lataris-desktop/main");
+    expect(joinPath("unix", "~/x/", "devnet", "watch-only")).toBe("~/x/devnet/watch-only");
+  });
+
+  it("tells a file that could not be read from a wrong one", () => {
+    expect(minerFileText("unreadable")).toBe("This file could not be read. Choose ltr-miner.exe on this computer.");
+    expect(minerFileText("unreadable")).not.toBe(minerFileText("wrong_file"));
+    expect(minerFileText("ready")).toBeNull();
+    expect(minerFileChoosable("unreadable")).toBe(true);
+    expect(minerFileChoosable("blocked")).toBe(true);
+    expect(minerFileChoosable("not_available")).toBe(false);
+  });
+
+  it("puts a folder picked in the dialog into a folder named Lataris", () => {
+    expect(pickedFolder("windows", "C:\\Users\\you\\Documents")).toBe("C:\\Users\\you\\Documents\\Lataris");
+    expect(pickedFolder("windows", "C:\\Users\\you")).toBe("C:\\Users\\you\\Lataris");
+    expect(pickedFolder("windows", "D:\\")).toBe("D:\\Lataris");
+    expect(pickedFolder("windows", "D:\\Lataris")).toBe("D:\\Lataris");
+    expect(pickedFolder("windows", "D:\\Data\\lataris\\")).toBe("D:\\Data\\lataris");
+    expect(pickedFolder("windows", "\\\\server\\share")).toBe("\\\\server\\share\\Lataris");
+    expect(pickedFolder("unix", "/home/you")).toBe("/home/you/Lataris");
+    expect(pickedFolder("unix", "/")).toBe("/Lataris");
+    expect(pickedFolder("unix", "/home/you/Lataris/")).toBe("/home/you/Lataris");
+    expect(pickedFolder("unix", "/home/you/lataris")).toBe("/home/you/lataris/Lataris");
+  });
+
+  it("says in words that a folder with other files in it is not taken over", () => {
+    expect(problemTitle("folder_not_ours", "C:\\Users\\you\\Documents")).toBe(
+      "C:\\Users\\you\\Documents already holds other files, so the app will not take it over. Taking it over would change who can open everything in it.",
+    );
+    expect(problemTitle("settings", "x")).toBe("x");
+    expect(advice("folder_not_ours")).toBe("Choose an empty folder or a new one, such as a folder named Lataris, in Settings, then start the app again.");
+    expect(problemIsSettings("folder_not_ours")).toBe(true);
+    expect(problemIsSettings("settings")).toBe(true);
+    expect(problemIsSettings("exited")).toBe(false);
   });
 
   it("checks the prune target per network", () => {
@@ -550,6 +710,73 @@ describe("test coins, mining and payments", () => {
     expect(miningText({ state: "running" })).toBe("Mining");
     expect(miningText({ state: "paused_on_battery" })).toBe("Paused on battery power");
     expect(MINE_SHARES[0]).toBe(25);
+  });
+});
+
+describe("what the mining card says", () => {
+  const mining = (over: Partial<Mining> = {}): Mining => ({
+    offered: true,
+    state: "running",
+    threads: 2,
+    note: null,
+    hashrate: null,
+    found: [],
+    height: null,
+    network_hashrate: null,
+    block_hashes: null,
+    launch: null,
+    block_seconds: 60,
+    maturity: 1000,
+    miner_file: "ready",
+    refused: null,
+    ...over,
+  });
+  // The language's own digit groups (a thin space in English): compared with plain spaces.
+  const plain = (s: string | null) => s?.replace(/\s/g, " ") ?? null;
+  const launch = { last_free_height: 4320, first_paid_height: 4321, blocks_left: 320, seconds_left: 321 * 60 };
+
+  it("writes a hash rate in the unit that keeps it short", () => {
+    expect(hashrateText(0)).toBe("0\u00a0H/s");
+    expect(hashrateText(263)).toBe("263\u00a0H/s");
+    expect(hashrateText(999)).toBe("999\u00a0H/s");
+    expect(hashrateText(1250)).toBe("1.25\u00a0kH/s");
+    expect(hashrateText(4_500_000)).toBe("4.50\u00a0MH/s");
+    expect(hashrateText(2_000_000_000)).toBe("2.00\u00a0GH/s");
+    // 999,999 H/s is 1.00 MH/s, not 1000.00 kH/s.
+    expect(hashrateText(999_999)).toBe("1.00\u00a0MH/s");
+  });
+
+  it("estimates the time to a block from the hashes a block takes and the miner's rate", () => {
+    // A network of 100,000 H/s with blocks a minute apart: 6,000,000 hashes a block. A miner with 1 % of it: 100 minutes.
+    expect(expectedBlockSeconds({ hashrate: 1000, block_hashes: 6_000_000 })).toBe(6000);
+    expect(expectedBlockText(3000)).toBe("about 50 minutes");
+    expect(expectedBlockText(6000)).toBe("about 2 hours");
+    expect(expectedBlockText(3 * 3600)).toBe("about 3 hours");
+    expect(expectedBlockText(5 * 86_400)).toBe("about 5 days");
+    // Unknown or zero: no line.
+    expect(expectedBlockSeconds({ hashrate: null, block_hashes: 6_000_000 })).toBeNull();
+    expect(expectedBlockSeconds({ hashrate: 1000, block_hashes: null })).toBeNull();
+    expect(expectedBlockSeconds({ hashrate: 0, block_hashes: 6_000_000 })).toBeNull();
+    expect(expectedBlockSeconds({ hashrate: 1000, block_hashes: 0 })).toBeNull();
+  });
+
+  it("says that the first blocks pay no reward, until the next block pays one", () => {
+    expect(plain(launchNotice(mining({ launch, height: 4000 })))).toBe("Blocks up to 4 320 pay no reward. Rewards start at block 4 321, in about 5 hours.");
+    expect(plain(launchNotice(mining({ launch: { ...launch, blocks_left: 4320, seconds_left: 4321 * 60 }, height: 0 })))).toContain("in about 3 days.");
+    expect(plain(launchNotice(mining({ launch: { ...launch, blocks_left: 1, seconds_left: 120 }, height: 4319 })))).toBe("Blocks up to 4 320 pay no reward. Rewards start at block 4 321, in about 2 minutes.");
+    // At 4,320 the next block is the first that pays.
+    expect(launchNotice(mining({ launch, height: 4320 }))).toBeNull();
+    expect(launchNotice(mining({ launch, height: 9000 }))).toBeNull();
+    // The height is not known, or the network has no such period: no notice.
+    expect(launchNotice(mining({ launch, height: null }))).toBeNull();
+    expect(launchNotice(mining({ launch: null, height: 5 }))).toBeNull();
+  });
+
+  it("says when a reward can be spent", () => {
+    expect(plain(maturityText(mining({ maturity: 1000 })))).toBe("A block’s reward can be spent 1 000 blocks after it.");
+    expect(maturityText(mining({ maturity: 100 }))).toBe("A block’s reward can be spent 100 blocks after it.");
+    expect(maturityText(mining({ maturity: 1 }))).toBe("A block’s reward can be spent 1 block after it.");
+    expect(maturityText(mining({ maturity: 0 }))).toBeNull();
   });
 });
 

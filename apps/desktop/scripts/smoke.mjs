@@ -300,11 +300,12 @@ async function minerStep(pages, address) {
   else throw new Error(`the miner of the zip: the app answered ${JSON.stringify(accepted)}; copy ${fs.existsSync(installed) ? sha256(installed) : "missing"}, zip ${want}`);
   if (fs.existsSync(`${installed}.part`)) fail("a .part file is left beside the copied miner");
 
-  // Mine on regtest with the accepted copy: the node's cookie is in the data folder. Bounded: 4 minutes.
+  // Mine on regtest with the accepted copy: the node's cookie is in the data folder, and the app's node listens on
+  // its own port (NODE_PORT), not regtest's default, which is the one ltr-miner would try. Bounded: 4 minutes.
   const before = await rpc(NODE_PORT, nodeCookie, "getblockcount");
   const minerLog = path.join(out, "miner.log");
   const fd = fs.openSync(minerLog, "w");
-  const miner = spawn(installed, ["--network", "regtest", "--address", address, "--datadir", datadir, "--mode", "light", "--threads", "1", "--blocks", "1"], {
+  const miner = spawn(installed, ["--network", "regtest", "--node-url", `http://127.0.0.1:${NODE_PORT}`, "--address", address, "--datadir", datadir, "--mode", "light", "--threads", "1", "--blocks", "1"], {
     stdio: ["ignore", fd, fd],
   });
   const exitCode = await new Promise((resolve) => {

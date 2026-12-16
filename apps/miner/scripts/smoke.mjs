@@ -511,12 +511,14 @@ async function untilStatus(what, ok, timeout = 120_000) {
 /** The foreground service's record in `dumpsys activity services` (empty when it is not running). */
 const serviceRecord = () => tryShell(`dumpsys activity services ${PKG}`) ?? "";
 const serviceRuns = () => /ServiceRecord\{[^}]*org\.lataris\.miner\/\.MiningService/.test(serviceRecord());
-/** Whether the miner holds its wake lock now: only the "Wake Locks: size=N" list of held locks counts, since Android 14
- * and newer also print a log of recent acquires and releases ("Wake Lock Log") with the same tag. */
+/** Whether the miner holds its wake lock now: only the N lines under "Wake Locks: size=N" (the locks held now) count,
+ * since Android 14 and newer also print a log of recent acquires and releases ("Wake Lock Log") with the same tag. */
 const wakeLocked = () => {
-  const out = tryShell("dumpsys power") ?? "";
-  const held = out.match(/^\s*Wake Locks: size=\d+\n([\s\S]*?)(?:\n\s*\n|$)/m);
-  return /LatarisMiner:mining/.test(held ? held[1] : out);
+  const lines = (tryShell("dumpsys power") ?? "").split(/\r?\n/);
+  const i = lines.findIndex((l) => /^\s*Wake Locks: size=\d+\s*$/.test(l));
+  if (i < 0) return lines.some((l) => l.includes("LatarisMiner:mining"));
+  const n = Number(lines[i].match(/size=(\d+)/)[1]);
+  return lines.slice(i + 1, i + 1 + n).some((l) => l.includes("LatarisMiner:mining"));
 };
 /** Tap "Allow" on the system's notification permission dialog (Android 13 and newer), found in the screen's UI dump. */
 const allowNotifications = () =>

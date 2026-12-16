@@ -406,7 +406,16 @@ jobs:
         run: |
           . apps/mobile/scripts/env.sh
           cd apps/miner/src-tauri/gen/android
-          ./gradlew testX86_64DebugUnitTest -x rustBuildX86_64Debug -x rustBuildArmDebug -x rustBuildUniversalDebug -x rustBuildX86Debug
+          # Maven Central often answers shared runners 429 (Too Many Requests) while Gradle fetches JUnit: up to four
+          # tries, a minute more apart each time. A test that fails, fails all four.
+          for attempt in 1 2 3 4; do
+            if ./gradlew testX86_64DebugUnitTest -x rustBuildX86_64Debug -x rustBuildArmDebug -x rustBuildUniversalDebug -x rustBuildX86Debug; then
+              exit 0
+            fi
+            [ "$attempt" = 4 ] && exit 1
+            echo "::warning::Gradle failed (try $attempt of 4); trying again in $((attempt * 60)) s"
+            sleep $((attempt * 60))
+          done
       - name: keep Lataris Miner's APKs (debug-signed, for testing, not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

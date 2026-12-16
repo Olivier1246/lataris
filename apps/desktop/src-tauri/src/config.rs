@@ -319,8 +319,8 @@ pub struct Settings {
     /// 0 keeps every block (a full node); otherwise latarisd's `--prune` target in MiB.
     #[serde(default)]
     pub prune_mib: u64,
-    /// Peers the node keeps a connection to (`--addnode`, `ip` or `ip:port`). Devnet has no
-    /// public seeds, so without one a devnet node has no peers.
+    /// Peers the node keeps a connection to (`--addnode`, `ip` or `ip:port`), besides those it finds
+    /// through the network's seeds (main and the testnet have them; regtest has none).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<String>,
     /// Where `latarisd` and `ltr-walletd` are (set by editing the file; the screen does not ask).

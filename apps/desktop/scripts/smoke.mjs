@@ -41,6 +41,10 @@
 //    window of its own: PowerShell's Start-Process without -NoNewWindow). Its guided start finds the app's node
 //    from the app's settings.json, takes the address typed into the window (here its standard input), and mines
 //    until the node has one more block; the window does not just close.
+// 6b. Windows: latarisd.exe taken away, as antivirus software does: the app opens, says the program is blocked and
+//    names the file; with the file back, Restart starts the node.
+// 6c. Windows: the app cannot create its window (WebView2 is given a file where it needs a folder): a message box
+//    titled Lataris appears and the reason is in lataris-desktop-startup.log; the app ends when the box is closed.
 // 7. Windows: the uninstaller runs silently and leaves neither the files, the uninstall entry nor the lataris:
 //    link handler.
 //
@@ -220,6 +224,49 @@ async function guidedStep(miner, address) {
   }
 }
 
+/** 6b: the node's program gone from the installation, then back. */
+async function blockedStep() {
+  const node = path.join(binDir, "latarisd.exe");
+  const aside = path.join(out, "latarisd.exe.aside");
+  fs.copyFileSync(node, aside);
+  fs.rmSync(node);
+  startWindowsApp("w", "app-blocked.log");
+  const pid = await waitFor("the app's process", 60_000, () => running("lataris-desktop")[0]?.[0]);
+  const { browser, main } = await connectMainWindow();
+  const status = () => main.evaluate(() => window.__TAURI_INTERNALS__.invoke("status"));
+  const problem = await waitFor("the app's problem", 60_000, async () => (await status()).problem ?? false);
+  const advice = await main.locator(".error-detail").first().innerText();
+  if (problem.kind === "blocked" && problem.message.includes(node) && /Protection history/.test(advice)) pass(`latarisd.exe taken away: the app says "${problem.message}" and "${advice}"`);
+  else fail(`latarisd.exe taken away: the app's problem is ${JSON.stringify(problem)}, its advice "${advice}"`);
+  await main.screenshot({ path: path.join(out, "blocked.png") }).catch(() => {});
+  fs.copyFileSync(aside, node);
+  await main.getByRole("button", { name: "Restart", exact: true }).first().click();
+  await waitFor("the node after Restart", 180_000, () => fs.existsSync(nodeCookie) && running("latarisd").length > 0 && rpc(NODE_PORT, nodeCookie, "getblockcount").then((h) => h > 0));
+  pass("latarisd.exe back: Restart starts the node");
+  await browser.close().catch(() => {});
+  await closeApp(pid);
+}
+
+/** 6c: no window can be created. WEBVIEW2_USER_DATA_FOLDER is WebView2's own setting and wins over the app's. */
+async function noWindowStep() {
+  const notAFolder = path.join(out, "not-a-folder");
+  fs.writeFileSync(notAFolder, "");
+  const log = path.join(process.env.LOCALAPPDATA, "Lataris Desktop", "logs", "lataris-desktop-startup.log");
+  fs.rmSync(log, { force: true });
+  const child = spawn(path.join(instdir, "lataris-desktop.exe"), [], { stdio: "ignore", env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: notAFolder } });
+  let ended = null;
+  child.on("exit", (code) => (ended = code ?? "a signal"));
+  const ps1 = (...a) => spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "windows.ps1"), "-ProcessId", String(child.pid), ...a], { encoding: "utf8" }).stdout;
+  // #32770 is the window class of the system's dialogs.
+  const box = await waitFor("the message box", 60_000, () => ps1().split(/\r?\n/).find((l) => /#32770 visible 'Lataris'/.test(l)) ?? false);
+  const entry = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim() : "";
+  if (/could not start: \S/.test(entry)) pass(`without a window the app says why (${box}): ${entry}`);
+  else fail(`the app shows a message box but ${log} says "${entry}"`);
+  ps1("-Close", "Lataris");
+  await waitFor("the app to end once the box is closed", 30_000, () => ended !== null);
+  pass(`the app ended once the box was closed (${ended})`);
+}
+
 let app = null;
 let appPid = 0;
 
@@ -396,6 +443,16 @@ try {
   } catch (e) {
     fail(e.message);
     diagnose();
+  }
+  if (windows) {
+    for (const check of [blockedStep, noWindowStep]) {
+      try {
+        await check();
+      } catch (e) {
+        fail(`${check.name}: ${e.message}`);
+        diagnose();
+      }
+    }
   }
 } catch (e) {
   fail(e.message);

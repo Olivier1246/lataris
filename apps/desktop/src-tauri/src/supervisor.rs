@@ -1706,7 +1706,7 @@ impl Worker {
             _ if self.stage != Stage::Running => Some("mining starts once the wallet service runs"),
             (Some(s), _) if s.mode != Mode::Local => Some("mining needs the app's own node"),
             (Some(s), _) if !miner::network_allowed(s.network) => {
-                Some("mining is for Testnet only")
+                Some("mining is for main and Testnet")
             }
             (_, Some(p)) if p.miner.is_none() && self.env.miner_guard.is_none() => {
                 Some("this app has no miner")
@@ -1730,8 +1730,12 @@ impl Worker {
             }
         }
         self.mine_wanted = true;
+        let network = self
+            .settings
+            .as_ref()
+            .map_or("", |s| s.network.display_name());
         self.log(&format!(
-            "mining testnet coins with {} thread(s)",
+            "mining on {network} with {} thread(s)",
             self.mine_threads()
         ));
         // Starts (or waits for the charger) on this tick, not on the next.

@@ -511,7 +511,13 @@ async function untilStatus(what, ok, timeout = 120_000) {
 /** The foreground service's record in `dumpsys activity services` (empty when it is not running). */
 const serviceRecord = () => tryShell(`dumpsys activity services ${PKG}`) ?? "";
 const serviceRuns = () => /ServiceRecord\{[^}]*org\.lataris\.miner\/\.MiningService/.test(serviceRecord());
-const wakeLocked = () => /LatarisMiner:mining/.test(tryShell("dumpsys power") ?? "");
+/** Whether the miner holds its wake lock now: only the "Wake Locks: size=N" list of held locks counts, since Android 14
+ * and newer also print a log of recent acquires and releases ("Wake Lock Log") with the same tag. */
+const wakeLocked = () => {
+  const out = tryShell("dumpsys power") ?? "";
+  const held = out.match(/^\s*Wake Locks: size=\d+\n([\s\S]*?)(?:\n\s*\n|$)/m);
+  return /LatarisMiner:mining/.test(held ? held[1] : out);
+};
 /** Tap "Allow" on the system's notification permission dialog (Android 13 and newer), found in the screen's UI dump. */
 const allowNotifications = () =>
   until("the notification permission dialog", () => {

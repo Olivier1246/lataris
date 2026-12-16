@@ -554,8 +554,8 @@ jobs:
 
   # The workspace on Windows (MSVC), its tests in three jobs side by side: one job ran them for over an hour, the
   # P2P suite alone for a quarter of it. Every workspace member is in exactly one `packages` list below
-  # (scripts/assurance_test.py fails otherwise, so a new crate cannot go untested here). ltr-light's tests
-  # run the latarisd program Cargo built beside them, so the two share a list.
+  # (scripts/assurance_test.py fails otherwise, so a new crate cannot go untested here). ltr-light's and
+  # ltr-light-miner's tests run the latarisd program Cargo built beside them, so they share a list with it.
   windows:
     name: Windows - build and tests (${{ matrix.shard }})
     strategy:
@@ -564,11 +564,11 @@ jobs:
         include:
           - id: chain
             shard: consensus, chain, node, mining
-            packages: -p ltr-primitives -p ltr-crypto -p ltr-consensus -p ltr-randomx -p ltr-json -p ltr-storage -p ltr-chain -p ltr-mempool -p ltr-node -p ltr-windows -p ltr-miner -p ltr-light-miner -p ltr-pool
+            packages: -p ltr-primitives -p ltr-crypto -p ltr-consensus -p ltr-randomx -p ltr-json -p ltr-storage -p ltr-chain -p ltr-mempool -p ltr-node -p ltr-windows -p ltr-miner -p ltr-pool
             randomx_timings: true
           - id: network
             shard: P2P, RPC, light client, latarisd
-            packages: -p ltr-p2p -p ltr-rpc -p ltr-light -p latarisd
+            packages: -p ltr-p2p -p ltr-rpc -p ltr-light -p ltr-light-miner -p latarisd
             randomx_timings: false
           - id: wallet
             shard: wallet, swaps, services

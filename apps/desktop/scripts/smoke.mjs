@@ -271,12 +271,15 @@ const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).dige
 async function minerStep(pages, address) {
   const unpack = path.join(out, "miner-zip");
   fs.mkdirSync(unpack, { recursive: true });
-  const r = spawnSync("powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${path.resolve(minerZip)}' -DestinationPath '${unpack}' -Force`], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`the miner zip could not be unpacked: ${r.stderr || r.stdout}`);
+  // Windows' own tar.exe (bsdtar, which reads zip files); Git's GNU tar earlier in PATH does not, and a failing
+  // Expand-Archive in Windows PowerShell still exits 0.
+  const tar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  const r = spawnSync(tar, ["-xf", path.resolve(minerZip), "-C", unpack], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`the miner zip could not be unpacked (${tar}, exit ${r.status}): ${r.stderr || r.stdout || r.error}`);
   const found = fs.readdirSync(unpack, { recursive: true }).filter((f) => path.basename(String(f)) === "ltr-miner.exe");
   if (found.length !== 1) {
     const all = fs.readdirSync(unpack, { recursive: true }).map(String).join(", ");
-    throw new Error(`the miner zip holds ${found.length} ltr-miner.exe files once unpacked (antivirus may have removed it); unpacked: ${all || "nothing"}`);
+    throw new Error(`the miner zip holds ${found.length} ltr-miner.exe files once unpacked (antivirus may have removed it); unpacked: ${all || "nothing"}; tar said: ${(r.stdout + r.stderr).trim() || "nothing"}`);
   }
   const downloaded = path.join(unpack, String(found[0]));
   const want = sha256(downloaded);

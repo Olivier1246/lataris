@@ -294,8 +294,10 @@ mod tests {
             ),
             "{refused:?}"
         );
-        // A key change is the only time two caches are held; the chain pinned genesis only.
-        assert_eq!(engine.cache_count(), 1);
+        // A key change is the only time two caches are held; the chain pinned genesis only. The installed engine is
+        // the process's, shared with the other tests, which may give its cache back (`release_all` on a network
+        // switch) at any moment: so at most one, never two.
+        assert!(engine.cache_count() <= 1, "{} caches", engine.cache_count());
     }
 
     #[test]

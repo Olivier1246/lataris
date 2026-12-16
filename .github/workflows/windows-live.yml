@@ -1,0 +1,58 @@
+# The published Windows files on a real Windows, as the people who download them use them. Started by hand after the
+# files of a release are published or replaced (docs/RELEASE.md): it tests the files on the release page, not a
+# build of this commit (check.yml's windows-smoke does that).
+name: windows-live
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release whose files are tested
+        default: v0.1.1
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    name: the release's Windows files, signed by two keys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: download and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir published && cd published
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*_x64-setup.exe' -p '*-x86_64-pc-windows-gnu.zip' -p SHA256SUMS -p 'SHA256SUMS.lataris-release-*.sig'
+          for key in lataris-release-1 lataris-release-2; do
+            ssh-keygen -Y verify -f ../contrib/release-signers -I "$key" -n lataris-release -s "SHA256SUMS.$key.sig" < SHA256SUMS
+          done
+          sha256sum -c --ignore-missing SHA256SUMS
+          test "$(ls ./*.exe ./*.zip | wc -l)" = 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: published
+          path: published/
+          retention-days: 3
+
+  defender:
+    name: Microsoft Defender on, as on a home PC
+    needs: files
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: published
+          path: ${{ runner.temp }}/published
+      - name: install, unpack, start and scan (apps/desktop/scripts/defender.ps1)
+        shell: pwsh
+        run: ./apps/desktop/scripts/defender.ps1 -Files "$env:RUNNER_TEMP\published" -Work "$env:RUNNER_TEMP\defender"

@@ -122,12 +122,23 @@ function Get-ZipHashes($zip) {
 $want = Get-ZipHashes $programs
 $wantMiner = Get-ZipHashes $minerZip
 
+# Started without the shell: for a file marked as coming from the internet File Explorer (and Start-Process) first asks
+# "Do you want to run this file?", which nobody answers here. Defender looks at the start either way.
+function Start-Directly($exe, $arguments) {
+  $i = [Diagnostics.ProcessStartInfo]::new($exe, $arguments)
+  $i.UseShellExecute = $false
+  [Diagnostics.Process]::Start($i)
+}
+
 "`n== install $(Split-Path $setup -Leaf)"
 $inst = Join-Path $env:LOCALAPPDATA "Programs\Lataris"
 try {
-  $r = Start-Process -FilePath $setup -ArgumentList "/S" -Wait -PassThru
-  "the installer ended with $($r.ExitCode)"
-  if ($r.ExitCode -ne 0) { $problems.Add("the installer ended with $($r.ExitCode)") }
+  $r = Start-Directly $setup "/S"
+  if (-not $r.WaitForExit(300000)) { $problems.Add("the installer did not end within 5 minutes"); $r.Kill($true) }
+  else {
+    "the installer ended with $($r.ExitCode)"
+    if ($r.ExitCode -ne 0) { $problems.Add("the installer ended with $($r.ExitCode)") }
+  }
 } catch { $problems.Add("the installer did not start: $($_.Exception.Message)") }
 
 "`n== unpack the zips"
@@ -155,7 +166,7 @@ if ($miner) { Test-Start $miner.FullName @("--bench", "20", "--mode", "light", "
 $app = Join-Path $inst "lataris-desktop.exe"
 if (Test-Path $app) {
   try {
-    $a = Start-Process -FilePath $app -PassThru
+    $a = Start-Directly $app ""
     Start-Sleep -Seconds 20
     if ($a.HasExited) { $problems.Add("lataris-desktop.exe ended by itself within 20 s (exit $($a.ExitCode))") } else { "lataris-desktop.exe runs"; Stop-Process -Id $a.Id -Force }
   } catch { $problems.Add("lataris-desktop.exe did not start: $($_.Exception.Message)") }

@@ -37,6 +37,10 @@
 //    zip's). Then that copy mines on regtest to the wallet's address until the node has one more block.
 //    (The card itself does not offer mining on regtest.) Without the option the installation still has no
 //    miner in bin\.
+// 5c. Windows, with --miner-zip: the same ltr-miner.exe opened as File Explorer opens it (no arguments, a console
+//    window of its own: PowerShell's Start-Process without -NoNewWindow). Its guided start finds the app's node
+//    from the app's settings.json, takes the address typed into the window (here its standard input), and mines
+//    until the node has one more block; the window does not just close.
 // 7. Windows: the uninstaller runs silently and leaves neither the files, the uninstall entry nor the lataris:
 //    link handler.
 //
@@ -329,6 +333,48 @@ async function minerStep(pages, address) {
   else {
     console.log(`miner output:\n${text.split(/\r?\n/).slice(-30).join("\n")}`);
     fail(`the accepted ltr-miner.exe did not mine a block: ${exitCode}, height ${before} to ${after}`);
+  }
+  await guidedStep(installed, address);
+}
+
+/**
+ * 5c: `miner` opened as File Explorer opens it: no arguments and a console window of its own (Start-Process without
+ * -NoNewWindow), the address typed into it (its standard input, from a file). It must find the app's node and mine a
+ * block to `address`. Bounded: 4 minutes.
+ */
+async function guidedStep(miner, address) {
+  const input = path.join(out, "guided-input.txt");
+  const output = path.join(out, "guided-output.txt");
+  const errors = path.join(out, "guided-errors.txt");
+  fs.writeFileSync(input, `${address}\r\n`);
+  const before = await rpc(NODE_PORT, nodeCookie, "getblockcount");
+  const q = (s) => `'${s.replaceAll("'", "''")}'`;
+  const ps = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-Command", `(Start-Process -FilePath ${q(miner)} -RedirectStandardInput ${q(input)} -RedirectStandardOutput ${q(output)} -RedirectStandardError ${q(errors)} -PassThru).Id`],
+    { encoding: "utf8" },
+  );
+  const pid = Number.parseInt(ps.stdout.trim(), 10);
+  if (!pid) throw new Error(`Start-Process did not start ltr-miner.exe: ${ps.stderr || ps.stdout}`);
+  let after = before;
+  try {
+    after = await waitFor("a block mined by the guided start", 240_000, async () => {
+      const h = await rpc(NODE_PORT, nodeCookie, "getblockcount");
+      return h > before ? h : false;
+    });
+  } catch (e) {
+    console.log(e.message);
+  }
+  spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"]);
+  await sleep(1_000);
+  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
+  const text = `${read(output)}\n${read(errors)}`;
+  const found = /Found the Lataris desktop app's node on the regtest network/.test(text);
+  if (after > before && found && /Mining to /.test(text)) {
+    pass(`opened as File Explorer opens it, ltr-miner.exe found the app's node, took the address and mined a block (height ${before} to ${after})`);
+  } else {
+    console.log(`guided start's window:\n${text.split(/\r?\n/).slice(-40).join("\n")}`);
+    fail(`ltr-miner.exe opened as File Explorer opens it: ${found ? "found the app's node" : "did not find the app's node"}, height ${before} to ${after}`);
   }
 }
 

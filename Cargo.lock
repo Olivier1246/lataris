@@ -2228,6 +2228,7 @@ dependencies = [
  "ltr-primitives",
  "ltr-randomx",
  "ltr-rpc",
+ "ltr-windows",
  "serde_json",
  "tempfile",
  "tokio",

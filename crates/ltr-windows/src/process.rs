@@ -80,6 +80,16 @@ pub fn has_console() -> bool {
     unsafe { GetConsoleProcessList(&raw mut one, 1) != 0 }
 }
 
+/// Whether this process is alone on its console: the console was made for it, as when the program
+/// is opened from File Explorer, and its window closes when the program exits. From a Command
+/// Prompt or PowerShell the shell shares the console, and the count is two or more.
+pub fn console_is_own() -> bool {
+    let mut one = 0u32;
+    // SAFETY: as in `has_console`. With more processes than the buffer holds, the call returns how
+    // many there are and writes none of them.
+    unsafe { GetConsoleProcessList(&raw mut one, 1) == 1 }
+}
+
 /// Only one thread at a time attaches to a child's console: a process has one console at most.
 static CONSOLE: Mutex<()> = Mutex::new(());
 

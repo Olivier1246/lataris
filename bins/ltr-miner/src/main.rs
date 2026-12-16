@@ -19,6 +19,9 @@ use ltr_primitives::{Address, Network};
 use ltr_rpc::client::Client;
 use tracing_subscriber::EnvFilter;
 
+#[cfg(any(windows, test))]
+mod guided;
+
 /// Longer than the node's 60 s long-poll.
 const RPC_TIMEOUT: Duration = Duration::from_secs(90);
 
@@ -247,7 +250,20 @@ fn run(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Opened from File Explorer: no arguments, no address in the environment, and a console window of
+/// its own, which closes when the program exits.
+#[cfg(windows)]
+fn opened_from_explorer() -> bool {
+    std::env::args_os().len() == 1
+        && std::env::var_os("LTR_MINER_ADDRESS").is_none()
+        && ltr_windows::process::console_is_own()
+}
+
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    if opened_from_explorer() {
+        return guided::run();
+    }
     let args = Args::parse();
     init_logging(&args);
     match run(&args) {

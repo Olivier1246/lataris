@@ -12,6 +12,15 @@ Blocks 1 to 4,320 pay no reward. The first reward is in block 4,321, and a rewar
 be spent 1,000 blocks after its block. How often a computer finds a block depends on
 how much of the network's hash rate it has.
 
+Opened with a double-click
+--------------------------
+ltr-miner.exe has no window of its own: it runs in a console window. Opened from File
+Explorer with a double-click, it shows a short guide in that window. It looks for a
+Lataris node running on this computer (the desktop app's, or latarisd.exe's), asks for
+the address that receives the rewards, and mines, showing the hash rate and every block
+found. Without a running node it says so and waits for one. The window stays open
+until you close it.
+
 Antivirus programs may flag it
 ------------------------------
 Antivirus programs may flag any CPU miner, this one included, because malware also

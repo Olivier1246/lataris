@@ -86,7 +86,10 @@ the pinned image, beside the Linux ones (`docs/RELEASE.md`, "Windows"):
   `ltr-wallet-cli.exe` and the web wallet, built for `x86_64-pc-windows-gnu` with MinGW-w64;
 - `lataris-miner-<version>-x86_64-pc-windows-gnu.zip`: `ltr-miner.exe`, a README and the licences, built in the
   same run; the person chooses its `ltr-miner.exe` in the desktop app's mining card (it is not in the zip above or
-  in the installer, because antivirus programs may flag any CPU miner);
+  in the installer, because antivirus programs may flag any CPU miner). Opened from File Explorer (no arguments,
+  a console window of its own), `ltr-miner.exe` starts a guided session instead of stopping at the missing
+  `--address`: it finds the desktop app's node (from the app's `settings.json`) or latarisd's in
+  `%LOCALAPPDATA%\Lataris`, asks for the address, mines, and keeps the window open (`bins/ltr-miner/src/guided.rs`);
 - `Lataris_<version>_x64-setup.exe`: the desktop app's installer, made from the first zip by
   `apps/desktop/scripts/bundle-windows.sh` with Debian's NSIS, with `--miner-zip` the app is built to accept
   exactly the miner of the second zip (its SHA-256).

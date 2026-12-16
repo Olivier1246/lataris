@@ -76,9 +76,15 @@ test("the manifest names the explorer, with what an install sheet needs", async 
 });
 
 test("the service worker registers, controls the page and keeps the shell only", async () => {
+  // The page that registers the worker is controlled once the worker activates (`clients.claim`): the previous
+  // test's page, or this test's own when it runs alone. The claim reaches only the pages open at that moment, so
+  // a page that starts loading while the worker is still installing stays uncontrolled until it is loaded again:
+  // the next page opens once the worker is active.
+  if (page.url() === "about:blank") await page.goto("/");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20_000 });
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
-  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 20_000 });
+  expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
   const scope = await page.evaluate(async () => (await navigator.serviceWorker.ready).scope);
   expect(scope).toBe(`${s.explorer}/`);
   // The worker is checked against the server every time, never kept.

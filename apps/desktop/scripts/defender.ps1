@@ -29,25 +29,43 @@ param(
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force $Work | Out-Null
 
+# Defender's service restarts when its settings or its engine change, and answers nothing meanwhile: ask again, for up
+# to five minutes.
+function Invoke-Patiently($what, [scriptblock]$do) {
+  $end = (Get-Date).AddMinutes(5)
+  while ($true) {
+    try { return (& $do) } catch {
+      if ((Get-Date) -gt $end) { throw "${what}: $($_.Exception.Message) (Defender's service: $((Get-Service WinDefend -ErrorAction SilentlyContinue).Status))" }
+      Start-Sleep -Seconds 5
+    }
+  }
+}
+
 function Show-Status($when) {
-  $s = Get-MpComputerStatus
+  $s = Invoke-Patiently "Defender's status" { Get-MpComputerStatus -ErrorAction Stop }
   "Defender ${when}: real-time $($s.RealTimeProtectionEnabled), behaviour $($s.BehaviorMonitorEnabled), downloads $($s.IoavProtectionEnabled), mode $($s.AMRunningMode), tamper protection $($s.IsTamperProtected), signatures $($s.AntivirusSignatureVersion) of $($s.AntivirusSignatureLastUpdated), engine $($s.AMEngineVersion)"
 }
 
 # --- the protection of a home PC
 Show-Status "as the image has it"
-$p = Get-MpPreference
+$p = Invoke-Patiently "Defender's settings" { Get-MpPreference -ErrorAction Stop }
 "exclusions of the image: paths [$($p.ExclusionPath -join ', ')], processes [$($p.ExclusionProcess -join ', ')], extensions [$($p.ExclusionExtension -join ', ')]"
 if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath }
 if ($p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $p.ExclusionProcess }
 if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension }
-Set-MpPreference -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false `
-  -DisableBlockAtFirstSeen $false -DisableScriptScanning $false -DisableArchiveScanning $false `
-  -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection Enabled
-try { Update-MpSignature } catch { "::warning::the signatures were not updated: $_" }
-for ($i = 0; $i -lt 60 -and -not (Get-MpComputerStatus).RealTimeProtectionEnabled; $i++) { Start-Sleep -Seconds 2 }
+Invoke-Patiently "turning the protection on" {
+  Set-MpPreference -ErrorAction Stop -DisableRealtimeMonitoring $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false `
+    -DisableBlockAtFirstSeen $false -DisableScriptScanning $false -DisableArchiveScanning $false `
+    -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -PUAProtection Enabled
+}
+Invoke-Patiently "real-time protection" { if (-not (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled) { throw "still off" } }
+# The update may end with "The remote procedure call failed" although it worked: the service restarts with the new
+# engine. The status below says which signatures are in use.
+try { Update-MpSignature -ErrorAction Stop } catch { "updating the signatures: $($_.Exception.Message)" }
+Start-Sleep -Seconds 10
+Invoke-Patiently "real-time protection after the update" { if (-not (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled) { throw "still off" } }
 Show-Status "now"
-$p = Get-MpPreference
+$p = Invoke-Patiently "Defender's settings" { Get-MpPreference -ErrorAction Stop }
 "exclusions now: paths [$($p.ExclusionPath -join ', ')]; cloud check $($p.MAPSReporting), unwanted apps $($p.PUAProtection)"
 
 # The EICAR test file, put together here so that this script is not itself taken for one.
@@ -58,7 +76,7 @@ $awake = $false
 for ($i = 0; $i -lt 45 -and -not $awake; $i++) {
   Start-Sleep -Seconds 2
   try { [void][IO.File]::ReadAllText($eicar) } catch { }
-  $awake = [bool](Get-MpThreat | Where-Object { $_.ThreatName -match "EICAR" })
+  $awake = [bool](Invoke-Patiently "Defender's list" { Get-MpThreat -ErrorAction Stop } | Where-Object { $_.ThreatName -match "EICAR" })
 }
 if (-not $awake) {
   "::error::Defender did not report the EICAR test file: its protection is not on here, so nothing below would mean anything"
@@ -146,7 +164,7 @@ if (Test-Path $app) {
 "`n== scan"
 foreach ($dir in $inst, $down, $unpacked, $minerDir) {
   if (Test-Path $dir) {
-    try { Start-MpScan -ScanType CustomScan -ScanPath $dir; "scanned $dir" } catch { $problems.Add("the scan of ${dir}: $($_.Exception.Message)") }
+    try { Invoke-Patiently "scan" { Start-MpScan -ScanType CustomScan -ScanPath $dir -ErrorAction Stop }; "scanned $dir" } catch { $problems.Add("the scan of ${dir}: $($_.Exception.Message)") }
   }
 }
 # What the cloud check decides comes a little later.
@@ -175,9 +193,9 @@ Test-Left $(if ($miner) { $miner.FullName } else { Join-Path $minerDir "ltr-mine
 
 "`n== what Defender reported"
 $names = @{}
-Get-MpThreat | ForEach-Object { $names["$($_.ThreatID)"] = $_.ThreatName }
+Invoke-Patiently "Defender's list" { Get-MpThreat -ErrorAction Stop } | ForEach-Object { $names["$($_.ThreatID)"] = $_.ThreatName }
 $seen = 0
-foreach ($d in Get-MpThreatDetection | Sort-Object InitialDetectionTime) {
+foreach ($d in Invoke-Patiently "Defender's detections" { Get-MpThreatDetection -ErrorAction Stop } | Sort-Object InitialDetectionTime) {
   $name = $names["$($d.ThreatID)"]
   if ($name -match "EICAR") { continue }
   $seen++

@@ -411,18 +411,29 @@ fn sigterm_during_a_long_poll_exits_promptly() {
             std::time::Duration::from_secs(120),
         );
         let _ = client.call("getblocktemplate", &[json!({ "longpollid": id })]);
+        std::time::Instant::now()
     });
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!poll.is_finished(), "the long-poll is waiting");
     let start = std::time::Instant::now();
     let status = node.terminate();
+    let exit = start.elapsed();
+    let answered = poll.join().unwrap().saturating_duration_since(start);
     assert!(status.success(), "{status}");
+    // Shutdown answers the long-poll at once. Had it kept waiting (up to 60 s), its connection would have
+    // stayed open through the 5 s the daemon gives open connections, and closed only at the exit.
     assert!(
-        start.elapsed() < std::time::Duration::from_secs(5),
-        "exit took {:?}",
-        start.elapsed()
+        answered < std::time::Duration::from_secs(4),
+        "the long-poll ended {answered:?} after the stop; log:\n{}",
+        node.log_text()
     );
-    poll.join().unwrap();
+    // The exit itself: far below the long-poll's 60 s. It includes saving the chainstate, which takes
+    // seconds on a busy machine (eleven daemons at once in this file, on a shared Windows runner).
+    assert!(
+        exit < std::time::Duration::from_secs(20),
+        "exit took {exit:?}; log:\n{}",
+        node.log_text()
+    );
 }
 
 /// `--txindex`: `getrawtransaction` finds any confirmed transaction without a block hash, the index

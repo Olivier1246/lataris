@@ -274,6 +274,19 @@ moved to the new files in the same hour, because the browser wallet they serve i
 switches it), then run it with the new release directory, main before the testnet. The browser wallet's build
 number only goes up, so its clients do not go back to the earlier build.
 
+**Testing the published Windows files.** After the Windows files of a release are published or replaced, run
+`windows-live` by hand (Actions, windows-live, "Run workflow", with the release tag). It downloads the files from the
+release page, checks their two signatures, and then uses them on a Windows runner as the people who download them do,
+not a build of the current commit (`windows-smoke` tests that). One job installs, unpacks and starts every file with
+Microsoft Defender on as on a home PC, with no exclusion (`apps/desktop/scripts/defender.ps1`). The other, under the same
+Defender (`apps/desktop/scripts/live.mjs`), installs the installer silently and sets the app up on the main network,
+syncs its node from the public seeds to within two blocks of the explorer's tip, creates a wallet and checks that the
+mining card is offered (mining is never started on the main network); installs again over the running app and checks
+that the settings, the wallet and the node's height survive; then sets the app up on the test network in a data folder
+with spaces and accented letters, syncs, gives it the published miner as "Choose ltr-miner.exe" does, mines until the
+app shows a hash rate, stops, opens `ltr-miner.exe` as File Explorer does, and quits the app. Logs and screenshots are
+kept as the artifact `windows-live` for 14 days. Read a failed run before the release is announced.
+
 `sign-release.sh` runs the sign and check jobs' own steps (`zipalign -P 16`, `apksigner`, the certificate
 compared with `contrib/android-release-cert.sha256`, `check-apk.sh` in release mode) and writes the two APKs and
 `SHA256SUMS.android` into the release directory only when every one passed. The passwords are read from files

@@ -559,6 +559,8 @@ export function advice(kind: ProblemKind): string {
       return t("model.stop_the_other_program_that_uses");
     case "program_missing":
       return t("model.an_installed_app_runs_only_the");
+    case "blocked":
+      return t("model.antivirus_blocked_a_program");
     case "start_failed":
       return t("model.check_that_the_data_directory_can");
     case "exited":
@@ -1004,5 +1006,8 @@ export function nativeText(): NativeText {
     link_replace_send: t("native.link_replace_send"),
     link_open: t("native.link_open"),
     link_keep: t("native.link_keep"),
+    start_failed: t("native.start_failed"),
+    app_stopped: t("native.app_stopped"),
+    error_log: t("native.error_log", { path: "{path}" }),
   };
 }

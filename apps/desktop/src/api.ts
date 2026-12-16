@@ -8,7 +8,7 @@ export type Phase = "setup" | "starting" | "running" | "offline" | "stopping" | 
 /** The app's own node and wallet service; the wallet service against someone else's node; or an
  * offline signer that runs nothing and connects nowhere. */
 export type Mode = "local" | "remote" | "cold";
-export type ProblemKind = "settings" | "folder_not_ours" | "port_in_use" | "program_missing" | "start_failed" | "exited";
+export type ProblemKind = "settings" | "folder_not_ours" | "port_in_use" | "program_missing" | "blocked" | "start_failed" | "exited";
 
 export interface Settings {
   network: Network;
@@ -217,6 +217,9 @@ export interface NativeText {
   link_replace_send: string;
   link_open: string;
   link_keep: string;
+  start_failed: string;
+  app_stopped: string;
+  error_log: string;
 }
 
 export interface Defaults {

@@ -389,6 +389,22 @@ repository's `apps/wallet-web/dist`.
 
 **Restart** goes through the same stop sequence, then starts both programs again.
 
+### When the app does not open, or antivirus software removes a program
+
+**An error before the window.** The installed app has no console, so an error before its window exists used to end
+it without a word. The reason is now written to `lataris-desktop-startup.log` in the log folder (on Windows
+`%LOCALAPPDATA%\Lataris Desktop\logs`), with the time, the version and the system, and Windows shows it in a message
+box, in the display language of Windows when the app has it (`startup.rs`). A panic of the app's main thread later on
+is reported the same way. When the `WebView2` runtime is missing, Tauri's own box says so and links to Microsoft's
+download; the log has an entry too.
+
+**Antivirus software.** The node holds the RandomX code that checks proof of work, the same code miners use, and
+antivirus programs may take it for a miner. On Windows, a program of the installed app that is gone, that the system
+refuses to start (`ERROR_VIRUS_INFECTED`, `ERROR_VIRUS_DELETED`, `ERROR_ACCESS_DISABLED_BY_POLICY`, access denied),
+or that ended and is gone, is the problem kind `blocked`: the screen says how to allow it in Windows Security
+(Virus & threat protection, Protection history), then to press Restart, and only then to install the app again.
+`windows-live` (docs/RELEASE.md) runs the published files with Microsoft Defender on.
+
 ### Another program on the app's ports
 The port check before starting cannot stop a program that takes a port later: between the check and the
 child's start, or after a child exits. Such a program could pretend to be the node or the wallet service,

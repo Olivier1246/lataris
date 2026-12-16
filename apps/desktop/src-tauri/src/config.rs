@@ -1426,6 +1426,23 @@ pub fn locate(search: &SearchPath, settings: &Settings) -> Result<Programs, Stri
     })
 }
 
+/// The first program of an installed app that the settings need and that is not in its folder: where it
+/// should be. `None` when all are there, and in a development build, which has no folder of its own.
+pub fn missing_program(search: &SearchPath, settings: &Settings) -> Option<PathBuf> {
+    if !search.packaged {
+        return None;
+    }
+    let needed: &[&str] = match settings.mode {
+        Mode::Local => &[NODE_BIN, WALLET_BIN],
+        Mode::Remote => &[WALLET_BIN],
+        Mode::Cold => &[CLI_BIN],
+    };
+    let dirs = search.bin_dirs(settings);
+    let name = needed.iter().find(|n| find_program(n, &dirs).is_err())?;
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    Some(dirs.first()?.join(file))
+}
+
 /// Find `ltr-wallet-cli`, the offline signer's program (after [`refuse_dev_settings`]).
 pub fn locate_cli(search: &SearchPath, settings: &Settings) -> Result<PathBuf, String> {
     refuse_dev_settings(search, settings)?;
@@ -2053,6 +2070,32 @@ mod tests {
         assert!(nowhere.bin_dirs(&s).is_empty() && nowhere.web_dirs(&s).is_empty());
         let err = locate(&nowhere, &s).unwrap_err();
         assert!(err.contains("looked in: nowhere"), "{err}");
+    }
+
+    #[test]
+    fn an_installed_app_names_the_program_that_is_gone() {
+        let dir = TempDir::new("gone");
+        let search = SearchPath::packaged(dir.path().to_path_buf(), dir.path().to_path_buf());
+        let s = settings(Network::Main, 0);
+        let bins = search.bin_dirs(&s);
+        let bin = |name: &str| bins[0].join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        fs::create_dir_all(&bins[0]).unwrap();
+        assert_eq!(missing_program(&search, &s), Some(bin(NODE_BIN)));
+        let put = |name: &str| {
+            fs::write(bin(name), b"").unwrap();
+            fs::set_permissions(bin(name), fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        put(NODE_BIN);
+        assert_eq!(missing_program(&search, &s), Some(bin(WALLET_BIN)));
+        put(WALLET_BIN);
+        assert_eq!(missing_program(&search, &s), None);
+        // A development build has no folder of its own: it says what to build instead.
+        fs::remove_file(bin(NODE_BIN)).unwrap();
+        let development = SearchPath {
+            packaged: false,
+            ..search
+        };
+        assert_eq!(missing_program(&development, &s), None);
     }
 
     #[test]

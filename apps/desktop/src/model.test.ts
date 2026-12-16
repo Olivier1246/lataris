@@ -354,12 +354,14 @@ describe("logs", () => {
 
 describe("advice", () => {
   it("names a way forward for every problem", () => {
-    for (const k of ["settings", "port_in_use", "program_missing", "start_failed", "exited"] as const) {
+    for (const k of ["settings", "port_in_use", "program_missing", "blocked", "start_failed", "exited"] as const) {
       expect(advice(k).length).toBeGreaterThan(10);
     }
     expect(advice("port_in_use")).toMatch(/another/i);
     // An installed app has no override to point at: the advice says to reinstall first.
     expect(advice("program_missing")).toMatch(/^A program the app needs is missing\. Reinstall the app\. In a development build/);
+    // Reinstalling alone would give antivirus software the same file to remove again: allowing it comes first.
+    expect(advice("blocked")).toMatch(/Protection history.*allow.*Restart.*install the app again/);
   });
 });
 
@@ -820,10 +822,13 @@ describe("the texts the app shows for the system", () => {
     expect(n.payment_received).toContain("{amount}");
     expect(n.payment_confirmed).toContain("{amount}");
     expect(n.payments_several).toContain("{count}");
+    expect(n.error_log).toContain("{path}");
     expect(Object.keys(n).sort()).toEqual([
+      "app_stopped",
       "decimal_mark",
       "dialog_save_diagnostics",
       "dialog_text_files",
+      "error_log",
       "link_keep",
       "link_open",
       "link_replace_send",
@@ -831,6 +836,7 @@ describe("the texts the app shows for the system", () => {
       "payment_confirmed",
       "payment_received",
       "payments_several",
+      "start_failed",
       "tray_quit",
       "tray_show",
       "tray_tooltip",

@@ -1,10 +1,11 @@
 //! The words the system shows on the app's behalf: the tray menu, the payment notifications, the title
-//! of the wallet window, the save dialog, and the question asked before a payment link replaces a
-//! payment being written.
+//! of the wallet window, the save dialog, the question asked before a payment link replaces a payment
+//! being written, and the box that says why the app did not start.
 //!
 //! They are made in Rust, outside the screen, so the screen sends its translated texts when it starts and
 //! again whenever the language changes (`set_native_text`: the screen's own choice). Until it does, the
-//! texts are those of the system's language (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`), taken from
+//! texts are those of the system's language (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`; on Windows its
+//! display languages), taken from
 //! `native-texts.json`, a copy of the catalogues' `native.…` keys in all thirteen languages that the
 //! screen's catalogue test keeps in step (`src/i18n/native-texts.test.ts`); a language not among them, and
 //! a text the screen did not send right, are English. The texts are in the screen's catalogue
@@ -51,6 +52,12 @@ pub struct NativeText {
     pub link_open: String,
     /// Its button that keeps the payment being written.
     pub link_keep: String,
+    /// The error box: the app could not start.
+    pub start_failed: String,
+    /// The error box: the running app stopped on an error.
+    pub app_stopped: String,
+    /// The error box: where the details are. Holds `{path}`.
+    pub error_log: String,
     /// The decimal mark of the language, for the amount in a notification.
     #[serde(default = "default_mark")]
     pub decimal_mark: String,
@@ -81,6 +88,9 @@ impl Default for NativeText {
                 .to_owned(),
             link_open: "Open the link".to_owned(),
             link_keep: "Keep my payment".to_owned(),
+            start_failed: "Lataris could not start.".to_owned(),
+            app_stopped: "Lataris stopped because of an error.".to_owned(),
+            error_log: "The details are in this file: {path}".to_owned(),
             decimal_mark: default_mark(),
         }
     }
@@ -116,8 +126,18 @@ pub fn locale_code(tag: &str) -> Option<&'static str> {
     }
 }
 
+/// The system's language among the thirteen: the first of the languages Windows shows its own text in
+/// that is one of them.
+#[cfg(windows)]
+pub fn system_locale() -> Option<&'static str> {
+    ltr_windows::dialog::ui_languages()
+        .iter()
+        .find_map(|l| locale_code(l))
+}
+
 /// The system's language among the thirteen: the first of the environment's locale variables that names
 /// one of them (`LANGUAGE` may list several, in order of preference).
+#[cfg(not(windows))]
 pub fn system_locale() -> Option<&'static str> {
     ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"]
         .iter()
@@ -167,6 +187,9 @@ impl NativeText {
             ("link_replace_send", &self.link_replace_send, None),
             ("link_open", &self.link_open, None),
             ("link_keep", &self.link_keep, None),
+            ("start_failed", &self.start_failed, None),
+            ("app_stopped", &self.app_stopped, None),
+            ("error_log", &self.error_log, Some("{path}")),
         ];
         if self.decimal_mark != "." && self.decimal_mark != "," {
             return Err("the decimal mark must be . or ,".to_owned());

@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # As check.yml's, which windows-smoke runs smoke.mjs with.
+  NODE_VERSION: 26.13.0
+  PNPM_VERSION: 12.21.0
+
 jobs:
   files:
     name: the release's Windows files, signed by two keys
@@ -56,3 +61,48 @@ jobs:
       - name: install, unpack, start and scan (apps/desktop/scripts/defender.ps1)
         shell: pwsh
         run: ./apps/desktop/scripts/defender.ps1 -Files "$env:RUNNER_TEMP\published" -Work "$env:RUNNER_TEMP\defender"
+
+  live:
+    name: the published files on the main network and the testnet, Microsoft Defender on
+    needs: files
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      # Playwright from the workspace (apps/wallet-web), to connect to WebView2; no browser is downloaded.
+      - name: pnpm, the version package.json names, and the workspace
+        run: |
+          npm install -g "pnpm@$env:PNPM_VERSION"
+          pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: published
+          path: ${{ runner.temp }}/published
+      # Defender as on a home PC (protection on, the image's exclusions removed, today's signatures, the EICAR file
+      # proving it awake), and no exclusion added: everything below runs under it. Without -Files, defender.ps1 does
+      # nothing else.
+      - name: Microsoft Defender on, as on a home PC
+        shell: pwsh
+        run: ./apps/desktop/scripts/defender.ps1 -Work "$env:RUNNER_TEMP\defender-on"
+      - name: live (apps/desktop/scripts/live.mjs)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\published\*_x64-setup.exe" | Select-Object -First 1
+          $miner = Get-ChildItem "$env:RUNNER_TEMP\published\lataris-miner-*.zip" | Select-Object -First 1
+          node apps/desktop/scripts/live.mjs --installer $setup.FullName --miner-zip $miner.FullName --out "$env:RUNNER_TEMP\live"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: keep the logs, the screenshots and the diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-live
+          path: |
+            ${{ runner.temp }}/live/*.log
+            ${{ runner.temp }}/live/*.png
+          retention-days: 14
+          if-no-files-found: ignore

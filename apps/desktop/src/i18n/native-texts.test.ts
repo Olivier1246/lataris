@@ -31,6 +31,9 @@ function made(): Record<string, Record<string, string>> {
       link_replace_send: text("link_replace_send"),
       link_open: text("link_open"),
       link_keep: text("link_keep"),
+      start_failed: text("start_failed"),
+      app_stopped: text("app_stopped"),
+      error_log: text("error_log"),
       decimal_mark: LOCALE_INFO[l].decimal,
     };
   }

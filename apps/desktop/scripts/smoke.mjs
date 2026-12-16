@@ -48,7 +48,6 @@
 // @playwright/test, `pnpm install --frozen-lockfile` first); no browser is downloaded.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -56,14 +55,23 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { findCdp } from "./cdp.mjs";
+import {
+  CDP_PORT,
+  IDENTIFIER,
+  NODE_PORT,
+  PASSWORD,
+  WALLET_PORT,
+  addressOf,
+  createSmoke,
+  json,
+  readable,
+  rpc,
+  sha256,
+  waitFor,
+} from "./smoke-lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "../../..");
-const IDENTIFIER = "org.lataris.desktop";
-const NODE_PORT = 47572;
-const WALLET_PORT = 47574;
-const CDP_PORT = 9222;
-const PASSWORD = "smoke-test-password-1";
 
 const args = process.argv.slice(2);
 const opt = (name) => {
@@ -88,28 +96,6 @@ if (windows !== (process.platform === "win32") || (!windows && process.platform 
   process.exit(2);
 }
 
-let failures = 0;
-const pass = (m) => console.log(`PASS ${m}`);
-const fail = (m) => {
-  console.log(`FAIL ${m}`);
-  failures += 1;
-};
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function waitFor(what, ms, probe) {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) {
-    try {
-      const v = await probe();
-      if (v !== undefined && v !== false) return v;
-    } catch (e) {
-      last = e;
-    }
-    await sleep(500);
-  }
-  throw new Error(`timed out after ${ms / 1000}s waiting for ${what}${last ? `: ${last.message ?? last}` : ""}`);
-}
-
 // This test replaces the app's settings and data folder (and, on Windows, the installed app itself): on a
 // person's own machine that would delete their real wallet folder. It runs on CI's throwaway machines only.
 if (!process.env.CI) {
@@ -120,179 +106,48 @@ if (!process.env.CI) {
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const datadir = path.join(out, "data");
-const instdir = windows ? path.join(process.env.LOCALAPPDATA, "Programs", "Lataris") : null;
-const binDir = windows ? path.join(instdir, "bin") : path.join(appBundle, "Contents", "Resources", "bin");
-const exe = (n) => (windows ? `${n}.exe` : n);
+
+// The helpers both smoke tests use (smoke-lib.mjs), bound to this run's folders.
+const {
+  pass,
+  fail,
+  failures,
+  instdir,
+  binDir,
+  exe,
+  running,
+  setBrowserPolicy,
+  clearBrowserPolicy,
+  diagnose,
+  nodeCookie,
+  walletDir,
+  cli,
+  unpackMiner,
+  chooseMiner,
+  startGuided,
+  stopGuided,
+  startWindowsApp,
+  connectMainWindow,
+  closeApp,
+} = createSmoke({ out, datadir, windows, appBundle });
 const uninstallKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lataris";
 // lataris: links: the installer registers the scheme for the user (and removes it on uninstall), the .app
 // declares it in Info.plist (tauri.conf.json, plugins.deep-link).
 const linkKey = "HKCU\\Software\\Classes\\lataris\\shell\\open\\command";
-
-/** The running processes as [pid, image name or command]. */
-function processes() {
-  if (windows) {
-    const csv = execFileSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8" });
-    return csv
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((l) => l.split('","').map((f) => f.replace(/^"|"$/g, "")))
-      .map((f) => [Number(f[1]), f[0]]);
-  }
-  return execFileSync("ps", ["-axo", "pid=,comm="], { encoding: "utf8" })
-    .split("\n")
-    .map((l) => l.trim().match(/^(\d+)\s+(.*)$/))
-    .filter(Boolean)
-    .map((m) => [Number(m[1]), path.basename(m[2])]);
-}
-const running = (name) => processes().filter(([, n]) => n.toLowerCase() === exe(name).toLowerCase());
-
-/** WebView2's machine policy for extra browser arguments: honoured by an elevated app, unlike the environment. */
-const policyKey = "HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments";
-let policySet = false;
-function setBrowserPolicy(value) {
-  const r = spawnSync("reg", ["add", policyKey, "/v", "*", "/t", "REG_SZ", "/d", value, "/f"], { encoding: "utf8" });
-  policySet = r.status === 0;
-  console.log(policySet ? `the WebView2 policy ${policyKey} is set` : `cannot set ${policyKey} (${(r.stderr || r.stdout).trim()}); the environment variable alone is left`);
-}
-function clearBrowserPolicy() {
-  if (policySet) spawnSync("reg", ["delete", policyKey, "/v", "*", "/f"], { encoding: "utf8" });
-  policySet = false;
-}
-const powershell = (command) => spawnSync("powershell", ["-NoProfile", "-Command", command], { encoding: "utf8" }).stdout?.trim() ?? "";
-const elevated = () => powershell("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)") === "True";
-
-/** The app's data folder: its log is in logs/ there. */
-const dataFolder = windows
-  ? path.join(process.env.LOCALAPPDATA, "Lataris Desktop")
-  : path.join(os.homedir(), "Library", "Application Support", "Lataris Desktop");
-
-/** The processes whose image name starts with one of `names`, each under its parent (Windows: CIM; macOS: ps). */
-function processTree(names) {
-  const rows = windows
-    ? [JSON.parse(powershell("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress") || "[]")]
-        .flat()
-        .map((r) => ({ pid: r.ProcessId, ppid: r.ParentProcessId, name: r.Name }))
-    : execFileSync("ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" })
-        .split("\n")
-        .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
-        .filter(Boolean)
-        .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), name: path.basename(m[3]) }));
-  const mine = rows.filter((r) => names.some((x) => r.name.toLowerCase().startsWith(x)));
-  const ids = new Set(mine.map((r) => r.pid));
-  const byPid = new Map(rows.map((r) => [r.pid, r]));
-  const children = (pid) => mine.filter((r) => r.ppid === pid);
-  const lines = [];
-  const walk = (r, depth) => {
-    lines.push(`${"  ".repeat(depth)}${r.name} (${r.pid})`);
-    for (const c of children(r.pid)) walk(c, depth + 1);
-  };
-  // Roots: those whose parent is not one of them; the parent's name says who started them.
-  for (const r of mine.filter((x) => !ids.has(x.ppid))) {
-    const parent = byPid.get(r.ppid);
-    lines.push(`started by ${parent ? `${parent.name} (${parent.pid})` : `a process that has ended (${r.ppid})`}:`);
-    walk(r, 1);
-  }
-  return lines.join("\n");
-}
-
-/** The windows of process `pid` (Windows), and with `close`, WM_CLOSE to the visible one with that title. */
-function appWindows(pid, close) {
-  const argv = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "windows.ps1"), "-ProcessId", String(pid)];
-  if (close) argv.push("-Close", close);
-  const r = spawnSync("powershell", argv, { encoding: "utf8" });
-  return { status: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
-}
-
-/** What a failed start needs to be read from the job's log: the app's own log, the processes, how WebView2 was started. */
-function diagnose() {
-  try {
-    console.log("---- diagnostics ----");
-    const logFile = path.join(out, "app.log");
-    if (fs.existsSync(logFile)) {
-      const text = fs.readFileSync(logFile, "utf8");
-      console.log(`app.log (${text.length} bytes):\n${text.split("\n").slice(-60).join("\n") || "(empty)"}`);
-    }
-    const names = ["lataris-desktop", "latarisd", "ltr-walletd", "msedgewebview2"];
-    const list = processes().filter(([, n]) => names.some((x) => n.toLowerCase().startsWith(x)));
-    console.log(`processes: ${list.map(([pid, n]) => `${n}(${pid})`).join(", ") || "none"}`);
-    console.log(`process tree:\n${processTree(names) || "(none of them runs)"}`);
-    const appLog = path.join(dataFolder, "logs", "lataris-desktop.log");
-    if (fs.existsSync(appLog)) {
-      const text = fs.readFileSync(appLog, "utf8");
-      console.log(`the app's own log ${appLog} (${text.length} bytes, the last 80 lines):\n${text.split("\n").slice(-80).join("\n")}`);
-    } else console.log(`the app's own log ${appLog} does not exist`);
-    if (windows) {
-      for (const [pid] of running("lataris-desktop")) console.log(`windows of lataris-desktop.exe (${pid}):\n${appWindows(pid).output || "(none)"}`);
-      console.log(`this process is elevated: ${elevated()} (the app inherits that; WebView2 then ignores WEBVIEW2_* variables)`);
-      console.log(`policy key: ${spawnSync("reg", ["query", policyKey], { encoding: "utf8" }).stdout?.trim() || "absent"}`);
-      console.log(`WebView2 browser command lines:\n${powershell("Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }") || "(no browser process)"}`);
-      console.log(`TCP ports listening in 9000-9999:\n${execFileSync("netstat", ["-ano", "-p", "TCP"], { encoding: "utf8" }).split(/\r?\n/).filter((l) => /LISTENING/.test(l) && /:9\d{3}\s/.test(l)).join("\n") || "(none)"}`);
-    }
-  } catch (e) {
-    console.log(`diagnostics failed: ${e.message ?? e}`);
-  }
-}
-
-async function rpc(port, cookie, method, params = []) {
-  const auth = Buffer.from(fs.readFileSync(cookie, "utf8").trim()).toString("base64");
-  const r = await fetch(`http://127.0.0.1:${port}/`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Basic ${auth}` },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  const body = await r.json();
-  if (body.error) throw new Error(`${method}: ${body.error.message}`);
-  return body.result;
-}
-const nodeCookie = path.join(datadir, "regtest", ".cookie");
-const walletDir = path.join(datadir, "regtest", "wallet");
-
-/** ltr-wallet-cli of the installed app, against the app's wallet service; `input` goes to its stdin. */
-function cli(cliArgs, input) {
-  const r = spawnSync(path.join(binDir, exe("ltr-wallet-cli")), cliArgs, {
-    input: input ?? "",
-    encoding: "utf8",
-    env: { ...process.env, LTR_NETWORK: "regtest", LTR_WALLETDIR: walletDir, LTR_WALLET_RPCPORT: String(WALLET_PORT) },
-  });
-  if (r.status !== 0) throw new Error(`ltr-wallet-cli ${cliArgs.join(" ")}: exit ${r.status}: ${r.stderr || r.stdout}`);
-  return r.stdout.trim();
-}
-const json = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text.replace(/^"|"$/g, "");
-  }
-};
-const addressOf = (v) => (typeof v === "string" ? v : (v.address ?? v.addr));
-
-const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 /**
  * 5b: the miner of the zip goes through the app's accept path, then mines on regtest. `pages` lists the
  * app's WebView2 pages over CDP, `address` is where the block's reward goes.
  */
 async function minerStep(pages, address) {
-  const unpack = path.join(out, "miner-zip");
-  fs.mkdirSync(unpack, { recursive: true });
-  // Windows' own tar.exe (bsdtar, which reads zip files); Git's GNU tar earlier in PATH does not, and a failing
-  // Expand-Archive in Windows PowerShell still exits 0.
-  const tar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
-  const r = spawnSync(tar, ["-xf", path.resolve(minerZip), "-C", unpack], { encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`the miner zip could not be unpacked (${tar}, exit ${r.status}): ${r.stderr || r.stdout || r.error}`);
-  const found = fs.readdirSync(unpack, { recursive: true }).filter((f) => path.basename(String(f)) === "ltr-miner.exe");
-  if (found.length !== 1) {
-    const all = fs.readdirSync(unpack, { recursive: true }).map(String).join(", ");
-    throw new Error(`the miner zip holds ${found.length} ltr-miner.exe files once unpacked (antivirus may have removed it); unpacked: ${all || "nothing"}; tar said: ${(r.stdout + r.stderr).trim() || "nothing"}`);
-  }
-  const downloaded = path.join(unpack, String(found[0]));
+  const downloaded = unpackMiner(minerZip);
   const want = sha256(downloaded);
   const installed = path.join(binDir, "ltr-miner.exe");
   if (fs.existsSync(installed)) throw new Error("ltr-miner.exe is in the installation before it was chosen");
 
   // The app's own window (the wallet's is another window, and the app's commands answer only the main one).
   const main = await waitFor("the app's main window", 60_000, () => pages().find((p) => /^https?:\/\/tauri\.localhost|^tauri:/.test(p.url())));
-  const choose = (file) => main.evaluate((f) => window.__TAURI_INTERNALS__.invoke("accept_miner", { path: f }), file);
+  const choose = (file) => chooseMiner(main, file);
 
   const wrong = await choose(path.join(binDir, "ltr-wallet-cli.exe"));
   if (wrong === "wrong_file" && !fs.existsSync(installed)) pass("a file that is not the miner is refused (wrong_file) and nothing is copied");
@@ -343,27 +198,8 @@ async function minerStep(pages, address) {
  * block to `address`. Bounded: 4 minutes.
  */
 async function guidedStep(miner, address) {
-  const input = path.join(out, "guided-input.txt");
-  // .log: the job keeps the smoke folder's logs.
-  const output = path.join(out, "guided-output.log");
-  const errors = path.join(out, "guided-errors.log");
-  const pidFile = path.join(out, "guided-pid.txt");
-  fs.writeFileSync(input, `${address}\r\n`);
   const before = await rpc(NODE_PORT, nodeCookie, "getblockcount");
-  const q = (s) => `'${s.replaceAll("'", "''")}'`;
-  // The PID through a file, and PowerShell's own output ignored: the miner inherits PowerShell's handles, so a pipe
-  // from PowerShell would stay open as long as the miner runs, and waiting for its end would wait for the miner.
-  const ps = spawnSync(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-Command",
-      `(Start-Process -FilePath ${q(miner)} -RedirectStandardInput ${q(input)} -RedirectStandardOutput ${q(output)} -RedirectStandardError ${q(errors)} -PassThru).Id | Set-Content -Path ${q(pidFile)}`,
-    ],
-    { stdio: "ignore", timeout: 60_000 },
-  );
-  const pid = fs.existsSync(pidFile) ? Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10) : 0;
-  if (!pid) throw new Error(`Start-Process did not start ltr-miner.exe (PowerShell: ${ps.status ?? ps.error?.message})`);
+  const guided = startGuided(miner, address);
   let after = before;
   try {
     after = await waitFor("a block mined by the guided start", 240_000, async () => {
@@ -373,10 +209,8 @@ async function guidedStep(miner, address) {
   } catch (e) {
     console.log(e.message);
   }
-  spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"]);
-  await sleep(1_000);
-  const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
-  const text = `${read(output)}\n${read(errors)}`;
+  await stopGuided(guided.pid);
+  const text = guided.text();
   const found = /Found the Lataris desktop app's node on the regtest network/.test(text);
   if (after > before && found && /Mining to /.test(text)) {
     pass(`opened as File Explorer opens it, ltr-miner.exe found the app's node, took the address and mined a block (height ${before} to ${after})`);
@@ -388,31 +222,6 @@ async function guidedStep(miner, address) {
 
 let app = null;
 let appPid = 0;
-
-/** Windows: start the installed app with WebView2's debugging port open; `flags` is the app.log open mode. */
-function startWindowsApp(flags) {
-  const log = fs.openSync(path.join(out, "app.log"), flags);
-  return spawn(path.join(instdir, "lataris-desktop.exe"), [], {
-    stdio: ["ignore", log, log],
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` },
-  });
-}
-
-/** Windows: connect Playwright to the app's WebView2 and return its main window's page. */
-async function connectMainWindow() {
-  const { chromium } = createRequire(path.join(repo, "apps/wallet-web/package.json"))("@playwright/test");
-  const cdp = await waitFor("WebView2's debugging port", 120_000, async () => {
-    const { base, errors } = await findCdp(CDP_PORT);
-    if (!base) throw new Error(errors.join("; "));
-    return base;
-  });
-  const browser = await chromium.connectOverCDP(cdp);
-  const main = await waitFor("the app's main window", 60_000, () =>
-    browser.contexts().flatMap((c) => c.pages()).find((p) => /^https?:\/\/tauri\.localhost|^tauri:/.test(p.url())));
-  return { browser, main };
-}
-
-const readable = (text) => text.replace(/[\u200b\s]+/g, " ").trim();
 
 /**
  * Windows, step 2: the first-run screen, twice. Leaves the app running, set up on regtest in `datadir`
@@ -465,22 +274,6 @@ async function setUpThroughTheScreen(configDir) {
   else fail(`the typed path ${datadir} was refused: ${refused}`);
   await browser.close().catch(() => {});
   return pid;
-}
-
-/** Close the app as a user does and wait for it, latarisd and ltr-walletd to be gone. */
-async function closeApp(pid) {
-  // Windows: WM_CLOSE to the app's main window, which is what the close button sends. Not `taskkill /PID`:
-  // that posts WM_CLOSE to every top-level window of the process, the hidden ones its libraries keep for
-  // their own use (the event loop's message target, the single-instance and tray windows) too, and a
-  // default close destroys those; and not with /T, which gives up on the app itself because WebView2's
-  // helpers have no window to close.
-  if (windows) {
-    const closed = appWindows(pid, "Lataris");
-    console.log(`the app's windows, and the close:\n${closed.output}`);
-    if (closed.status !== 0) throw new Error(`the app's main window could not be closed (${closed.status})`);
-  } else spawnSync("osascript", ["-e", 'tell application "Lataris" to quit'], { stdio: "inherit" });
-  const gone = () => ["lataris-desktop", "latarisd", "ltr-walletd"].every((n) => running(n).length === 0);
-  await waitFor("the app, latarisd and ltr-walletd to exit", 60_000, gone);
 }
 
 try {
@@ -626,6 +419,7 @@ try {
     else fail(`uninstall: exit ${r.status}, left behind: ${left.join(", ") || "no files"}, entry ${key.status === 0 ? "still there" : "gone"}, link handler ${link.status === 0 ? "still there" : "gone"}`);
     fs.rmSync(instdir, { recursive: true, force: true });
   }
-  console.log(`smoke.mjs: ${failures === 0 ? "all passed" : `${failures} FAILED`}; logs and screenshots in ${out}`);
-  process.exitCode = failures === 0 ? 0 : 1;
+  const failed = failures();
+  console.log(`smoke.mjs: ${failed === 0 ? "all passed" : `${failed} FAILED`}; logs and screenshots in ${out}`);
+  process.exitCode = failed === 0 ? 0 : 1;
 }

@@ -98,10 +98,43 @@ pub enum ProblemKind {
     PortInUse,
     /// A program or the web wallet was not found.
     ProgramMissing,
+    /// Windows: a program of the installed app is gone, or the system would not start it: antivirus
+    /// software removes and blocks programs it does not know. Reinstalling alone would give it the
+    /// same file again, so the screen says how to allow it.
+    Blocked,
     /// A program could not be started.
     StartFailed,
     /// A child exited on its own.
     Exited,
+}
+
+impl ProblemKind {
+    /// The kind of a program of this app that could not be started with `e`.
+    fn of_start(windows: bool, e: &std::io::Error) -> Self {
+        use std::io::ErrorKind::{NotFound, PermissionDenied};
+        if windows
+            && (minerinstall::antivirus_error(e) || matches!(e.kind(), NotFound | PermissionDenied))
+        {
+            Self::Blocked
+        } else {
+            Self::StartFailed
+        }
+    }
+
+    /// The kind of a program at `path` that ended by itself: antivirus software that takes a running
+    /// program away ends it too.
+    fn of_exit(windows: bool, path: Option<&Path>) -> Self {
+        let gone = |p: &Path| {
+            std::fs::File::open(p).is_err_and(|e| {
+                minerinstall::antivirus_error(&e) || e.kind() == std::io::ErrorKind::NotFound
+            })
+        };
+        if windows && path.is_some_and(gone) {
+            Self::Blocked
+        } else {
+            Self::Exited
+        }
+    }
 }
 
 /// A problem to show.
@@ -1063,7 +1096,7 @@ impl Worker {
         }
         let programs = match config::locate(&self.env.search, &settings) {
             Ok(p) => p,
-            Err(e) => return self.fail(ProblemKind::ProgramMissing, e, None),
+            Err(e) => return self.fail_missing(&settings, e),
         };
         if let Some(node) = &programs.node {
             let prune = self.prune_supported(node);
@@ -1116,7 +1149,7 @@ impl Worker {
             }
             Err(e) => {
                 return self.fail(
-                    ProblemKind::StartFailed,
+                    ProblemKind::of_start(cfg!(windows), &e),
                     format!("Cannot start {}: {e}", node.display()),
                     None,
                 );
@@ -1127,11 +1160,29 @@ impl Worker {
         self.publish_children();
     }
 
+    /// The programs were not all found (`why`). On Windows, one that the installer put there and is
+    /// gone was most likely taken by antivirus software.
+    fn fail_missing(&mut self, settings: &Settings, why: String) {
+        let gone = if cfg!(windows) {
+            config::missing_program(&self.env.search, settings)
+        } else {
+            None
+        };
+        match gone {
+            Some(p) => self.fail(
+                ProblemKind::Blocked,
+                format!("{} is missing", p.display()),
+                None,
+            ),
+            None => self.fail(ProblemKind::ProgramMissing, why, None),
+        }
+    }
+
     /// The offline signer: find `ltr-wallet-cli` and check the data directory; start nothing.
     fn start_cold(&mut self, settings: &Settings) {
         let cli = match config::locate_cli(&self.env.search, settings) {
             Ok(p) => p,
-            Err(e) => return self.fail(ProblemKind::ProgramMissing, e, None),
+            Err(e) => return self.fail_missing(settings, e),
         };
         if let Err(e) = config::claim_datadir(&settings.datadir) {
             return self.fail(
@@ -1201,7 +1252,7 @@ impl Worker {
                 self.publish_children();
             }
             Err(e) => self.fail(
-                ProblemKind::StartFailed,
+                ProblemKind::of_start(cfg!(windows), &e),
                 format!("Cannot start {}: {e}", programs.wallet.display()),
                 None,
             ),
@@ -1238,8 +1289,10 @@ impl Worker {
                     &self.logs,
                 );
             }
+            let program = self.programs.as_ref().and_then(|p| p.node.as_deref());
+            let kind = ProblemKind::of_exit(cfg!(windows), program);
             return self.fail(
-                ProblemKind::Exited,
+                kind,
                 format!("latarisd exited ({status}). Its last lines are below."),
                 Some(Source::Node),
             );
@@ -1253,8 +1306,10 @@ impl Worker {
             } else {
                 ""
             };
+            let program = self.programs.as_ref().map(|p| p.wallet.as_path());
+            let kind = ProblemKind::of_exit(cfg!(windows), program);
             return self.fail(
-                ProblemKind::Exited,
+                kind,
                 format!("ltr-walletd exited ({status}). Its last lines are below.{hint}"),
                 Some(Source::Wallet),
             );
@@ -2598,6 +2653,37 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         let new_node = s.node.pid.unwrap();
         assert!(sup.quit(Duration::from_secs(30)));
         assert!(!pid_alive(new_node));
+    }
+
+    #[test]
+    fn on_windows_a_program_taken_or_refused_is_blocked_by_antivirus_software() {
+        use std::io::{Error, ErrorKind};
+        for code in [225, 226, 1260] {
+            let e = Error::from_raw_os_error(code);
+            assert_eq!(ProblemKind::of_start(true, &e), ProblemKind::Blocked);
+            assert_eq!(ProblemKind::of_start(false, &e), ProblemKind::StartFailed);
+        }
+        for kind in [ErrorKind::NotFound, ErrorKind::PermissionDenied] {
+            let e = Error::from(kind);
+            assert_eq!(ProblemKind::of_start(true, &e), ProblemKind::Blocked);
+            assert_eq!(ProblemKind::of_start(false, &e), ProblemKind::StartFailed);
+        }
+        let other = Error::from(ErrorKind::OutOfMemory);
+        assert_eq!(
+            ProblemKind::of_start(true, &other),
+            ProblemKind::StartFailed
+        );
+
+        // A program that ended and is still there ended for a reason of its own.
+        let dir = TempDir::new("blocked");
+        let there = dir.path().join("latarisd.exe");
+        std::fs::write(&there, b"x").unwrap();
+        let gone = dir.path().join("ltr-walletd.exe");
+        let exit = |windows, p: &Path| ProblemKind::of_exit(windows, Some(p));
+        assert_eq!(exit(true, &there), ProblemKind::Exited);
+        assert_eq!(exit(true, &gone), ProblemKind::Blocked);
+        assert_eq!(exit(false, &gone), ProblemKind::Exited);
+        assert_eq!(ProblemKind::of_exit(true, None), ProblemKind::Exited);
     }
 
     #[test]

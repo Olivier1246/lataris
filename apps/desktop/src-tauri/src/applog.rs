@@ -160,18 +160,24 @@ fn open_append(path: &Path) -> io::Result<File> {
     o.open(path)
 }
 
+/// Create the log folder when it is not there yet (private).
+pub fn create_log_dir(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent() {
+        // The default data folder, when this is its first use: the app makes it, so it marks it as
+        // its own (the setup screen's folder check then takes it).
+        crate::config::claim_datadir(parent)?;
+    }
+    crate::config::create_datadir(dir)
+}
+
 impl RotatingLog {
     /// Open the log in `dir` (created when new, private), keeping `max_files` files of at most
     /// `max_bytes` each.
     pub fn open(dir: &Path, max_files: usize, max_bytes: u64) -> io::Result<Self> {
-        if !dir.is_dir() {
-            if let Some(parent) = dir.parent() {
-                // The default data folder, when this is its first use: the app makes it, so it
-                // marks it as its own (the setup screen's folder check then takes it).
-                crate::config::claim_datadir(parent)?;
-            }
-            crate::config::create_datadir(dir)?;
-        }
+        create_log_dir(dir)?;
         let file = open_append(&file_path(dir, 0))?;
         let size = file.metadata()?.len();
         Ok(Self {

@@ -14,6 +14,9 @@
     "link_replace_send": "Opening this payment link replaces the payment you are writing in the wallet window.",
     "link_open": "Open the link",
     "link_keep": "Keep my payment",
+    "start_failed": "Lataris could not start.",
+    "app_stopped": "Lataris stopped because of an error.",
+    "error_log": "The details are in this file: {path}",
     "decimal_mark": "."
   },
   "es": {
@@ -31,6 +34,9 @@
     "link_replace_send": "Al abrir este enlace de pago, se sustituirá el pago que estás redactando en la ventana de la cartera.",
     "link_open": "Abrir el enlace",
     "link_keep": "Conservar mi pago",
+    "start_failed": "Lataris no pudo iniciarse.",
+    "app_stopped": "Lataris se detuvo por un error.",
+    "error_log": "Los detalles están en este archivo: {path}",
     "decimal_mark": ","
   },
   "pt-BR": {
@@ -48,6 +54,9 @@
     "link_replace_send": "Ao abrir este link de pagamento, o pagamento que você está preparando na janela da carteira será substituído.",
     "link_open": "Abrir link",
     "link_keep": "Manter meu pagamento",
+    "start_failed": "O Lataris não pôde iniciar.",
+    "app_stopped": "O Lataris parou por causa de um erro.",
+    "error_log": "Os detalhes estão neste arquivo: {path}",
     "decimal_mark": ","
   },
   "fr": {
@@ -65,6 +74,9 @@
     "link_replace_send": "L’ouverture de ce lien de paiement remplacera le paiement que vous préparez dans la fenêtre du portefeuille.",
     "link_open": "Ouvrir le lien",
     "link_keep": "Garder mon paiement",
+    "start_failed": "Lataris n’a pas pu démarrer.",
+    "app_stopped": "Lataris s’est arrêté à cause d’une erreur.",
+    "error_log": "Les détails sont dans ce fichier : {path}",
     "decimal_mark": ","
   },
   "de": {
@@ -82,6 +94,9 @@
     "link_replace_send": "Wenn Sie diesen Zahlungslink öffnen, wird die Zahlung ersetzt, die Sie gerade im Wallet-Fenster erstellen.",
     "link_open": "Link öffnen",
     "link_keep": "Zahlung behalten",
+    "start_failed": "Lataris konnte nicht starten.",
+    "app_stopped": "Lataris wurde wegen eines Fehlers beendet.",
+    "error_log": "Die Einzelheiten stehen in dieser Datei: {path}",
     "decimal_mark": ","
   },
   "zh-CN": {
@@ -99,6 +114,9 @@
     "link_replace_send": "打开此付款链接会替换你正在钱包窗口中填写的付款。",
     "link_open": "打开链接",
     "link_keep": "保留我的付款",
+    "start_failed": "Lataris 无法启动。",
+    "app_stopped": "Lataris 因出错而停止。",
+    "error_log": "详细信息在此文件中：{path}",
     "decimal_mark": "."
   },
   "ja": {
@@ -116,6 +134,9 @@
     "link_replace_send": "この支払いリンクを開くと、ウォレットウィンドウで作成中の支払いが置き換えられます。",
     "link_open": "リンクを開く",
     "link_keep": "支払いを保持",
+    "start_failed": "Lataris を起動できませんでした。",
+    "app_stopped": "エラーのため Lataris が停止しました。",
+    "error_log": "詳細はこのファイルにあります：{path}",
     "decimal_mark": "."
   },
   "it": {
@@ -133,6 +154,9 @@
     "link_replace_send": "Aprendo questo link di pagamento, sostituirai il pagamento che stai preparando nella finestra del wallet.",
     "link_open": "Apri il link",
     "link_keep": "Mantieni il pagamento",
+    "start_failed": "Lataris non è riuscito ad avviarsi.",
+    "app_stopped": "Lataris si è arrestato a causa di un errore.",
+    "error_log": "I dettagli sono in questo file: {path}",
     "decimal_mark": ","
   },
   "tr": {
@@ -150,6 +174,9 @@
     "link_replace_send": "Bu ödeme bağlantısını açarsanız cüzdan penceresinde hazırladığınız ödeme değiştirilir.",
     "link_open": "Bağlantıyı aç",
     "link_keep": "Ödememi koru",
+    "start_failed": "Lataris başlatılamadı.",
+    "app_stopped": "Bir hata nedeniyle Lataris durdu.",
+    "error_log": "Ayrıntılar bu dosyada: {path}",
     "decimal_mark": ","
   },
   "ko": {
@@ -167,6 +194,9 @@
     "link_replace_send": "이 결제 링크를 열면 지갑 창에서 작성 중인 결제가 대체됩니다.",
     "link_open": "링크 열기",
     "link_keep": "결제 유지",
+    "start_failed": "Lataris 앱을 시작할 수 없어요.",
+    "app_stopped": "오류 때문에 Lataris 앱이 중지됐어요.",
+    "error_log": "자세한 내용은 이 파일에 있어요: {path}",
     "decimal_mark": "."
   },
   "ru": {
@@ -184,6 +214,9 @@
     "link_replace_send": "При открытии этой платежной ссылки платеж, который вы оформляете в окне кошелька, будет заменен.",
     "link_open": "Открыть ссылку",
     "link_keep": "Сохранить платеж",
+    "start_failed": "Не удалось запустить Lataris.",
+    "app_stopped": "Работа Lataris прервана из-за ошибки.",
+    "error_log": "Подробности в этом файле: {path}",
     "decimal_mark": ","
   },
   "ar": {
@@ -201,6 +234,9 @@
     "link_replace_send": "سيؤدي فتح رابط الدفع هذا إلى استبدال الدفعة التي تعدّها في نافذة المحفظة.",
     "link_open": "فتح الرابط",
     "link_keep": "الاحتفاظ بدفعتي",
+    "start_failed": "تعذّر تشغيل Lataris.",
+    "app_stopped": "توقف Lataris بسبب خطأ.",
+    "error_log": "التفاصيل في هذا الملف: {path}",
     "decimal_mark": "."
   },
   "sq": {
@@ -218,6 +254,9 @@
     "link_replace_send": "Hapja e kësaj lidhjeje pagese do të zëvendësojë pagesën që po përgatitni në dritaren e portofolit.",
     "link_open": "Hap lidhjen",
     "link_keep": "Mbaj pagesën time",
+    "start_failed": "Lataris nuk mundi të nisej.",
+    "app_stopped": "Lataris u ndal për shkak të një gabimi.",
+    "error_log": "Hollësitë janë në këtë skedar: {path}",
     "decimal_mark": ","
   }
 }

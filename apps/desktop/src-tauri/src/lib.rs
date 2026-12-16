@@ -33,6 +33,7 @@ pub mod ports;
 pub mod prefs;
 pub mod process;
 pub mod rpc;
+pub mod startup;
 pub mod supervisor;
 #[cfg(test)]
 mod testutil;
@@ -1220,11 +1221,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     spawn_update_scheduler(handle);
+    startup::started();
     Ok(())
 }
 
 /// Run the app.
 pub fn run() {
+    startup::install_hook();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // A second start hands its payment link, if it has one, to this app, and brings it
@@ -1290,13 +1293,7 @@ pub fn run() {
         .setup(setup);
     let app = match builder.build(tauri::generate_context!()) {
         Ok(a) => a,
-        Err(e) => {
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!("lataris-desktop: cannot start: {e}");
-            }
-            std::process::exit(1);
-        }
+        Err(e) => startup::failed(&e.to_string()),
     };
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, .. } => {

@@ -842,6 +842,7 @@ describe("the texts the app shows for the system", () => {
       "tray_tooltip",
       "tray_wallet",
       "wallet_window",
+      "webview_stuck",
     ]);
   });
 });

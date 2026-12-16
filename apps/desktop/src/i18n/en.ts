@@ -330,6 +330,7 @@ export const en = {
   "native.link_keep": "Keep my payment",
   "native.start_failed": "Lataris could not start.",
   "native.app_stopped": "Lataris stopped because of an error.",
+  "native.webview_stuck": "WebView2, which draws the app’s window, does not answer. Restart the computer and try again.",
   "native.error_log": "The details are in this file: {path}",
   "panels.help": "Help",
   "panels.help_menu": "Help menu",

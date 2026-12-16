@@ -328,6 +328,7 @@ export const sq: Readonly<Record<string, string>> = {
   "native.link_keep": "Mbaj pagesën time",
   "native.start_failed": "Lataris nuk mundi të nisej.",
   "native.app_stopped": "Lataris u ndal për shkak të një gabimi.",
+  "native.webview_stuck": "WebView2, që vizaton dritaren e aplikacionit, nuk përgjigjet. Rinisni kompjuterin dhe provoni përsëri.",
   "native.error_log": "Hollësitë janë në këtë skedar: {path}",
   "panels.help": "Ndihmë",
   "panels.help_menu": "Menyja e ndihmës",

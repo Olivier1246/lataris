@@ -321,6 +321,7 @@ export const ko: Readonly<Record<string, string>> = {
   "native.link_keep": "결제 유지",
   "native.start_failed": "Lataris 앱을 시작할 수 없어요.",
   "native.app_stopped": "오류 때문에 Lataris 앱이 중지됐어요.",
+  "native.webview_stuck": "앱 창을 표시하는 WebView2 구성 요소가 응답하지 않아요. 컴퓨터를 다시 시작한 다음 다시 시도하세요.",
   "native.error_log": "자세한 내용은 이 파일에 있어요: {path}",
   "panels.help": "도움말",
   "panels.help_menu": "도움말 메뉴",

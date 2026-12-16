@@ -395,7 +395,8 @@ repository's `apps/wallet-web/dist`.
 it without a word. The reason is now written to `lataris-desktop-startup.log` in the log folder (on Windows
 `%LOCALAPPDATA%\Lataris Desktop\logs`), with the time, the version and the system, and Windows shows it in a message
 box, in the display language of Windows when the app has it (`startup.rs`). A panic of the app's main thread later on
-is reported the same way. When the `WebView2` runtime is missing, Tauri's own box says so and links to Microsoft's
+is reported the same way. A `WebView2` that cannot use its folder never answers and gives no error: after 60 s
+without a window the box says so, and the app ends when it is closed. When the `WebView2` runtime is missing, Tauri's own box says so and links to Microsoft's
 download; the log has an entry too.
 
 **Antivirus software.** The node holds the RandomX code that checks proof of work, the same code miners use, and

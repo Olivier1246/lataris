@@ -321,6 +321,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "native.link_keep": "保留我的付款",
   "native.start_failed": "Lataris 无法启动。",
   "native.app_stopped": "Lataris 因出错而停止。",
+  "native.webview_stuck": "负责显示应用窗口的 WebView2 没有响应。请重启电脑后再试。",
   "native.error_log": "详细信息在此文件中：{path}",
   "panels.help": "帮助",
   "panels.help_menu": "帮助菜单",

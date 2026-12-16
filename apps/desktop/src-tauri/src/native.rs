@@ -56,6 +56,8 @@ pub struct NativeText {
     pub start_failed: String,
     /// The error box: the running app stopped on an error.
     pub app_stopped: String,
+    /// The error box: the window was not created (Windows).
+    pub webview_stuck: String,
     /// The error box: where the details are. Holds `{path}`.
     pub error_log: String,
     /// The decimal mark of the language, for the amount in a notification.
@@ -90,6 +92,8 @@ impl Default for NativeText {
             link_keep: "Keep my payment".to_owned(),
             start_failed: "Lataris could not start.".to_owned(),
             app_stopped: "Lataris stopped because of an error.".to_owned(),
+            webview_stuck:
+                "WebView2, which draws the app’s window, does not answer. Restart the computer and try again.".to_owned(),
             error_log: "The details are in this file: {path}".to_owned(),
             decimal_mark: default_mark(),
         }
@@ -189,6 +193,7 @@ impl NativeText {
             ("link_keep", &self.link_keep, None),
             ("start_failed", &self.start_failed, None),
             ("app_stopped", &self.app_stopped, None),
+            ("webview_stuck", &self.webview_stuck, None),
             ("error_log", &self.error_log, Some("{path}")),
         ];
         if self.decimal_mark != "." && self.decimal_mark != "," {

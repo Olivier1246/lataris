@@ -457,6 +457,14 @@ impl Supervisor {
                 log_tail: Vec::new(),
             });
         }
+        if let Some(chosen) = &settings {
+            // Set up already: never "choose a network" while the first start is still to come, or the
+            // window would open on the first-run screen for a moment.
+            let mut s = lock(&status);
+            s.phase = Phase::Starting;
+            "Starting".clone_into(&mut s.step);
+            s.settings = Some(chosen.without_secrets());
+        }
         let miner_guard = env.miner_guard.clone();
         let mut worker = Worker {
             env,
@@ -2573,6 +2581,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     static HAPPY_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static EXIT_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static RESTART_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static START_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
     static BUSY_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
 
     #[test]
@@ -2688,6 +2697,35 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         assert_eq!(exit(true, &gone), ProblemKind::Blocked);
         assert_eq!(exit(false, &gone), ProblemKind::Exited);
         assert_eq!(ProblemKind::of_exit(true, None), ProblemKind::Exited);
+    }
+
+    #[test]
+    fn an_app_that_is_set_up_never_shows_the_first_run_screen_at_its_start() {
+        let f = fixture("no-first-run", |_| *START_PORTS);
+        let held = std::net::TcpListener::bind(("127.0.0.1", START_PORTS.wallet));
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        // The first answer the window can get, whatever the supervisor's thread has done by then.
+        let first = sup.status();
+        assert_ne!(first.phase, Phase::Setup);
+        assert_eq!(first.settings.unwrap().network, f.settings.network);
+        assert!(sup.quit(Duration::from_secs(10)));
+        drop(held);
+
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            None,
+            None,
+            &f.settings,
+        );
+        assert_eq!(sup.status().phase, Phase::Setup);
+        assert!(sup.quit(Duration::from_secs(10)));
     }
 
     #[test]

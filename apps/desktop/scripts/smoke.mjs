@@ -43,8 +43,8 @@
 //    until the node has one more block; the window does not just close.
 // 6b. Windows: latarisd.exe taken away, as antivirus software does: the app opens, says the program is blocked and
 //    names the file; with the file back, Restart starts the node.
-// 6c. Windows: the app cannot create its window (WebView2 is given a file where it needs a folder): a message box
-//    titled Lataris appears and the reason is in lataris-desktop-startup.log; the app ends when the box is closed.
+// 6c. Windows: WebView2 is given a file where it needs a folder, and never answers: after a minute a message box
+//    titled Lataris says so and the reason is in lataris-desktop-startup.log; the app ends when the box is closed.
 // 7. Windows: the uninstaller runs silently and leaves neither the files, the uninstall entry nor the lataris:
 //    link handler.
 //
@@ -258,11 +258,11 @@ async function noWindowStep() {
   child.on("exit", (code) => (ended = code ?? "a signal"));
   const ps1 = (...a) => spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(here, "windows.ps1"), "-ProcessId", String(child.pid), ...a], { encoding: "utf8" }).stdout;
   // #32770 is the window class of the system's dialogs.
-  const box = await waitFor("the message box", 60_000, () => ps1().split(/\r?\n/).find((l) => /#32770 visible 'Lataris'/.test(l)) ?? false);
+  const box = await waitFor("the message box", 120_000, () => ps1().split(/\r?\n/).find((l) => /#32770 visible 'Lataris'/.test(l)) ?? false);
   const entry = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim() : "";
   if (/could not start: \S/.test(entry)) pass(`without a window the app says why (${box}): ${entry}`);
   else fail(`the app shows a message box but ${log} says "${entry}"`);
-  ps1("-Close", "Lataris");
+  ps1("-Close", "Lataris", "-Class", "#32770");
   await waitFor("the app to end once the box is closed", 30_000, () => ended !== null);
   pass(`the app ended once the box was closed (${ended})`);
 }

@@ -321,6 +321,7 @@ export const ja: Readonly<Record<string, string>> = {
   "native.link_keep": "支払いを保持",
   "native.start_failed": "Lataris を起動できませんでした。",
   "native.app_stopped": "エラーのため Lataris が停止しました。",
+  "native.webview_stuck": "アプリのウィンドウを表示する WebView2 が応答しません。コンピューターを再起動して、もう一度お試しください。",
   "native.error_log": "詳細はこのファイルにあります：{path}",
   "panels.help": "ヘルプ",
   "panels.help_menu": "ヘルプメニュー",

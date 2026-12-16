@@ -219,6 +219,7 @@ export interface NativeText {
   link_keep: string;
   start_failed: string;
   app_stopped: string;
+  webview_stuck: string;
   error_log: string;
 }
 

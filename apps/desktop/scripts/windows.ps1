@@ -1,13 +1,15 @@
 # The top-level windows of one process, for smoke.mjs: what a user closes when they click the app's close button.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File windows.ps1 -ProcessId <pid> [-Close <title>]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File windows.ps1 -ProcessId <pid> [-Close <title> [-Class <class>]]
 #
 # Prints one line per window (handle, class, visible or hidden, title). With -Close, the visible window
 # titled exactly <title> then gets WM_CLOSE, as the close button's click sends it (taskkill sends it to every
-# window of the process, the hidden ones the app's libraries keep for their own use included).
+# window of the process, the hidden ones the app's libraries keep for their own use included). -Class picks one
+# by its window class among those with the title (#32770: a message box).
 param(
   [Parameter(Mandatory = $true)][uint32]$ProcessId,
-  [string]$Close = ""
+  [string]$Close = "",
+  [string]$Class = ""
 )
 
 Add-Type @"
@@ -62,7 +64,7 @@ foreach ($w in $windows) {
   Write-Output ("window 0x{0:X} {1} {2} '{3}'" -f $w.Handle.ToInt64(), $w.Class, $state, $w.Title)
 }
 if ($Close -ne "") {
-  $main = $windows | Where-Object { $_.Visible -and $_.Title -ceq $Close } | Select-Object -First 1
+  $main = $windows | Where-Object { $_.Visible -and $_.Title -ceq $Close -and ($Class -eq "" -or $_.Class -ceq $Class) } | Select-Object -First 1
   if ($null -eq $main) {
     Write-Output ("no visible window titled '{0}'" -f $Close)
     exit 3

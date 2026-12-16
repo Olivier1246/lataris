@@ -1008,6 +1008,7 @@ export function nativeText(): NativeText {
     link_keep: t("native.link_keep"),
     start_failed: t("native.start_failed"),
     app_stopped: t("native.app_stopped"),
+    webview_stuck: t("native.webview_stuck"),
     error_log: t("native.error_log", { path: "{path}" }),
   };
 }

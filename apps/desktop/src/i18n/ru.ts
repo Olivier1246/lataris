@@ -342,6 +342,7 @@ export const ru: Readonly<Record<string, string>> = {
   "native.link_keep": "Сохранить платеж",
   "native.start_failed": "Не удалось запустить Lataris.",
   "native.app_stopped": "Работа Lataris прервана из-за ошибки.",
+  "native.webview_stuck": "WebView2, который отображает окно приложения, не отвечает. Перезагрузите компьютер и попробуйте снова.",
   "native.error_log": "Подробности в этом файле: {path}",
   "panels.help": "Справка",
   "panels.help_menu": "Меню справки",

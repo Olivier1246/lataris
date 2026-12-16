@@ -356,6 +356,7 @@ export const ar: Readonly<Record<string, string>> = {
   "native.link_keep": "الاحتفاظ بدفعتي",
   "native.start_failed": "تعذّر تشغيل Lataris.",
   "native.app_stopped": "توقف Lataris بسبب خطأ.",
+  "native.webview_stuck": "لا يستجيب WebView2 الذي يعرض نافذة التطبيق. أعد تشغيل الكمبيوتر وحاول مرة أخرى.",
   "native.error_log": "التفاصيل في هذا الملف: {path}",
   "panels.help": "المساعدة",
   "panels.help_menu": "قائمة المساعدة",

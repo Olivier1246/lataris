@@ -16,6 +16,7 @@
     "link_keep": "Keep my payment",
     "start_failed": "Lataris could not start.",
     "app_stopped": "Lataris stopped because of an error.",
+    "webview_stuck": "WebView2, which draws the app’s window, does not answer. Restart the computer and try again.",
     "error_log": "The details are in this file: {path}",
     "decimal_mark": "."
   },
@@ -36,6 +37,7 @@
     "link_keep": "Conservar mi pago",
     "start_failed": "Lataris no pudo iniciarse.",
     "app_stopped": "Lataris se detuvo por un error.",
+    "webview_stuck": "WebView2, que dibuja la ventana de la aplicación, no responde. Reinicia el equipo e inténtalo de nuevo.",
     "error_log": "Los detalles están en este archivo: {path}",
     "decimal_mark": ","
   },
@@ -56,6 +58,7 @@
     "link_keep": "Manter meu pagamento",
     "start_failed": "O Lataris não pôde iniciar.",
     "app_stopped": "O Lataris parou por causa de um erro.",
+    "webview_stuck": "O WebView2, que desenha a janela do aplicativo, não responde. Reinicie o computador e tente de novo.",
     "error_log": "Os detalhes estão neste arquivo: {path}",
     "decimal_mark": ","
   },
@@ -76,6 +79,7 @@
     "link_keep": "Garder mon paiement",
     "start_failed": "Lataris n’a pas pu démarrer.",
     "app_stopped": "Lataris s’est arrêté à cause d’une erreur.",
+    "webview_stuck": "WebView2, qui affiche la fenêtre de l’application, ne répond pas. Redémarrez l’ordinateur et réessayez.",
     "error_log": "Les détails sont dans ce fichier : {path}",
     "decimal_mark": ","
   },
@@ -96,6 +100,7 @@
     "link_keep": "Zahlung behalten",
     "start_failed": "Lataris konnte nicht starten.",
     "app_stopped": "Lataris wurde wegen eines Fehlers beendet.",
+    "webview_stuck": "WebView2, das das Fenster der App zeichnet, antwortet nicht. Starten Sie den Computer neu und versuchen Sie es erneut.",
     "error_log": "Die Einzelheiten stehen in dieser Datei: {path}",
     "decimal_mark": ","
   },
@@ -116,6 +121,7 @@
     "link_keep": "保留我的付款",
     "start_failed": "Lataris 无法启动。",
     "app_stopped": "Lataris 因出错而停止。",
+    "webview_stuck": "负责显示应用窗口的 WebView2 没有响应。请重启电脑后再试。",
     "error_log": "详细信息在此文件中：{path}",
     "decimal_mark": "."
   },
@@ -136,6 +142,7 @@
     "link_keep": "支払いを保持",
     "start_failed": "Lataris を起動できませんでした。",
     "app_stopped": "エラーのため Lataris が停止しました。",
+    "webview_stuck": "アプリのウィンドウを表示する WebView2 が応答しません。コンピューターを再起動して、もう一度お試しください。",
     "error_log": "詳細はこのファイルにあります：{path}",
     "decimal_mark": "."
   },
@@ -156,6 +163,7 @@
     "link_keep": "Mantieni il pagamento",
     "start_failed": "Lataris non è riuscito ad avviarsi.",
     "app_stopped": "Lataris si è arrestato a causa di un errore.",
+    "webview_stuck": "WebView2, che disegna la finestra dell’app, non risponde. Riavvia il computer e riprova.",
     "error_log": "I dettagli sono in questo file: {path}",
     "decimal_mark": ","
   },
@@ -176,6 +184,7 @@
     "link_keep": "Ödememi koru",
     "start_failed": "Lataris başlatılamadı.",
     "app_stopped": "Bir hata nedeniyle Lataris durdu.",
+    "webview_stuck": "Uygulamanın penceresini çizen WebView2 yanıt vermiyor. Bilgisayarı yeniden başlatıp tekrar deneyin.",
     "error_log": "Ayrıntılar bu dosyada: {path}",
     "decimal_mark": ","
   },
@@ -196,6 +205,7 @@
     "link_keep": "결제 유지",
     "start_failed": "Lataris 앱을 시작할 수 없어요.",
     "app_stopped": "오류 때문에 Lataris 앱이 중지됐어요.",
+    "webview_stuck": "앱 창을 표시하는 WebView2 구성 요소가 응답하지 않아요. 컴퓨터를 다시 시작한 다음 다시 시도하세요.",
     "error_log": "자세한 내용은 이 파일에 있어요: {path}",
     "decimal_mark": "."
   },
@@ -216,6 +226,7 @@
     "link_keep": "Сохранить платеж",
     "start_failed": "Не удалось запустить Lataris.",
     "app_stopped": "Работа Lataris прервана из-за ошибки.",
+    "webview_stuck": "WebView2, который отображает окно приложения, не отвечает. Перезагрузите компьютер и попробуйте снова.",
     "error_log": "Подробности в этом файле: {path}",
     "decimal_mark": ","
   },
@@ -236,6 +247,7 @@
     "link_keep": "الاحتفاظ بدفعتي",
     "start_failed": "تعذّر تشغيل Lataris.",
     "app_stopped": "توقف Lataris بسبب خطأ.",
+    "webview_stuck": "لا يستجيب WebView2 الذي يعرض نافذة التطبيق. أعد تشغيل الكمبيوتر وحاول مرة أخرى.",
     "error_log": "التفاصيل في هذا الملف: {path}",
     "decimal_mark": "."
   },
@@ -256,6 +268,7 @@
     "link_keep": "Mbaj pagesën time",
     "start_failed": "Lataris nuk mundi të nisej.",
     "app_stopped": "Lataris u ndal për shkak të një gabimi.",
+    "webview_stuck": "WebView2, që vizaton dritaren e aplikacionit, nuk përgjigjet. Rinisni kompjuterin dhe provoni përsëri.",
     "error_log": "Hollësitë janë në këtë skedar: {path}",
     "decimal_mark": ","
   }

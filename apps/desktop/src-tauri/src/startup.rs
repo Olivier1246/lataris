@@ -5,15 +5,16 @@
 //! `lataris-desktop-startup.log` in the app's log folder and, on Windows, shown in the system's message
 //! box. Elsewhere a program started from a terminal says it there, and the log has it too.
 //!
-//! Two ways lead here: Tauri returning an error ([`failed`]), and a panic ([`install_hook`]), which is
-//! what Tauri makes of an error in the app's set-up, the window's creation included.
+//! Three ways lead here: Tauri returning an error ([`failed`]); a panic ([`install_hook`]), which is
+//! what Tauri makes of an error in the app's set-up, the window's creation included; and no answer at
+//! all ([`watch`]): a `WebView2` that cannot use its folder neither creates the window nor fails.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::applog;
 use crate::native::NativeText;
@@ -43,6 +44,38 @@ pub fn install_hook() {
     }));
 }
 
+/// How long the set-up, the window's creation included, may take before the person is told. A cold
+/// start on a slow disk takes many seconds; a `WebView2` that hangs never ends.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Watch the set-up from a thread of its own: when it is not done in time, say so, and once the box is
+/// closed end the app, unless the set-up has finished after all. Nothing else runs yet: the node and
+/// the wallet service start after the window.
+pub fn watch() {
+    let _ = std::thread::Builder::new()
+        .name("startup-watch".to_owned())
+        .spawn(|| {
+            std::thread::sleep(PATIENCE);
+            if STARTED.load(Ordering::SeqCst) {
+                return;
+            }
+            let file = write_log(
+                false,
+                "the window was not created in 60 s: WebView2 does not answer",
+            );
+            let text = NativeText::for_system();
+            show_box(&box_text(
+                &text,
+                false,
+                &text.webview_stuck,
+                file.as_deref(),
+            ));
+            if !STARTED.load(Ordering::SeqCst) && cfg!(windows) {
+                std::process::exit(1);
+            }
+        });
+}
+
 /// The app cannot start: say why and end.
 pub fn failed(why: &str) -> ! {
     #[allow(clippy::print_stderr, reason = "a program started from a terminal")]
@@ -69,9 +102,7 @@ fn setup_error(text: &str) -> &str {
 
 fn report(why: &str, show: bool) {
     let started = STARTED.load(Ordering::SeqCst);
-    let file = log_dirs()
-        .iter()
-        .find_map(|dir| write_entry(dir, started, why).ok());
+    let file = write_log(started, why);
     if show && !told_by_tauri() {
         show_box(&box_text(
             &NativeText::for_system(),
@@ -80,6 +111,13 @@ fn report(why: &str, show: bool) {
             file.as_deref(),
         ));
     }
+}
+
+/// Write the entry where it can be written; the file's path.
+fn write_log(started: bool, why: &str) -> Option<PathBuf> {
+    log_dirs()
+        .iter()
+        .find_map(|dir| write_entry(dir, started, why).ok())
 }
 
 /// Where the entry goes: the app's log folder, else the system's folder for temporary files.

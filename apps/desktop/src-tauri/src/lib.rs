@@ -1228,6 +1228,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 /// Run the app.
 pub fn run() {
     startup::install_hook();
+    startup::watch();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // A second start hands its payment link, if it has one, to this app, and brings it
@@ -1275,7 +1276,10 @@ pub fn run() {
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
                 let app = window.app_handle();
-                let state = app.state::<AppState>();
+                // Not there before the set-up is done: the window just closes.
+                let Some(state) = app.try_state::<AppState>() else {
+                    return;
+                };
                 if !state.done.load(Ordering::SeqCst) {
                     let keep = lock(&state.prefs).keep_running;
                     api.prevent_close();

@@ -328,6 +328,7 @@ export const de: Readonly<Record<string, string>> = {
   "native.link_keep": "Zahlung behalten",
   "native.start_failed": "Lataris konnte nicht starten.",
   "native.app_stopped": "Lataris wurde wegen eines Fehlers beendet.",
+  "native.webview_stuck": "WebView2, das das Fenster der App zeichnet, antwortet nicht. Starten Sie den Computer neu und versuchen Sie es erneut.",
   "native.error_log": "Die Einzelheiten stehen in dieser Datei: {path}",
   "panels.help": "Hilfe",
   "panels.help_menu": "Hilfemenü",

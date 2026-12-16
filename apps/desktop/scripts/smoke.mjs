@@ -344,18 +344,26 @@ async function minerStep(pages, address) {
  */
 async function guidedStep(miner, address) {
   const input = path.join(out, "guided-input.txt");
-  const output = path.join(out, "guided-output.txt");
-  const errors = path.join(out, "guided-errors.txt");
+  // .log: the job keeps the smoke folder's logs.
+  const output = path.join(out, "guided-output.log");
+  const errors = path.join(out, "guided-errors.log");
+  const pidFile = path.join(out, "guided-pid.txt");
   fs.writeFileSync(input, `${address}\r\n`);
   const before = await rpc(NODE_PORT, nodeCookie, "getblockcount");
   const q = (s) => `'${s.replaceAll("'", "''")}'`;
+  // The PID through a file, and PowerShell's own output ignored: the miner inherits PowerShell's handles, so a pipe
+  // from PowerShell would stay open as long as the miner runs, and waiting for its end would wait for the miner.
   const ps = spawnSync(
     "powershell.exe",
-    ["-NoProfile", "-Command", `(Start-Process -FilePath ${q(miner)} -RedirectStandardInput ${q(input)} -RedirectStandardOutput ${q(output)} -RedirectStandardError ${q(errors)} -PassThru).Id`],
-    { encoding: "utf8" },
+    [
+      "-NoProfile",
+      "-Command",
+      `(Start-Process -FilePath ${q(miner)} -RedirectStandardInput ${q(input)} -RedirectStandardOutput ${q(output)} -RedirectStandardError ${q(errors)} -PassThru).Id | Set-Content -Path ${q(pidFile)}`,
+    ],
+    { stdio: "ignore", timeout: 60_000 },
   );
-  const pid = Number.parseInt(ps.stdout.trim(), 10);
-  if (!pid) throw new Error(`Start-Process did not start ltr-miner.exe: ${ps.stderr || ps.stdout}`);
+  const pid = fs.existsSync(pidFile) ? Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10) : 0;
+  if (!pid) throw new Error(`Start-Process did not start ltr-miner.exe (PowerShell: ${ps.status ?? ps.error?.message})`);
   let after = before;
   try {
     after = await waitFor("a block mined by the guided start", 240_000, async () => {

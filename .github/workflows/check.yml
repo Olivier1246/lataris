@@ -786,26 +786,28 @@ jobs:
           $icacls = "$env:SystemRoot\System32\icacls.exe"
           $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
           $allowed = @($me, "S-1-5-18", "S-1-5-32-544")
-          $S = [Security.Principal.SecurityIdentifier]
+          $sidType = [Security.Principal.SecurityIdentifier]  # PowerShell does not tell $S from $s
           function Install($dir, $more) {
             $p = Start-Process -FilePath $setup.FullName -ArgumentList (@("/S") + $more + @("/D=$dir")) -Wait -PassThru
             $p.ExitCode
           }
           function State($dir) {
-            (Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object { $_.FullName + " " + (Get-Acl -LiteralPath $_.FullName).Sddl + " " + $(if ($_.PSIsContainer) { "" } else { (Get-FileHash -LiteralPath $_.FullName).Hash }) }) -join "`n"
-            (Get-Acl -LiteralPath $dir).Sddl
+            # One string: -ne between two arrays filters, it does not compare.
+            $lines = @((Get-Acl -LiteralPath $dir).Sddl)
+            $lines += @(Get-ChildItem -LiteralPath $dir -Recurse -Force | Sort-Object FullName | ForEach-Object { $_.FullName + " " + (Get-Acl -LiteralPath $_.FullName).Sddl + " " + $(if ($_.PSIsContainer) { "" } else { (Get-FileHash -LiteralPath $_.FullName).Hash }) })
+            $lines -join "`n"
           }
           function Check($path, $protected) {
             & $icacls $path
             $acl = Get-Acl -LiteralPath $path
             if ($protected -and -not $acl.AreAccessRulesProtected) { throw "$path still inherits from the folder above" }
-            $owner = $acl.GetOwner($S).Value
+            $owner = $acl.GetOwner($sidType).Value
             if ($allowed -notcontains $owner) { throw "$path belongs to $owner" }
-            foreach ($r in $acl.GetAccessRules($true, $true, $S)) {
+            foreach ($r in $acl.GetAccessRules($true, $true, $sidType)) {
               if ($r.AccessControlType -eq "Allow" -and $allowed -notcontains $r.IdentityReference.Value) { throw "$path lets $($r.IdentityReference.Value) in ($($r.FileSystemRights))" }
             }
             foreach ($s in $allowed) {
-              if (-not ($acl.GetAccessRules($true, $true, $S) | Where-Object { $_.IdentityReference.Value -eq $s -and $_.AccessControlType -eq "Allow" -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl })) { throw "$path gives $s no full control" }
+              if (-not ($acl.GetAccessRules($true, $true, $sidType) | Where-Object { $_.IdentityReference.Value -eq $s -and $_.AccessControlType -eq "Allow" -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl })) { throw "$path gives $s no full control" }
             }
           }
           # Refused, and left as it was: a folder another account prepared (Authenticated Users may change it, a DLL
@@ -829,7 +831,8 @@ jobs:
               $before = State $dir
               $code = Install $dir $more
               if ($code -eq 0) { throw "the installer took $dir" }
-              if ((State $dir) -ne $before) { throw "the installer changed $dir although it refused it" }
+              $after = State $dir
+              if ($after -ne $before) { throw "the installer changed $dir although it refused it:`n$before`n-- after`n$after" }
               "refused, unchanged: $dir (exit $code)"
             }
             foreach ($dir in @($planted, $own, $empty)) {

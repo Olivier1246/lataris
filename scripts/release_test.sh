@@ -285,7 +285,10 @@ grep -q "patch: 4" "$tmp/x5/RELEASE.txt" && ok "--previous counts on from the pu
 # ---- latest.json's date and the desktop installers' commit (U-1) ----------------------------------------------
 # The desktop app announces a later date of its own version as a corrected build: latest.json's date must be the
 # UTC day of the commit every desktop installer of the directory is built from (RELEASE.txt's desktop).
-older="$(TZ=UTC0 git -C "$ROOT" log --format='%H %cd' --date=format-local:%Y-%m-%d | awk -v d="$head_day" '$2 != d && !f { print $1; f = 1 }')"
+# An older commit of the same tree, made here: a shallow clone (CI's) holds no other day's. Nothing refers to it.
+older_time="$(($(git -C "$ROOT" log -1 --format=%ct) - 3 * 86400)) +0000"
+older="$(GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_AUTHOR_DATE="$older_time" GIT_COMMITTER_NAME=test \
+  GIT_COMMITTER_EMAIL=test@example.invalid GIT_COMMITTER_DATE="$older_time" git -C "$ROOT" commit-tree 'HEAD^{tree}' -m older)"
 older_day="$(TZ=UTC0 git -C "$ROOT" log -1 --format=%cd --date=format-local:%Y-%m-%d "$older")"
 android_release "$tmp/y1"
 grep -q "^desktop: $(git -C "$ROOT" rev-parse HEAD)$" "$tmp/y1/RELEASE.txt" && grep -q "^desktop-date: $head_day$" "$tmp/y1/RELEASE.txt" &&

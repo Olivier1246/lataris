@@ -404,7 +404,13 @@ fn parallel_wallet_requests_read_only_what_the_budget_pays_for_and_it_stays_exac
             let txid = s.coinbase(h).to_string();
             std::thread::spawn(move || {
                 start.wait();
-                post(&url, &json!({ "txids": [txid] }))
+                // A refused request's connection may be closed before its body is read; Windows then
+                // tells the client of an aborted connection, not of the 429. Refused either way: that
+                // nothing paid for is lost is checked below (every read was sent).
+                match agent().post(&url).send_json(json!({ "txids": [txid] })) {
+                    Err(ureq::Error::Io(_)) => (429, None, Value::Null),
+                    r => finish(r),
+                }
             })
         })
         .collect();

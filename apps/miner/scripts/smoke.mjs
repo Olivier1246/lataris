@@ -881,7 +881,10 @@ async function main() {
   const stopped = await untilStatus("the app to stop", (s) => s.phase === "stopped", 60_000);
   await until("the service to end", () => !serviceRuns(), { timeout: 30_000, every: 1000 });
   check("Stop mining ends the miner and the service, and keeps it off", stopped.phase === "stopped" && stopped.settings.mining_on === false);
-  check("no wake lock is left", !wakeLocked());
+  // The service's last step, after Android has let the service go: the core's threads end, then the lock is released.
+  const released = Date.now();
+  const none = await until("the wake lock to be released", () => !wakeLocked(), { timeout: 15_000, every: 500 }).catch(() => false);
+  check("no wake lock is left", none === true, `${none ? "released" : "still held"} after ${Date.now() - released} ms ${(tryShell("dumpsys power") ?? "").split("\n").filter((l) => /LatarisMiner/.test(l)).join(" | ").slice(0, 400)}`);
 
   // ------------------------------------------------------------------ in the background, until Stop
   await click(/Start mining/i);

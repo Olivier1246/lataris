@@ -14,8 +14,10 @@
 //   the test allows it, and the page does not call them off; the service waits for the charger and holds no wake lock)
 //   -> Stop -> plugged in -> Start mining (an earlier pause must not stick) -> the foreground service runs (foreground,
 //   with a wake lock and its notification) -> the app mines until the node has accepted blocks that pay the address ->
-//   unplugged: it waits (mine only while charging) -> plugged in: it mines again -> hot: it waits -> cool: it mines
-//   again -> a quick Stop then Start goes on mining -> Stop mining ends the service -> mining in the background, which
+//   unplugged: hashing stops at once, the core is paused 30 s then ends, the wake lock gone within 50 s and not after ->
+//   plugged in: the core starts once the charger has stayed 15 s, and it mines again -> hot with the screen on: it
+//   waits, the core paused, the wake lock held -> cool: it mines again at once -> hot with the screen off: the core ends
+//   at once, no wake lock -> cool, screen on: it mines again -> battery saver: it waits -> a quick Stop then Start goes on mining -> Stop mining ends the service -> mining in the background, which
 //   goes on until Stop (docs/ANDROID.md, "Lataris Miner"): Start, then the app swiped away from the recent apps (its
 //   task removed, as the recents screen does): the service, its notification and the node's accepted blocks go on
 //   without the window -> the miner's process killed by PID with no window: Android starts it again and it mines ->
@@ -734,6 +736,7 @@ async function main() {
   // the first Start asks for the notification (the person allows it), after which the page must not call them off.
   tryShell("dumpsys battery unplug");
   await view("#");
+  tryShell("logcat -c");
   await click(/Start mining/i);
   if (asksForNotifications) await allowNotifications();
   const onBattery = await untilStatus("the first run to wait for the charger", (s) => s.phase === "paused" && s.pause === "not_charging", 120_000);
@@ -743,7 +746,8 @@ async function main() {
   }
   await until("the service to run", () => serviceRuns(), { timeout: 30_000, every: 1000 });
   await sleep(2000);
-  check("waiting for the charger, the service holds no wake lock", !wakeLocked());
+  check("waiting for the charger, the service holds no wake lock and starts no core", !wakeLocked() && !/the mining core starts/.test(minerLog()),
+    minerLog().slice(-300));
   await click(/Stop mining/i);
   await untilStatus("the first run to stop", (s) => s.phase === "stopped", 60_000);
   await until("the first service to end", () => !serviceRuns(), { timeout: 30_000, every: 1000 });
@@ -771,24 +775,85 @@ async function main() {
   check("a regtest build links no explorer", withFound.explorer === null, String(withFound.explorer));
   screenshot("04-found");
 
-  // The rules. Unplugged, with "mine only while charging", it waits.
+  // The rules (MiningRules.CoreGate). The screen on, as a person looking at the page; heat is tried with it off too.
+  tryShell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+  // Unplugged, with "mine only while charging": hashing stops at once; the core is only paused for 30 s (a loose charger
+  // never ends it), then ends, with the wake lock held until that moment and never after; plugged in again, the core
+  // starts once the charger has stayed for 15 s (not before), and it mines again.
+  tryShell("logcat -c");
+  const unplugAt = Date.now();
   tryShell("dumpsys battery unplug");
-  const waiting = await untilStatus("the app to wait for the charger", (s) => s.phase === "paused" && s.pause === "not_charging", 60_000);
-  check("unplugged, it waits (mine only while charging)", waiting.pause === "not_charging");
-  await sleep(2000);
-  check("and lets go of its wake lock", !wakeLocked());
+  const waiting = await untilStatus("the app to wait for the charger", (s) => s.phase === "paused" && s.pause === "not_charging", 15_000);
+  check("unplugged, hashing stops at once (waiting, no hash rate)", waiting.pause === "not_charging" && waiting.hashrate_hs === 0,
+    `after ${((Date.now() - unplugAt) / 1000).toFixed(1)} s`);
   screenshot("05-paused-not-charging");
+  await sleep(Math.max(0, unplugAt + 20_000 - Date.now()));
+  check("20 s unplugged: the core is paused, not ended (a loose charger never ends it)", !/the mining core ends/.test(minerLog()));
+  const coreGone = await until("the core to end and its wake lock to go", () => (/the mining core ends/.test(minerLog()) && !wakeLocked() ? Date.now() : null),
+    { timeout: Math.max(1_000, unplugAt + 50_000 - Date.now()), every: 1000 });
+  check("unplugged, the core ends and the wake lock goes within the idle delay and a margin (30 s + 5 s + 15 s)", coreGone - unplugAt <= 50_000,
+    `after ${((coreGone - unplugAt) / 1000).toFixed(1)} s`);
+  await sleep(15_000);
+  const stillWaiting = await status();
+  check("and after that no wake lock, still waiting and why", !wakeLocked() && stillWaiting.phase === "paused" && stillWaiting.pause === "not_charging" && stillWaiting.wanted,
+    JSON.stringify({ phase: stillWaiting.phase, pause: stillWaiting.pause }));
+  tryShell("logcat -c");
+  const plugAt = Date.now();
   tryShell("dumpsys battery set ac 1");
-  await untilStatus("the app to mine again", (s) => s.phase === "mining", 60_000);
+  await until("the core to start again on the charger", () => /the mining core starts/.test(minerLog()), { timeout: 60_000, every: 1000 });
+  const resumedAfter = (Date.now() - plugAt) / 1000;
+  check("plugged in again, the core starts once the charger has stayed 15 s, not before", resumedAfter >= 14 && resumedAfter <= 45, `after ${resumedAfter.toFixed(1)} s`);
+  await untilStatus("the app to mine again", (s) => s.phase === "mining", 180_000);
   check("plugged in again, it mines again", true);
-  // Hot: battery temperature 45.0 C (the value is in tenths of a degree).
+
+  // Hot with the screen on: it waits at once, the core only paused (it would end after 5 minutes, the wake lock held
+  // until then); cool again, it mines again at once (the core is still there).
+  tryShell("logcat -c");
   tryShell("dumpsys battery set temp 450");
-  const hot = await untilStatus("the app to wait for the heat", (s) => s.phase === "paused" && s.pause === "hot", 60_000);
+  const hot = await untilStatus("the app to wait for the heat", (s) => s.phase === "paused" && s.pause === "hot", 15_000);
   check("hot, it waits", hot.pause === "hot");
   screenshot("06-paused-hot");
+  await sleep(10_000);
+  check("hot with the screen on: the core is paused, not ended, and the wake lock is held until it is due", !/the mining core ends/.test(minerLog()) && wakeLocked());
   tryShell("dumpsys battery set temp 250");
-  await untilStatus("the app to mine again when cool", (s) => s.phase === "mining", 60_000);
-  check("cool again, it mines again", true);
+  await untilStatus("the app to mine again when cool", (s) => s.phase === "mining", 20_000);
+  check("cool again, it mines again at once", true);
+
+  // Hot with the screen off: nobody is using the phone, so the core ends at once and nothing holds it awake; cool and
+  // the screen on again, it mines again.
+  tryShell("input keyevent KEYCODE_SLEEP");
+  const screenOff = await until("the screen to be off", () => /mWakefulness=(Asleep|Dozing)/.test(tryShell("dumpsys power") ?? ""), { timeout: 15_000, every: 1000 })
+    .catch(() => false);
+  if (!screenOff) {
+    notChecked("hot with the screen off ends the core at once", "the screen could not be turned off on this image (KEYCODE_SLEEP, dumpsys power)");
+  } else {
+    tryShell("logcat -c");
+    tryShell("dumpsys battery set temp 450");
+    await until("the core to end at once (hot, screen off)", () => /the mining core ends/.test(minerLog()), { timeout: 20_000, every: 1000 });
+    await sleep(3000);
+    check("hot with the screen off: the core ends at once and no wake lock is held", !wakeLocked(), minerLog().slice(-300));
+  }
+  tryShell("dumpsys battery set temp 250");
+  tryShell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+  await untilStatus("the app to mine again when cool and the screen is on", (s) => s.phase === "mining", 180_000);
+  check("cool again with the screen on, it mines again", true);
+
+  // Battery saver (off the charger, where Android allows it): it waits, and says why; off again and on the charger, it
+  // mines again.
+  tryShell("dumpsys battery unplug");
+  tryShell("cmd power set-mode 1; settings put global low_power 1");
+  let saver = null;
+  try {
+    saver = await untilStatus("the app to wait for battery saver", (s) => s.phase === "paused" && s.pause === "battery_saver", 30_000);
+  } catch (e) {
+    if (/mBatterySaverEnabled=true|mIsPowerSaveMode=true|powerSaveMode=true/i.test(tryShell("dumpsys power") ?? "")) throw e;
+    notChecked("battery saver holds the miner", "this image did not turn battery saver on (cmd power set-mode, low_power)");
+  }
+  if (saver) check("battery saver on, it waits for it", saver.pause === "battery_saver");
+  tryShell("cmd power set-mode 0; settings put global low_power 0");
+  tryShell("dumpsys battery set ac 1");
+  await untilStatus("the app to mine again after battery saver", (s) => s.phase === "mining", 180_000);
+  check("battery saver off and on the charger, it mines again", true);
 
   // A quick Stop then Start: the old service ends late, and must not stop the new run's miner.
   await ev("(async () => { const t = window.__TAURI_INTERNALS__; await t.invoke('miner_stop'); await t.invoke('miner_start'); return true; })()");

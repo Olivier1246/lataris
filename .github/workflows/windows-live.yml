@@ -8,9 +8,13 @@ on:
       tag:
         description: The release whose files are tested
         default: v0.1.1
+      build_run:
+        description: "Instead: the run of repro.yml (or of check.yml) whose files are tested, before they are published"
+        default: ""
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # As check.yml's, which windows-smoke runs smoke.mjs with.
@@ -30,9 +34,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          BUILD_RUN: ${{ inputs.build_run }}
         run: |
           set -euo pipefail
           mkdir published && cd published
+          if [ -n "$BUILD_RUN" ]; then
+            # Not published yet, so not signed yet: the build's own list.
+            if gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n lataris-release -D ../build; then
+              (cd ../build && sha256sum -c --quiet SHA256SUMS)
+            else
+              # check.yml's: the same kind of files, built outside the pinned image, with no list.
+              gh run download "$BUILD_RUN" -R "$GITHUB_REPOSITORY" -n windows-package -D ../build
+            fi
+            find ../build -name '*_x64-setup.exe' -o -name '*-x86_64-pc-windows-gnu.zip' | xargs -I{} cp {} .
+            sha256sum ./*
+            test "$(ls ./*.exe ./*.zip | wc -l)" = 3
+            exit 0
+          fi
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*_x64-setup.exe' -p '*-x86_64-pc-windows-gnu.zip' -p SHA256SUMS -p 'SHA256SUMS.lataris-release-*.sig'
           for key in lataris-release-1 lataris-release-2; do
             ssh-keygen -Y verify -f ../contrib/release-signers -I "$key" -n lataris-release -s "SHA256SUMS.$key.sig" < SHA256SUMS

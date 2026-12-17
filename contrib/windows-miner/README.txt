@@ -18,8 +18,21 @@ ltr-miner.exe has no window of its own: it runs in a console window. Opened from
 Explorer with a double-click, it shows a short guide in that window. It looks for a
 Lataris node running on this computer (the desktop app's, or latarisd.exe's), asks for
 the address that receives the rewards, and mines, showing the hash rate and every block
-found. Without a running node it says so and waits for one. The window stays open
-until you close it.
+found. Without a running node it says so and goes on by itself once one runs. It
+remembers the address: the next time, press Enter to use it again. The window stays open
+until you close it, and mining ends with it.
+
+Mining that starts by itself with the computer
+----------------------------------------------
+Use the Lataris desktop app: press "Start mining" in it once, and it goes on after every
+restart until you press "Stop mining". ltr-miner.exe never adds itself to the programs
+Windows starts. To have it start with Windows without the app, press Windows+R, type
+shell:startup and press Enter, and put two shortcuts in the folder that opens: one to
+latarisd.exe, and one to ltr-miner.exe with this added to the end of its Target:
+
+    --address <your address>
+
+It waits for the node by itself. To stop this, delete the shortcuts.
 
 Antivirus programs may flag it
 ------------------------------

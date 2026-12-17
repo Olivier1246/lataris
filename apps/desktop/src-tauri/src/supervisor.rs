@@ -357,6 +357,25 @@ pub struct Env {
     /// A build whose miner is not in the app's folder from the start (Windows): the person chooses
     /// it, and the app accepts only the file with the expected hash (`minerinstall.rs`).
     pub miner_guard: Option<Guard>,
+    /// Mining that was on when the app last ran, to go on with: its network and share of the cores.
+    pub resume_mining: Option<(config::Network, u8)>,
+    /// How long after the miner stopped by itself it is started again: the first time, and at most
+    /// (the pause doubles each time, until a miner has run for longer than that).
+    pub miner_retry: (Duration, Duration),
+    /// How many times in [`RESTARTS_WITHIN`] a node or wallet service that stopped by itself while the
+    /// app ran is started again before the problem is shown.
+    pub max_restarts: usize,
+    /// The app started in the tray (at login): the wallet window waits until the person asks for it.
+    pub in_tray: bool,
+}
+
+const RESTARTS_WITHIN: Duration = Duration::from_secs(600);
+
+/// The pause before the miner is started again after it stopped by itself `failures` times in a row.
+fn retry_pause((first, most): (Duration, Duration), failures: u32) -> Duration {
+    first
+        .saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)))
+        .min(most)
 }
 
 impl Env {
@@ -376,6 +395,10 @@ impl Env {
             cores: || thread::available_parallelism().map_or(1, usize::from),
             log_dir: None,
             miner_guard: minerinstall::guard(),
+            resume_mining: None,
+            miner_retry: (Duration::from_secs(10), Duration::from_secs(300)),
+            max_restarts: 3,
+            in_tray: false,
         }
     }
 }
@@ -466,6 +489,8 @@ impl Supervisor {
             s.settings = Some(chosen.without_secrets());
         }
         let miner_guard = env.miner_guard.clone();
+        let resume = env.resume_mining;
+        let open_when_ready = !env.in_tray;
         let mut worker = Worker {
             env,
             ui,
@@ -487,9 +512,16 @@ impl Supervisor {
             version_of: HashMap::new(),
             watcher: payments::Watcher::new(),
             pending_path: None,
+            open_when_ready,
             miner: None,
             mine_wanted: false,
-            mine_percent: crate::prefs::DEFAULT_MINE_PERCENT,
+            mine_wish: resume.map(|(n, _)| n),
+            mine_resume: false,
+            mine_failures: 0,
+            mine_started: None,
+            mine_retry_at: None,
+            restarts: Vec::new(),
+            mine_percent: resume.map_or(crate::prefs::DEFAULT_MINE_PERCENT, |(_, p)| p),
             mine_address: None,
             on_battery: None,
             last_power: None,
@@ -711,8 +743,23 @@ struct Worker {
     watcher: payments::Watcher,
     /// A page of the web wallet to open once the wallet service runs.
     pending_path: Option<String>,
+    /// Whether the wallet window opens by itself once the wallet service runs: the person started the
+    /// programs, or the window was open when one of them stopped.
+    open_when_ready: bool,
     miner: Option<Proc>,
     mine_wanted: bool,
+    /// The network the person started mining on and has not stopped: it outlives a restart of the
+    /// programs ([`Self::mine_wanted`] does not), and another network ends it.
+    mine_wish: Option<config::Network>,
+    /// The wish waits for the wallet, after a start of the programs.
+    mine_resume: bool,
+    /// How often in a row the miner stopped by itself, when it last started, and when it is started
+    /// again.
+    mine_failures: u32,
+    mine_started: Option<Instant>,
+    mine_retry_at: Option<Instant>,
+    /// When the programs were started again after one of them stopped by itself.
+    restarts: Vec<Instant>,
     mine_percent: u8,
     mine_address: Option<String>,
     on_battery: Option<bool>,
@@ -750,9 +797,18 @@ impl Worker {
     fn run(&mut self, rx: &Receiver<Cmd>) {
         loop {
             match rx.recv_timeout(self.env.tick) {
-                Ok(Cmd::Start(s)) => self.start(*s),
+                Ok(Cmd::Start(s)) => {
+                    self.restarts.clear();
+                    self.open_when_ready = true;
+                    self.start(*s);
+                }
                 Ok(Cmd::Restart) => match self.settings.clone() {
-                    Some(s) => self.start(s),
+                    Some(s) => {
+                        // The person looked at it: the count of automatic restarts begins again.
+                        self.restarts.clear();
+                        self.open_when_ready = true;
+                        self.start(s);
+                    }
                     None => self.log("nothing to restart: no settings yet"),
                 },
                 Ok(Cmd::OpenWallet { sign_in }) => self.open_wallet(sign_in, false, None),
@@ -843,7 +899,9 @@ impl Worker {
 
     fn fail(&mut self, kind: ProblemKind, message: String, tail_of: Option<Source>) {
         self.log(&message);
+        // The wish stays: mining goes on once the person has put things right and pressed Restart.
         self.mine_wanted = false;
+        self.mine_resume = false;
         self.stop_miner();
         let log_tail = tail_of.map_or_else(Vec::new, |s| self.logs.tail(s, TAIL));
         self.set_stage(Stage::Failed);
@@ -857,6 +915,8 @@ impl Worker {
             });
         });
         self.publish_children();
+        // The card must not go on saying "Mining" beside the problem.
+        self.publish_mining(None);
     }
 
     fn node_client(&self) -> Option<Client> {
@@ -1051,9 +1111,15 @@ impl Worker {
         self.last_poll = None;
         self.last_wallet_poll = None;
         self.last_health_poll = None;
-        // Mining never starts again by itself after a restart, and the next reading of the
-        // wallet's payments is a new baseline.
+        // Mining the person started goes on once the wallet is there, on the network it was started
+        // on. The next reading of the wallet's payments is a new baseline.
         self.mine_wanted = false;
+        self.mine_wish = self
+            .mine_wish
+            .filter(|n| *n == settings.network && settings.mode == Mode::Local);
+        self.mine_resume = self.mine_wish.is_some();
+        self.mine_failures = 0;
+        self.mine_retry_at = None;
         self.mine_address = None;
         self.report = MinerReport::default();
         self.net_rate = None;
@@ -1282,6 +1348,7 @@ impl Worker {
             self.publish_children();
             return;
         }
+        let window = self.ui.wallet_open();
         if let Some(status) = self.node.as_mut().and_then(Proc::exited) {
             self.node_confirmed = false;
             self.mine_wanted = false;
@@ -1299,6 +1366,9 @@ impl Worker {
             }
             let program = self.programs.as_ref().and_then(|p| p.node.as_deref());
             let kind = ProblemKind::of_exit(cfg!(windows), program);
+            if self.start_again(kind, &format!("latarisd exited ({status})"), window) {
+                return;
+            }
             return self.fail(
                 kind,
                 format!("latarisd exited ({status}). Its last lines are below."),
@@ -1316,6 +1386,9 @@ impl Worker {
             };
             let program = self.programs.as_ref().map(|p| p.wallet.as_path());
             let kind = ProblemKind::of_exit(cfg!(windows), program);
+            if self.start_again(kind, &format!("ltr-walletd exited ({status})"), window) {
+                return;
+            }
             return self.fail(
                 kind,
                 format!("ltr-walletd exited ({status}). Its last lines are below.{hint}"),
@@ -1343,7 +1416,9 @@ impl Worker {
                     self.set_phase(Phase::Running, "Running");
                     // Its port was checked just now.
                     let page = self.pending_path.take();
-                    self.open_wallet(false, true, page.as_deref());
+                    if page.is_some() || self.open_when_ready {
+                        self.open_wallet(false, true, page.as_deref());
+                    }
                 } else if self.stage == Stage::WaitWallet {
                     self.note_wait("Waiting for the wallet service");
                 }
@@ -1354,10 +1429,51 @@ impl Worker {
                     self.drive_miner();
                 }
                 self.poll_wallet();
+                self.resume_mining();
             }
             Stage::Idle | Stage::Cold | Stage::Failed => {}
         }
         self.publish_children();
+    }
+
+    /// A program stopped by itself while everything ran: start the programs again, so nobody has to
+    /// press Restart on a computer that mines alone. `false` when that is not the answer: it never got
+    /// to run, antivirus software took it, or it happened [`Env::max_restarts`] times already.
+    /// The wallet window opens again only if it was open (`window`).
+    fn start_again(&mut self, kind: ProblemKind, what: &str, window: bool) -> bool {
+        self.restarts.retain(|t| t.elapsed() < RESTARTS_WITHIN);
+        if self.stage != Stage::Running
+            || kind != ProblemKind::Exited
+            || self.restarts.len() >= self.env.max_restarts
+        {
+            return false;
+        }
+        let Some(settings) = self.settings.clone() else {
+            return false;
+        };
+        self.restarts.push(Instant::now());
+        self.open_when_ready = window;
+        self.log(&format!(
+            "{what}: starting the programs again ({} of at most {} times in {} minutes)",
+            self.restarts.len(),
+            self.env.max_restarts,
+            RESTARTS_WITHIN.as_secs() / 60
+        ));
+        self.start(settings);
+        true
+    }
+
+    /// Go on with the mining the person started before the programs were started, once the wallet can
+    /// say where its reward goes.
+    fn resume_mining(&mut self) {
+        let loaded = lock(&self.status)
+            .wallet_info
+            .as_ref()
+            .is_some_and(|w| w.loaded);
+        if self.mine_resume && loaded {
+            self.log("mining goes on: it was on before the restart");
+            self.set_mining(true, self.mine_percent);
+        }
     }
 
     fn note_wait(&self, what: &str) {
@@ -1704,7 +1820,11 @@ impl Worker {
 
     fn set_mining(&mut self, on: bool, percent: u8) {
         self.mine_percent = percent.clamp(1, 100);
+        self.mine_resume = false;
+        self.mine_failures = 0;
+        self.mine_retry_at = None;
         if !on {
+            self.mine_wish = None;
             self.mine_wanted = false;
             self.stop_miner();
             self.publish_mining(None);
@@ -1738,6 +1858,7 @@ impl Worker {
             }
         }
         self.mine_wanted = true;
+        self.mine_wish = self.settings.as_ref().map(|s| s.network);
         let network = self
             .settings
             .as_ref()
@@ -1756,11 +1877,15 @@ impl Worker {
         self.read_miner_output();
         if let Some(status) = self.miner.as_mut().and_then(Proc::exited) {
             self.miner = None;
-            self.mine_wanted = false;
-            self.log(&format!("ltr-miner exited ({status}): mining is off"));
             // Antivirus software that removes or blocks a running miner ends it too.
             self.refresh_miner_file();
-            self.publish_mining(Some(format!("The miner stopped ({status}). See the log.")));
+            if self.env.miner_guard.is_some() && self.miner_file != MinerFile::Ready {
+                self.mine_wanted = false;
+                self.log(&format!("ltr-miner exited ({status}): mining is off"));
+                self.publish_mining(Some(format!("The miner stopped ({status}). See the log.")));
+            } else {
+                self.retry_miner(&format!("ltr-miner exited ({status})"));
+            }
             return;
         }
         let Some(network) = self.settings.as_ref().map(|s| s.network) else {
@@ -1774,7 +1899,12 @@ impl Worker {
             self.last_power = Some(Instant::now());
         }
         match miner::decide(self.mine_wanted, network, self.on_battery) {
-            miner::Action::Run if self.miner.is_none() => self.start_miner(),
+            miner::Action::Run if self.miner.is_none() => {
+                if self.mine_retry_at.is_none_or(|t| Instant::now() >= t) {
+                    self.mine_retry_at = None;
+                    self.start_miner();
+                }
+            }
             miner::Action::Run => {}
             miner::Action::Pause | miner::Action::Stop => {
                 if self.miner.is_some() {
@@ -1787,6 +1917,23 @@ impl Worker {
                 self.stop_miner();
             }
         }
+        self.publish_mining(None);
+    }
+
+    /// The miner stopped by itself or did not start: start it again, after a pause that grows while it
+    /// keeps happening.
+    fn retry_miner(&mut self, what: &str) {
+        let (_, most) = self.env.miner_retry;
+        if self.mine_started.take().is_some_and(|t| t.elapsed() > most) {
+            self.mine_failures = 0;
+        }
+        self.mine_failures = self.mine_failures.saturating_add(1);
+        let pause = retry_pause(self.env.miner_retry, self.mine_failures);
+        self.mine_retry_at = Some(Instant::now() + pause);
+        self.log(&format!(
+            "{what}: it is started again in {} s",
+            pause.as_secs()
+        ));
         self.publish_mining(None);
     }
 
@@ -1804,6 +1951,14 @@ impl Worker {
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned))
             });
+            let loaded = lock(&self.status)
+                .wallet_info
+                .as_ref()
+                .is_some_and(|w| w.loaded);
+            if address.is_none() && loaded {
+                self.retry_miner("the wallet did not give an address to mine to");
+                return;
+            }
             if address.is_none() {
                 self.mine_wanted = false;
                 self.log("mining needs a wallet: create or restore one first");
@@ -1848,18 +2003,21 @@ impl Worker {
             Ok(p) => {
                 self.log(&format!("ltr-miner started, PID {}", p.pid()));
                 self.miner = Some(p);
+                self.mine_started = Some(Instant::now());
             }
-            Err(e) => {
+            // Gone or blocked: that needs the person.
+            Err(e)
+                if minerinstall::antivirus_error(&e)
+                    || e.kind() == std::io::ErrorKind::NotFound =>
+            {
                 self.mine_wanted = false;
                 self.log(&format!("cannot start {}: {e}", program.display()));
-                if self.env.miner_guard.is_some()
-                    && (minerinstall::antivirus_error(&e)
-                        || e.kind() == std::io::ErrorKind::NotFound)
-                {
+                if self.env.miner_guard.is_some() {
                     self.miner_file = MinerFile::Blocked;
                 }
                 self.publish_mining(Some(format!("The miner did not start: {e}")));
             }
+            Err(e) => self.retry_miner(&format!("cannot start {}: {e}", program.display())),
         }
     }
 
@@ -1889,6 +2047,8 @@ impl Worker {
                 .is_some_and(|p| p.miner.is_some() || self.env.miner_guard.is_some());
         let state = if self.miner.as_mut().is_some_and(|p| p.exited().is_none()) {
             miner::State::Running
+        } else if self.mine_resume || (self.mine_wanted && self.mine_retry_at.is_some()) {
+            miner::State::Waiting
         } else if self.mine_wanted {
             miner::State::PausedOnBattery
         } else {
@@ -2470,6 +2630,10 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             cores: || 8,
             log_dir: None,
             miner_guard: None,
+            resume_mining: None,
+            miner_retry: (Duration::from_millis(100), Duration::from_millis(400)),
+            max_restarts: 3,
+            in_tray: false,
         };
         Fixture { dir, settings, env }
     }
@@ -2619,7 +2783,9 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
     #[test]
     fn a_wallet_service_that_dies_is_shown_and_a_restart_brings_both_back() {
         need_python();
-        let f = fixture("restart", |_| *RESTART_PORTS);
+        let mut f = fixture("restart", |_| *RESTART_PORTS);
+        // As after the last automatic restart.
+        f.env.max_restarts = 0;
         let ui = FakeUi::default();
         let sup = Supervisor::launch(
             f.env.clone(),
@@ -3417,6 +3583,150 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         sup.set_mining(false, 25);
         wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    static RESUME_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static OTHER_NET_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static RETRY_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static AGAIN_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+
+    fn launch(f: &Fixture) -> Supervisor {
+        Supervisor::launch(
+            f.env.clone(),
+            Box::new(FakeUi::default()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        )
+    }
+
+    /// Everything runs, and some ticks later mining is still off.
+    fn stays_off(sup: &Supervisor) {
+        wait_until(sup, "running", |s| s.phase == Phase::Running);
+        thread::sleep(Duration::from_millis(700));
+        let s = sup.status();
+        assert_eq!(s.mining.state, miner::State::Off);
+        assert_eq!(s.phase, Phase::Running);
+    }
+
+    #[test]
+    fn mining_that_was_on_goes_on_after_a_restart_and_never_after_stop() {
+        need_python();
+        let mut f = miner_fixture("resume", |_| *RESUME_PORTS, Network::Devnet);
+        f.env.power = || Some(false);
+        f.env.resume_mining = Some((Network::Devnet, 50));
+        f.env.in_tray = true;
+        // The app starts in the tray, with the computer: nobody presses anything.
+        let ui = FakeUi::default();
+        let sup = Supervisor::launch(
+            f.env.clone(),
+            Box::new(ui.clone()),
+            Some(f.settings.clone()),
+            None,
+            &f.settings,
+        );
+        let s = wait_until(&sup, "mining again", |s| {
+            s.mining.state == miner::State::Running
+        });
+        assert_eq!(s.mining.threads, 4, "the share it had: half of 8 cores");
+        assert!(!ui.wallet_open(), "no window the person did not ask for");
+        // The programs are started again.
+        sup.restart();
+        wait_until(&sup, "the restart", |s| s.phase != Phase::Running);
+        wait_until(&sup, "mining after the restart", |s| {
+            s.mining.state == miner::State::Running
+        });
+        sup.set_mining(false, 50);
+        wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        sup.restart();
+        wait_until(&sup, "the second restart", |s| s.phase != Phase::Running);
+        stays_off(&sup);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn mining_started_on_one_network_never_goes_on_on_another() {
+        need_python();
+        let mut f = miner_fixture("other-net", |_| *OTHER_NET_PORTS, Network::Main);
+        f.env.power = || Some(false);
+        f.env.resume_mining = Some((Network::Devnet, 25));
+        let sup = launch(&f);
+        stays_off(&sup);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn a_miner_that_stops_by_itself_is_started_again() {
+        need_python();
+        let mut f = miner_fixture("retry", |_| *RETRY_PORTS, Network::Devnet);
+        f.env.power = || Some(false);
+        let bin = f.settings.bin_dir.clone().unwrap().join(config::MINER_BIN);
+        // It ends at once twice, and then runs.
+        write_program(
+            &bin,
+            "#!/bin/sh\necho x >> \"$0.runs\"\n[ $(wc -l < \"$0.runs\") -ge 3 ] && exec sleep 300\nexit 1\n",
+        );
+        let sup = launch(&f);
+        wait_until(&sup, "running", |s| {
+            s.phase == Phase::Running && s.mining.offered
+        });
+        sup.set_mining(true, 25);
+        wait_until(&sup, "the pause", |s| {
+            s.mining.state == miner::State::Waiting
+        });
+        wait_until(&sup, "the third start", |s| {
+            s.mining.state == miner::State::Running
+                && read(&bin.with_extension("runs")).lines().count() == 3
+        });
+        // Stop during a pause ends it for good.
+        write_program(&bin, "#!/bin/sh\necho x >> \"$0.runs\"\nexit 1\n");
+        sup.set_mining(false, 25);
+        wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        sup.set_mining(true, 25);
+        wait_until(&sup, "the pause again", |s| {
+            s.mining.state == miner::State::Waiting
+        });
+        sup.set_mining(false, 25);
+        stays_off(&sup);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn the_pause_doubles_up_to_its_limit() {
+        let limits = (Duration::from_secs(10), Duration::from_secs(300));
+        let secs: Vec<u64> = (1..=7).map(|n| retry_pause(limits, n).as_secs()).collect();
+        assert_eq!(secs, [10, 20, 40, 80, 160, 300, 300]);
+        assert_eq!(retry_pause(limits, u32::MAX).as_secs(), 300);
+    }
+
+    #[test]
+    fn a_node_that_dies_is_started_again_three_times_and_mining_with_it() {
+        need_python();
+        let mut f = miner_fixture("again", |_| *AGAIN_PORTS, Network::Devnet);
+        f.env.power = || Some(false);
+        f.env.resume_mining = Some((Network::Devnet, 25));
+        let sup = launch(&f);
+        for n in 0..=f.env.max_restarts {
+            let s = wait_until(&sup, "mining", |s| {
+                s.mining.state == miner::State::Running && s.node.pid.is_some()
+            });
+            let pid = s.node.pid.unwrap();
+            assert!(
+                Command::new("kill")
+                    .args(["-KILL", &pid.to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let s = wait_until(&sup, "the node's end noticed", |s| s.node.pid != Some(pid));
+            if n < f.env.max_restarts {
+                assert_eq!(s.problem, None, "started again, not shown");
+            }
+        }
+        let s = wait_until(&sup, "the problem", |s| s.phase == Phase::Failed);
+        assert_eq!(s.problem.unwrap().kind, ProblemKind::Exited);
+        assert_eq!(s.mining.state, miner::State::Off);
         assert!(sup.quit(Duration::from_secs(30)));
     }
 

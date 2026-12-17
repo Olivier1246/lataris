@@ -361,7 +361,12 @@ fn logs(webview: Webview, state: State<'_, AppState>, after: u64) -> Result<Vec<
 }
 
 #[tauri::command]
-fn configure(webview: Webview, state: State<'_, AppState>, choice: Choice) -> Result<(), String> {
+fn configure(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    choice: Choice,
+) -> Result<(), String> {
     only_main(&webview)?;
     let settings = settings_from_choice(
         choice,
@@ -372,6 +377,11 @@ fn configure(webview: Webview, state: State<'_, AppState>, choice: Choice) -> Re
     settings.validate()?;
     config::save(&state.settings_path, &settings)
         .map_err(|e| format!("cannot save {}: {e}", state.settings_path.display()))?;
+    // Mining was started on one network: choosing another ends it.
+    let mining = lock(&state.prefs).mining_on;
+    if mining.is_some_and(|n| n != settings.network || settings.mode != Mode::Local) {
+        remember_mining(&app, &state, None);
+    }
     state.sup.start(settings);
     Ok(())
 }
@@ -560,21 +570,58 @@ fn set_preferences(
 ) -> Result<Preferences, String> {
     only_main(&webview)?;
     preferences.validate()?;
+    let preferences = lock(&state.prefs).from_screen(preferences);
+    set_autostart(&app, preferences.start_at_login)?;
+    keep_preferences(&state, &preferences)?;
+    Ok(preferences)
+}
+
+/// Have the system start the app at login, or not.
+fn set_autostart(app: &AppHandle, wanted: bool) -> Result<(), String> {
     let manager = app.autolaunch();
     let now = manager.is_enabled().unwrap_or(false);
-    match tray::autostart_change(preferences.start_at_login, now) {
+    match tray::autostart_change(wanted, now) {
         tray::Autostart::Enable => manager
             .enable()
-            .map_err(|e| format!("cannot turn on start at login: {e}"))?,
+            .map_err(|e| format!("cannot turn on start at login: {e}")),
         tray::Autostart::Disable => manager
             .disable()
-            .map_err(|e| format!("cannot turn off start at login: {e}"))?,
-        tray::Autostart::Keep => {}
+            .map_err(|e| format!("cannot turn off start at login: {e}")),
+        tray::Autostart::Keep => Ok(()),
     }
-    prefs::save(&state.prefs_path, &preferences)
+}
+
+/// Save `preferences` and use them.
+fn keep_preferences(state: &AppState, preferences: &Preferences) -> Result<(), String> {
+    prefs::save(&state.prefs_path, preferences)
         .map_err(|e| format!("cannot save {}: {e}", state.prefs_path.display()))?;
     *lock(&state.prefs) = preferences.clone();
-    Ok(preferences)
+    Ok(())
+}
+
+/// Remember that mining was started on `network`, or stopped (`None`), with what goes with it. Mining
+/// itself does not wait for this: a system that refuses the login entry is told of in the log.
+fn remember_mining(app: &AppHandle, state: &AppState, network: Option<Network>) {
+    let mut p = lock(&state.prefs).clone();
+    let before = p.clone();
+    match network {
+        Some(n) => p.mining_started(n),
+        None => p.mining_stopped(),
+    }
+    if p == before {
+        return;
+    }
+    let log = |why: String| state.sup.logs().push(process::Source::App, &why);
+    if p.start_at_login != before.start_at_login
+        && let Err(e) = set_autostart(app, p.start_at_login)
+    {
+        log(e);
+        p.start_at_login = before.start_at_login;
+        p.login_for_mining = before.login_for_mining;
+    }
+    if let Err(e) = keep_preferences(state, &p) {
+        log(e);
+    }
 }
 
 /// The texts of the tray menu and the notifications, in the screen's language.
@@ -592,12 +639,20 @@ fn set_native_text(
     Ok(())
 }
 
-/// Start or stop mining Testnet coins with the CPU (its share of the cores is a preference).
-#[tauri::command]
-fn set_mining(webview: Webview, state: State<'_, AppState>, on: bool) -> Result<(), String> {
+/// Start or stop mining with the CPU (its share of the cores is a preference), and remember it: mining
+/// that was started goes on after a restart until it is stopped here (`Preferences::keep_mining`).
+#[tauri::command(async)]
+fn set_mining(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<(), String> {
     only_main(&webview)?;
     let percent = lock(&state.prefs).mine_percent;
     state.sup.set_mining(on, percent);
+    let network = state.sup.status().settings.map(|s| s.network);
+    remember_mining(&app, &state, network.filter(|_| on));
     Ok(())
 }
 
@@ -1165,6 +1220,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let log_dir = config::default_datadir(&home).join("logs");
     let mut env = Env::new(search);
     env.log_dir = Some(log_dir.clone());
+    env.in_tray = hidden;
+    env.resume_mining = prefs.resume_mining().map(|n| (n, prefs.mine_percent));
     let sup = Supervisor::launch(
         env,
         Box::new(TauriUi {

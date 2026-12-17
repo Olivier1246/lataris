@@ -68,6 +68,12 @@ It finds the node by itself in the same data folder. It uses all processor
 threads: add --threads 2 to use fewer. A reward is paid to the address when
 the node accepts a block you made.
 
+To start both with Windows: press Windows+R, type shell:startup and press Enter,
+and put a shortcut to latarisd.exe and one to ltr-miner.exe in the folder that
+opens; add --address <your address> to the end of the second one's Target. Delete
+the shortcuts to stop this. (The Lataris desktop app does it by itself: mining
+started there goes on after a restart until you stop it.)
+
 4. Another folder for the data
 ------------------------------
 Give every program the same --datadir. Put the path in quotes when it holds

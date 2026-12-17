@@ -525,6 +525,15 @@ export function MiningCard({ status }: { status: AppStatus }) {
           </select>
         )}
       </Field>
+      <div className="prefs">
+        <Switch
+          id="keep-mining"
+          checked={prefs.keep_mining}
+          label={tr("panels.keep_mining")}
+          hint={tr("panels.keep_mining_hint")}
+          onChange={(v) => void act(() => desktop.setPreferences({ ...prefs, keep_mining: v }))}
+        />
+      </div>
       {note && (
         <p className="notice notice-warn" role="status">
           {note}

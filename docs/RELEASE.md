@@ -284,7 +284,10 @@ syncs its node from the public seeds to within two blocks of the explorer's tip,
 mining card is offered (mining is never started on the main network); installs again over the running app and checks
 that the settings, the wallet and the node's height survive; then sets the app up on the test network in a data folder
 with spaces and accented letters, syncs, gives it the published miner as "Choose ltr-miner.exe" does, mines until the
-app shows a hash rate, stops, opens `ltr-miner.exe` as File Explorer does, and quits the app. Logs and screenshots are
+app shows a hash rate, ends the miner and the node behind the app's back (both must come back), ends everything as a power
+cut does and runs the app's sign-in entry (it must mine from the tray with nothing pressed), stops, checks that nothing
+starts by itself after that, opens `ltr-miner.exe` as File Explorer does, and quits the app. With `build_run`, the number
+of a `repro.yml` run, it tests that build's files before they are published. Logs and screenshots are
 kept as the artifact `windows-live` for 14 days. Read a failed run before the release is announced.
 
 `sign-release.sh` runs the sign and check jobs' own steps (`zipalign -P 16`, `apksigner`, the certificate

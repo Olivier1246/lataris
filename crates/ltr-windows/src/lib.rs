@@ -9,6 +9,7 @@
 //! - [`dialog`]: the system's message box, for a program with no window yet, and the languages
 //!   Windows shows its own text in.
 //! - [`disk`]: the free space of the disk a directory is on.
+//! - [`power`]: whether the computer runs on its battery.
 //! - [`process`]: the desktop app's job object, which ends the app's programs when the app ends
 //!   however it ends, and Ctrl-Break, which asks one of them to stop.
 //!
@@ -23,6 +24,8 @@ pub mod console;
 pub mod dialog;
 #[allow(unsafe_code)]
 pub mod disk;
+#[allow(unsafe_code)]
+pub mod power;
 #[allow(unsafe_code)]
 pub mod private;
 #[allow(unsafe_code)]

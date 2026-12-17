@@ -748,9 +748,25 @@ TCP port to this computer). Without it the node only connects out.
 On main and on Testnet, when `ltr-miner` is in the app's `bin` directory, the dashboard offers a card that runs it
 against the app's own node, paying a receive address of this wallet: CPU only, 25 % of the cores by default (a
 preference: 25, 50, 75 or 100 %, at least one thread), paused while the computer runs on battery (Linux
-`/sys/class/power_supply`, macOS `pmset`; Windows does not say, so it is not paused). It starts only when asked,
-never again by itself after a restart, stops with the node and with the app, and is never offered on regtest (which
-mines on demand). The same rules hold on both networks.
+`/sys/class/power_supply`, macOS `pmset`, Windows `GetSystemPowerStatus`). It starts only when the person presses Start,
+and then goes on until they press Stop (below). It is never offered on regtest (which mines on demand). The same rules
+hold on both networks.
+
+**Mining goes on by itself.** "Keep mining after a restart" (`keep_mining` in `preferences.json`, on by default, a switch
+on the card) means that Start is remembered, with its network (`mining_on`), until Stop:
+- Start also turns on "Start when I sign in" and "Keep running in the background", without which mining would end with
+  the session or the window. Stop turns them off again, unless they were on before or the person has changed them since.
+- At sign-in the app starts in the tray, starts the node and the wallet service, and mines once the wallet is loaded
+  (it need not be unlocked). The wallet window does not open by itself then. Without a tray the app's window opens.
+- Quit in the tray menu ends everything until the app is next started or the person signs in again.
+- Mining started on one network never goes on on another: choosing another network in Settings ends it.
+- A miner that stops by itself is started again after 10 s, then 20, 40 and so on up to 5 minutes; the card says
+  "Starting again soon", and Stop ends it. One that antivirus software took waits for the person.
+- A node or wallet service that stops by itself while the app runs is started again, mining or not, at most 3 times in
+  10 minutes; then the problem is shown as before. One that never came up, whose port is taken, or that was blocked is
+  shown at once.
+- On Windows an app installed over an older one expects its own `ltr-miner.exe`: after an update the card asks for the
+  new file once, and mining waits for it.
 
 **What the card shows** while it mines:
 - the state and the thread count, and the chain height of the node;

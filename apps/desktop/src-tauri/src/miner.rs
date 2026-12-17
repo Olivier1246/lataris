@@ -47,6 +47,8 @@ pub enum State {
     Running,
     /// Wanted, and waiting for the charger.
     PausedOnBattery,
+    /// Wanted, and starting again by itself soon: after a restart, or after the miner stopped.
+    Waiting,
 }
 
 /// What the supervisor should do with the miner now.
@@ -202,6 +204,12 @@ pub mod power {
     }
 
     /// Whether this computer runs on battery now, where the system says.
+    #[cfg(windows)]
+    pub fn on_battery() -> Option<bool> {
+        ltr_windows::power::on_battery()
+    }
+
+    /// Whether this computer runs on battery now, where the system says.
     #[cfg(target_os = "linux")]
     pub fn on_battery() -> Option<bool> {
         let supplies = read_supplies(Path::new("/sys/class/power_supply"));
@@ -223,7 +231,7 @@ pub mod power {
     }
 
     /// Windows does not say here: the miner is not paused (and is shown only in a signed build).
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     pub fn on_battery() -> Option<bool> {
         None
     }

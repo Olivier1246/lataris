@@ -104,7 +104,7 @@ export interface Payment {
   coinbase: boolean;
 }
 
-export type MiningState = "off" | "running" | "paused_on_battery";
+export type MiningState = "off" | "running" | "paused_on_battery" | "waiting";
 
 /**
  * The miner's file. Windows has none in the installer: the person chooses the downloaded one and the app
@@ -173,6 +173,12 @@ export interface Preferences {
   update_check?: boolean;
   /** The share of the cores mining uses, 1 to 100. */
   mine_percent: number;
+  /** Mining the person started goes on after a restart, until they stop it. */
+  keep_mining: boolean;
+  /** Whether mining is remembered, and which switches it turned on: the app's to say (what the screen sends is not used). */
+  mining_on?: Network;
+  login_for_mining: boolean;
+  background_for_mining: boolean;
 }
 
 export interface AppInfo {

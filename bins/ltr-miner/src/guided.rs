@@ -27,6 +27,10 @@ const DESKTOP_SETTINGS: [&str; 2] = ["org.lataris.desktop", "settings.json"];
 const DESKTOP_FOLDER: &str = "Lataris Desktop";
 /// latarisd's data folder, under `%LOCALAPPDATA%` (`ltr_rpc::datadir::default_datadir`).
 const NODE_FOLDER: &str = "Lataris";
+/// Where the last address is kept, under the roaming application data folder.
+const MEMORY_FOLDER: &str = "Lataris Miner";
+/// How often a node is looked for while none runs.
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
 /// How long the check for a node may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longer than the node's 60 s long-poll (as `RPC_TIMEOUT` in main.rs).
@@ -153,12 +157,38 @@ fn read_line(input: &mut impl BufRead) -> Option<String> {
     }
 }
 
-/// Ask for the address that receives the rewards until one of `network` is given.
+/// Where the address of the last time on `network` is kept, in the folder `dir` ([`MEMORY_FOLDER`]).
+fn memory(dir: &Path, network: Network) -> PathBuf {
+    dir.join(format!("address-{}.txt", network_name(network)))
+}
+
+/// The address mined to the last time on `network`; none when there is no such file or it holds
+/// anything else.
+fn remembered(dir: &Path, network: Network) -> Option<Address> {
+    let text = std::fs::read_to_string(memory(dir, network)).ok()?;
+    Address::parse_for(text.trim(), network).ok()
+}
+
+/// Keep `address` for the next time (best effort: without it the window asks again).
+fn remember(dir: &Path, network: Network, address: &Address) {
+    let _ = std::fs::create_dir_all(dir);
+    let _ = std::fs::write(memory(dir, network), format!("{address}\n"));
+}
+
+/// Ask for the address that receives the rewards until one of `network` is given; Enter alone takes
+/// `last`, the one of the last time.
 pub(crate) fn ask_address(
     input: &mut impl BufRead,
     out: &mut impl Write,
     network: Network,
+    last: Option<Address>,
 ) -> Option<Address> {
+    if let Some(a) = &last {
+        let _ = writeln!(
+            out,
+            "\nLast time you mined to {a}\nPress Enter to mine to it again, or paste another address."
+        );
+    }
     loop {
         let _ = write!(
             out,
@@ -168,6 +198,9 @@ pub(crate) fn ask_address(
         let _ = out.flush();
         let line = read_line(input)?;
         if line.is_empty() {
+            if last.is_some() {
+                return last;
+            }
             continue;
         }
         match Address::parse_for(&line, network) {
@@ -191,7 +224,7 @@ it runs in this one.
 
 The simplest way to mine on Windows is the Lataris desktop app (https://lataris.com/download):
 open its dashboard, press \"Choose ltr-miner.exe\" in the mining card, and choose this file.
-The app then mines to your wallet by itself.
+The app then mines to your wallet by itself, and goes on after the computer restarts.
 
 To mine from this window instead, a Lataris node must be running on this computer: the desktop
 app's, or latarisd.exe from the program zip.
@@ -202,21 +235,23 @@ fn guide(input: &mut impl BufRead, out: &mut impl Write) -> bool {
     let _ = writeln!(out, "{INTRO}");
     let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let spots = spots(appdata.as_deref(), local.as_deref());
-    let spot = loop {
-        let _ = writeln!(out, "Looking for a Lataris node on this computer...");
-        if let Some(s) = find_node(&spots) {
-            break s.clone();
-        }
-        let _ = write!(
+    let _ = writeln!(out, "Looking for a Lataris node on this computer...");
+    let look = || find_node(&spots(appdata.as_deref(), local.as_deref())).cloned();
+    let mut found = look();
+    if found.is_none() {
+        let _ = writeln!(
             out,
-            "No Lataris node is running on this computer. Start the Lataris desktop app (or latarisd.exe),\n\
-             then press Enter here to look again. To stop, close this window.\n> "
+            "No Lataris node is running on this computer. Start the Lataris desktop app (or latarisd.exe):\n\
+             this window goes on by itself once it runs. To stop, close this window."
         );
         let _ = out.flush();
-        if read_line(input).is_none() {
-            return false;
+    }
+    let spot = loop {
+        if let Some(s) = found {
+            break s;
         }
+        std::thread::sleep(LOOK_AGAIN);
+        found = look();
     };
     let network = spot.network;
     let _ = writeln!(
@@ -225,9 +260,14 @@ fn guide(input: &mut impl BufRead, out: &mut impl Write) -> bool {
         spot.what,
         network_name(network)
     );
-    let Some(address) = ask_address(input, out, network) else {
+    let kept = appdata.map(|a| a.join(MEMORY_FOLDER));
+    let last = kept.as_deref().and_then(|d| remembered(d, network));
+    let Some(address) = ask_address(input, out, network, last) else {
         return false;
     };
+    if let Some(d) = &kept {
+        remember(d, network, &address);
+    }
     let all = std::thread::available_parallelism().map_or(1, usize::from);
     // One thread left for the rest of the computer.
     let threads = all.saturating_sub(1).max(1);
@@ -386,7 +426,7 @@ mod tests {
         .to_string();
         let mut input = io::Cursor::new(format!("\nnot an address\n{test}\n  {main}  \n"));
         let mut out = Vec::new();
-        let got = ask_address(&mut input, &mut out, Network::Main).unwrap();
+        let got = ask_address(&mut input, &mut out, Network::Main, None).unwrap();
         assert_eq!(got.to_string(), main);
         let text = String::from_utf8(out).unwrap();
         assert_eq!(
@@ -396,6 +436,48 @@ mod tests {
             "{text}"
         );
         // The window closing (the end of the input) ends the question.
-        assert!(ask_address(&mut io::Cursor::new(""), &mut Vec::new(), Network::Main).is_none());
+        assert!(
+            ask_address(
+                &mut io::Cursor::new(""),
+                &mut Vec::new(),
+                Network::Main,
+                None
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn the_last_address_is_offered_and_enter_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join(MEMORY_FOLDER);
+        let address = |n: u8, network| {
+            Address::from_lock(&ltr_consensus::testkit::TestKey::new(n).lock(), network).unwrap()
+        };
+        let (one, two) = (address(3, Network::Main), address(4, Network::Main));
+        assert!(remembered(&kept, Network::Main).is_none());
+        remember(&kept, Network::Main, &one);
+        let last = remembered(&kept, Network::Main).unwrap();
+        assert_eq!(last.to_string(), one.to_string());
+        // Each network has its own.
+        assert!(remembered(&kept, Network::Devnet).is_none());
+
+        let ask = |typed: &str| {
+            let mut out = Vec::new();
+            let got = ask_address(
+                &mut io::Cursor::new(typed.to_owned()),
+                &mut out,
+                Network::Main,
+                remembered(&kept, Network::Main),
+            );
+            (got.map(|a| a.to_string()), String::from_utf8(out).unwrap())
+        };
+        let (got, text) = ask("\n");
+        assert_eq!(got, Some(one.to_string()));
+        assert!(text.contains(&one.to_string()), "{text}");
+        assert_eq!(ask(&format!("{two}\n")).0, Some(two.to_string()));
+        // A file that holds anything else is not offered.
+        std::fs::write(memory(&kept, Network::Main), "lt1nonsense").unwrap();
+        assert!(remembered(&kept, Network::Main).is_none());
     }
 }

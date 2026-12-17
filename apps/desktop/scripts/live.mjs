@@ -697,6 +697,83 @@ async function stepTestnetMining() {
   console.log(`ltr-miner.exe command line:\n${minerCommandLines()}`);
 }
 
+const minerPid = () => running("ltr-miner")[0]?.[0];
+const kill = (pid) => spawnSync("taskkill", ["/PID", String(pid), "/F"]);
+/** The card says "running" and an ltr-miner.exe other than `old` runs. */
+const minesAgain = (what, ms, old) =>
+  waitFor(what, ms, async () => {
+    const pid = minerPid();
+    return pid !== undefined && pid !== old && (await appStatus()).mining.state === "running" ? pid : false;
+  });
+
+/** The command Windows runs at sign-in (an elevated app writes it for the machine, as on this runner; a person's for the user). */
+function signInEntry() {
+  for (const root of ["HKCU", "HKLM"]) {
+    const r = spawnSync("reg", ["query", `${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`, "/v", "Lataris"], { encoding: "utf8" });
+    const command = /Lataris\s+REG_SZ\s+(.+)/.exec(r.stdout ?? "")?.[1]?.trim();
+    if (r.status === 0 && command) return { root, command };
+  }
+  return null;
+}
+/** Run `command` as Windows does: the whole line to CreateProcess, with no shell. */
+function runAtSignIn(command) {
+  const out = psText(`(Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${command.replaceAll("'", "''")}' }).ReturnValue`);
+  if (out.trim() !== "0") throw new Error(`Windows did not start ${command}: ${out}`);
+}
+/** As when the computer loses its power: the app and everything it started end at once. */
+async function powerOff() {
+  await closeUi();
+  killLeftovers();
+  await waitFor("every Lataris process to be gone", 60_000, () => alive().length === 0);
+}
+
+async function stepTestnetKeepsGoing() {
+  const first = minerPid();
+  kill(first);
+  const second = await minesAgain("the miner to be started again", 60_000, first);
+  pass(`ltr-miner.exe (${first}) ended behind the app's back: it was started again by itself (${second})`);
+
+  const node = running("latarisd")[0][0];
+  kill(node);
+  const third = await minesAgain("the node and the miner to come back", limit(300_000), second);
+  pass(`latarisd.exe (${node}) ended behind the app's back: the node (${running("latarisd")[0]?.[0]}) and mining (${third}) came back by themselves`);
+
+  const entry = signInEntry();
+  const p = (await appStatus()).preferences;
+  if (entry && /--background/.test(entry.command) && p.start_at_login && p.keep_running) pass(`starting mining turned on the start at sign-in (${entry.root}: ${entry.command}) and running in the background`);
+  else throw new Error(`after Start the sign-in entry is ${JSON.stringify(entry)}, the preferences ${JSON.stringify(p)}`);
+
+  await powerOff();
+  const t0 = Date.now();
+  runAtSignIn(entry.command);
+  state.appPid = await waitFor("the app at sign-in", 60_000, () => running("lataris-desktop")[0]?.[0]);
+  await openUi();
+  await minesAgain("mining after the restart, with nothing pressed", limit(300_000), third);
+  pass(`after a restart the app started from its sign-in entry and mined by itself ${Math.round((Date.now() - t0) / 1000)} s later`);
+  const windows = lib.appWindows(state.appPid).output;
+  const shown = windows.split(/\r?\n/).filter((l) => /Tauri Window visible/.test(l));
+  if (shown.length === 0) pass("it did so from the tray: no window opened by itself");
+  else fail(`windows opened by themselves at sign-in: ${shown.join("; ")}`);
+}
+
+async function stepTestnetStaysOff() {
+  const p = (await appStatus()).preferences;
+  if (!p.mining_on && !p.start_at_login && !p.keep_running && signInEntry() === null) pass("Stop turned the start at sign-in and the background off again, and forgot mining");
+  else fail(`after Stop the preferences are ${JSON.stringify(p)}, the sign-in entry ${JSON.stringify(signInEntry())}`);
+  await powerOff();
+  startWindowsApp("a", "app-testnet-after-stop.log");
+  state.appPid = await waitFor("the app", 60_000, () => running("lataris-desktop")[0]?.[0]);
+  await openUi();
+  await waitFor("the app to run", limit(300_000), async () => {
+    const s = await appStatus();
+    return s.phase === "running" && s.wallet_info?.loaded;
+  });
+  await sleep(20_000);
+  const m = (await appStatus()).mining;
+  if (m.state === "off" && running("ltr-miner").length === 0) pass("started again after Stop, the app does not mine");
+  else fail(`started again after Stop, the app's mining state is ${m.state}, ltr-miner.exe ${minerPid() ?? "does not run"}`);
+}
+
 async function stepTestnetStop() {
   await setMining(false);
   const t0 = Date.now();
@@ -769,9 +846,12 @@ try {
     ok.testSync = ok.testFirstRun ? await step("C3. the testnet node syncs from the public seeds to the explorer's tip", stepTestnetSync) : (skip("C3", "C2"), false);
     ok.testWallet = ok.testFirstRun ? await step("C3b. a wallet is created, its address starts with tlt1", stepTestnetWallet) : (skip("C3b", "C2"), false);
     ok.testMining = ok.testWallet ? await step("C4. the published miner is accepted and mines on testnet", stepTestnetMining) : (skip("C4", "C3b"), false);
+    ok.keeps = ok.testMining ? await step("C4b. mining keeps itself going: killed, crashed, restarted", stepTestnetKeepsGoing) : (skip("C4b", "C4"), false);
     if (ok.testFirstRun) {
       // Whatever happened in C4, mining is stopped here (Stop is always allowed).
-      await step("C5. mining stops", stepTestnetStop);
+      ok.stop = await step("C5. mining stops", stepTestnetStop);
+      if (ok.keeps && ok.stop) await step("C5b. after Stop nothing starts by itself", stepTestnetStaysOff);
+      else skip("C5b", "C4b and C5");
     }
     if (ok.testWallet && fs.existsSync(path.join(binDir, "ltr-miner.exe"))) await step("C6. the miner opened as File Explorer opens it", stepTestnetGuided);
     else skip("C6", "C4 (the accepted miner) and C3b");

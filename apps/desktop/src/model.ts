@@ -874,6 +874,7 @@ export function standingText(p: Pick<Payment, "standing" | "confirmations">): st
 export function miningText(m: Pick<Mining, "state">): string {
   if (m.state === "running") return t("model.mining_running");
   if (m.state === "paused_on_battery") return t("model.mining_paused");
+  if (m.state === "waiting") return t("model.mining_waiting");
   return t("model.mining_off");
 }
 

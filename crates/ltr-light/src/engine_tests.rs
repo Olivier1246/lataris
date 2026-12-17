@@ -2802,6 +2802,29 @@ fn a_submitted_block_skips_a_peer_on_another_branch_at_the_same_height() {
     );
 }
 
+/// On a network with no block yet, the first block found goes out at once: an empty answer from a
+/// peer says it is at genesis too (there is no block below the tip to ask from).
+#[test]
+fn the_first_block_of_a_network_is_sent_at_once() {
+    let c = chain(0, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    sim.add(1, SimPeer::honest(&c));
+    sim.settle();
+    assert_eq!(tip_height(&sim.status()), Some(0));
+    let grown = Arc::new(grow(Some(&c), 0, 1, &Spec::default(), 9));
+    let block = grown.blocks[1].clone();
+    sim.feed(Input::SubmitBlock(Box::new(block.clone())));
+    assert_eq!(sim.engine.submitted(&block.hash()), Some(1));
+    assert!(
+        sim.peers[&1]
+            .sent
+            .iter()
+            .any(|m| matches!(m, Message::Block(b) if b.hash() == block.hash())),
+        "{:?}",
+        sim.peers[&1].sent
+    );
+}
+
 /// A found block that no peer can take yet (none has shown the tip) is kept, and goes to the
 /// first peer that shows the tip while the block still builds on it: it is not lost.
 #[test]

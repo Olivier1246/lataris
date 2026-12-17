@@ -957,6 +957,12 @@ impl Engine {
             p.shown_all = true;
             // Nothing after our locator, which starts below our tip: its chain ends on ours,
             // short of our tip.
+            // At genesis there is no block below the tip to ask from: the empty answer says that
+            // its tip is genesis too.
+            if tip == 0 {
+                self.set_best(id, 0, Some(self.chain.tip().hash));
+                return;
+            }
             let best = p.version.start_height.min(tip.saturating_sub(1));
             self.set_best(id, best, None);
             return;

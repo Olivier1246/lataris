@@ -174,7 +174,8 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 say "packages"
 apt-get update -q
-pkgs=(nftables chrony unattended-upgrades apt-listchanges ca-certificates curl gnupg openssh-client
+# p7zip-full: release.sh --verify reads the app out of the Windows installer, to check that it takes the miner's zip.
+pkgs=(nftables chrony unattended-upgrades apt-listchanges ca-certificates curl gnupg openssh-client p7zip-full
       zstd age python3 sshguard debian-keyring debian-archive-keyring)
 if [ "$docker_mode" = 0 ]; then
   pkgs+=(prometheus-node-exporter)

@@ -364,7 +364,7 @@ export const ja: Readonly<Record<string, string>> = {
   "how.asert.title": "難易度：ASERT、ブロックごと",
   // {halflife} is a number of seconds
   "how.asert.p1": "難易度は、ASERT（aserti3-2d の構成）により、整数演算でブロックごとに再計算されます。アンカーブロックと最新のブロックだけに依存します。予定より 2 日（{halflife} 秒）遅れるごとに難易度は半分になり、2 日進むごとに倍になります。",
-  "how.asert.p2": "ローンチ時は、ブロック {height}（約 {days} 日）までの半減期が 1 時間です。その後、ASERT はそのブロックで再アンカーし、2 日を使います。この速い立ち上がりにより、難易度が本当のハッシュレートを見つけるまでの間に、どのマイナーも安いコインを集められません。[ローンチ期間](/monetary-policy#launch)を参照。",
+  "how.asert.p2": "半減期は、ブロック {height}（約 {days} 日）まで 1 時間です。その後、ASERT はそのブロックで再アンカーし、2 日を使います。この速い立ち上がりにより、難易度が本当のハッシュレートを見つけるまでの間に、どのマイナーも安いコインを集められません。[ローンチ期間](/monetary-policy#launch)を参照。",
 
   "how.addresses.title": "アドレス",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const ja: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "ローンチ",
   "monetary.eras.starts.years": "約 {years} 年後",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "時代 {era} は高さ {height} から始まります。高さ 0 はジェネシスブロックで、何も支払いません。高さ 1 から {free} も何も支払いません（下のローンチ期間）。この時代の残りは 1 ブロックあたり {coins} LTR を支払います。",
+  "monetary.eras.p1": "時代 {era} は高さ {height} から始まります。高さ 0 はジェネシスブロックで、何も支払いません。高さ 1 から {free} も何も支払いませんでした（下のローンチ期間）。この時代の残りは 1 ブロックあたり {coins} LTR を支払います。",
 
   "monetary.launch.title": "ローンチ期間",
-  "monetary.launch.p1": "新しいチェーンは最も低い難易度から始まります。何も規則がなければ、大きなハッシュレートで最初に来た人が、難易度が追いつく前に、速く安く大量のブロックをマイニングできてしまいます。2 つのルールがこれを防ぎます。",
-  "monetary.launch.li1": "ブロック 1 から {free}（約 {days} 日）は**ブロック報酬がなく**、手数料だけです。難易度と競争しても得るものはありません。",
+  "monetary.launch.p1": "新しいチェーンは最も低い難易度から始まります。何も規則がなければ、大きなハッシュレートで最初に来た人が、難易度が追いつく前に、速く安く大量のブロックをマイニングできてしまいます。2 つのルールがこれを防ぎます。1 つ目はすでに終わり、2 つ目は今も続いています。",
+  "monetary.launch.li1": "ブロック 1 から {free}（約 {days} 日）は**ブロック報酬がなく**、手数料だけでした。難易度と競争しても得るものはありませんでした。ブロック {first} 以降は、すべてのブロックがブロック報酬と手数料を支払います。",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "ブロック {height}（約 {days} 日）までは、難易度の半減期が 2 日ではなく 1 時間（{halflife} 秒）なので、ハッシュレートの急増が {times} 倍速く吸収されます。その後、ASERT はそのブロックで再アンカーし、なめらかに続きます。",
   "monetary.launch.p2": "ローンチのシミュレーションでは、1 EH/s のマイナーが公平な取り分を超えて得る供給量は約 0.03〜0.06% で、これらのルールがない場合の 1〜3% と比べて小さくなります。",
-  "monetary.launch.p3": "無報酬のブロックは何も発行しないため、供給量は単純なスケジュールより {coins} LTR 少なくなります。半減の高さは動きません。",
+  "monetary.launch.p3": "無報酬のブロックは何も発行しなかったため、供給量は単純なスケジュールより {coins} LTR 少なくなります。半減の高さは動きません。",
 
   "monetary.supply.title": "総供給量",
   "monetary.supply.total.value": "最大 {coins} LTR（`{units}` 基本単位）",
@@ -835,8 +835,8 @@ export const ja: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris は RandomX でマイニングします。一般的なプロセッサ向けに設計されたプルーフ・オブ・ワークで、ソロでもプールでも行えます。",
 
   "mining.pays.title": "ブロックが報酬を支払うとき",
-  "mining.pays.p1": "ブロック 1 から {free} まではブロック報酬がなく、手数料だけです。これが[ローンチ期間](/monetary-policy#launch)です。ブロック {first} が、{coins} LTR を支払う最初のブロックです。",
-  "mining.pays.p2": "ブロックの報酬は、そのブロックの {blocks} ブロック後から使えます。エクスプローラーの[供給量ページ](https://explorer.lataris.com/supply)には、ローンチ期間の残りブロック数が表示されます。",
+  "mining.pays.p1": "ブロック 1 から {free} まではブロック報酬がなく、手数料だけでした。これが[ローンチ期間](/monetary-policy#launch)でした。ブロック {first} 以降は、すべてのブロックが {coins} LTR と手数料を支払います。",
+  "mining.pays.p2": "ブロックの報酬は、そのブロックの {blocks} ブロック後から使えます。ブロック報酬は {interval} ブロックごとに半減します。[金融政策](/monetary-policy)を参照してください。",
   "mining.odds.title": "ブロックを見つける頻度",
   "mining.odds.p1": "ネットワークは約 1 分ごとに 1 ブロックを見つけます。ブロックに対するあなたの期待シェアは、あなたのハッシュレートをネットワークのハッシュレートで割った値です。たとえば、{network} H/s のネットワークで {mine} H/s なら、約 {ratio} ブロックに 1 ブロックを見つけ、約 {minutes} 分に 1 回になります。",
   "mining.odds.p2": "エクスプローラーの[マイニングページ](https://explorer.lataris.com/mining)にネットワークのハッシュレートが表示されます。[プール](/mining#pool)は、より少額をより頻繁に支払います。",
@@ -886,7 +886,7 @@ export const ja: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "マイナー向けのローンチ",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.other": "最初の {blocks} ブロック（約 {days} 日）はブロック報酬がなく、手数料だけです。最初に難易度と競争しても報酬はありません。",
+  "mining.launch.free.other": "最初の {blocks} ブロック（約 {days} 日）はブロック報酬がなく、手数料だけでした。最初に難易度と競争しても報酬はありませんでした。",
   "mining.launch.halflife.other": "最初の {blocks} ブロック（約 {days} 日）は難易度の半減期が 1 時間なので、あとから入ってきた大きなマイナーが得るのは、自分の取り分をわずかに上回る程度です。",
   "mining.launch.maturity.other": "マイニングしたコインは、{blocks} ブロック（約 {hours} 時間）後に使えます。",
   "mining.launch.schedule": "完全なスケジュールは[金融政策](/monetary-policy)を参照してください。",
@@ -1043,7 +1043,7 @@ export const ja: Readonly<Record<string, string>> = {
   "faq.ltr.q": "LTR はどこで入手できますか？",
   "faq.ltr.a": "マイニングで入手できます。お使いのコンピューターのプロセッサで、ソロまたはプールを通じて[マイニング](/mining)してください。Bitcoin、Ether、USDC を LTR にスワップすることはメインネットでは受け付けておらず、コインに価値がないテストネットで行います：[スワップ](/wallets#swaps)を参照してください。プロジェクトは LTR を販売しておらず、プレマイン、トークンセール、割り当てもありません。すべてのコインはマイニングされます。",
   "faq.live.q": "メインネットはいつ始まりましたか？",
-  "faq.live.a": "メインネットは{date}に始まりました。ジェネシスブロックはコード内で固定され、その時刻を含みます。最初の{blocks}ブロックには補助金がないため、開始時に難易度を競っても報酬はありません。[マイニング](/mining#launch)を参照してください。",
+  "faq.live.a": "メインネットは{date}に始まりました。ジェネシスブロックはコード内で固定され、その時刻を含みます。最初の{blocks}ブロックには補助金がなかったため、開始時に難易度を競っても報酬はありませんでした。ブロック{first}以降は、すべてのブロックが {coins} LTR と手数料を支払います。[マイニング](/mining#launch)を参照してください。",
   "faq.live.provisional": "メインネットは、ローンチ時に公開されるジェネシスブロックから始まり、ノードはその時刻の2時間前以降にのみメインブロックを受け入れます。最初の{blocks}ブロックには補助金がないため、開始時に難易度を競っても報酬はありません。[マイニング](/mining#launch)を参照してください。",
   "faq.genesis.q": "メインネットのジェネシスブロックとは何ですか？",
   "faq.genesis.a": "コードと仕様で固定されている最初のブロックです。その時刻は{date}で、「{message}」というメッセージを含みます。唯一の出力は使用できないデータキャリアなので、マイニングされていないコインを持つ人はいません。ハッシュは`{hash}`です。メインネット上のノードは`{command}`でこれを出力でき、誰でもブロックを再構築して比較できます。",

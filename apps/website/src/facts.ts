@@ -146,7 +146,7 @@ export const STATUS = {
   launchPeriod: {
     status: "done",
     doc: "docs/LAUNCH.md",
-    quote: "The first 4,320 blocks (about 3 days) pay no subsidy, and for the first 43,200 blocks (about 30 days) the difficulty half-life is one hour, not two days ([SUBSIDY-1], [DIFF-1], ADR 0013).",
+    quote: "The first 4,320 blocks (about 3 days) paid no subsidy, and for the first 43,200 blocks (about 30 days) the difficulty half-life is one hour, not two days ([SUBSIDY-1], [DIFF-1], ADR 0013).",
   },
   mainLaunch: {
     // The FAQ and the monetary policy page: main starts at its genesis time, from a block made at launch.

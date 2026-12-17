@@ -7,7 +7,7 @@ decided rather than drifted into. Each principle names how anyone can check it.
 | Principle | What it means | How to check it |
 |---|---|---|
 | **Fair launch** | No premine, no founder reward, no token sale, no allocation of any kind. Every coin is mined | The genesis output is a data carrier of value 0 and cannot be spent ([GEN-1]). The coinbase rule allows only `subsidy + fees` ([BLK-11]). Both have test vectors |
-| **No launch windfall** | Nobody mines cheap coins while the difficulty is still finding the real hash rate | The first 4,320 blocks (about 3 days) pay no subsidy, and for the first 43,200 blocks (about 30 days) the difficulty half-life is one hour, not two days ([SUBSIDY-1], [DIFF-1], ADR 0013). `scripts/launch_sim.py` measures what a large miner gains: about 0.03–0.06 % of the supply, against 1–3 % without these rules |
+| **No launch windfall** | Nobody mines cheap coins while the difficulty is still finding the real hash rate | The first 4,320 blocks (about 3 days) paid no subsidy, and for the first 43,200 blocks (about 30 days) the difficulty half-life is one hour, not two days ([SUBSIDY-1], [DIFF-1], ADR 0013). `scripts/launch_sim.py` measures what a large miner gains: about 0.03–0.06 % of the supply, against 1–3 % without these rules |
 | **A genesis made at launch** | Main's genesis block carries the launch time and a headline quoting the latest Bitcoin block when the launch ceremony ran, so nobody could know it, or mine after it, before then. Block 1 must be later than genesis and at most two hours ahead of a node's clock, so no node accepts a main block more than two hours before the genesis time | SPEC §6.1 states the block ([GEN-1], [BLK-7], [BLK-8]); `docs/GENESIS.md` has the ceremony; "The launch block" below shows how to rebuild it |
 | **Mining open to ordinary hardware** | Proof of work is RandomX-LTR, designed for general-purpose processors: random programs over a 2 GiB dataset. Fast mining needs about 2 GB of memory; with less, a computer mines in the slower light mode. Rented and borrowed processors can mine too, so confirmations are counted in work (ADR 0014) | [POW-1]–[POW-4], ADR 0022 |
 | **If ML-DSA is ever broken, lost-seed coins are frozen** | A rescue rule (dormant, ADR 0015) would let holders prove ownership with a hash preimage from their seed after a one-day wait (1,440 blocks). Coins whose holder cannot do that, because the seed is lost, stay where they are: nobody, attacker included, can move them, and nothing is confiscated or reassigned. Decided now so that it is never decided under pressure | ADR 0015, `docs/lips/draft-rescue.md` |
@@ -42,8 +42,9 @@ Each must give the hash in `contrib/genesis/main-result.json`; `crates/ltr-conse
 (`genesis_hashes_are_pinned`) pins it in the node.
 
 **What main starts with.** From block 1:
-- the launch period: blocks 1 to 4,320 pay no subsidy, and for 43,200 blocks the difficulty half-life is one
-  hour ([SUBSIDY-1], [DIFF-1], ADR 0013);
+- the launch period: blocks 1 to 4,320 paid no subsidy (block 4,321, mined on 2026-12-17, was the first to pay
+  5 LTR), and for 43,200 blocks the difficulty half-life is one hour, which is still running ([SUBSIDY-1],
+  [DIFF-1], ADR 0013);
 - the policy tree (version 0x05: swaps, inheritance, vault delays) active from genesis ([PT-TREE], LIP-2); the
   SLH-DSA and hybrid outputs (0x03, 0x04) stay reserved ([LOCK-5], ADR 0016);
 - DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com`, the same servers as the

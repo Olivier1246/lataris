@@ -364,7 +364,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "how.asert.title": "难度：ASERT，每个区块调整",
   // {halflife} is a number of seconds
   "how.asert.p1": "难度每个区块都用 ASERT（aserti3-2d 构造）以整数运算重新计算。它只取决于一个锚定区块和最新区块。每落后进度两天（{halflife} 秒），难度减半；每领先两天，难度加倍。",
-  "how.asert.p2": "启动时，半衰期为一小时，持续到区块 {height}（约 {days} 天）。之后 ASERT 在该区块上重新锚定，改用两天。快速起步可以避免任何矿工在难度找到真实哈希率的过程中收集廉价的币。见[启动期](/monetary-policy#launch)。",
+  "how.asert.p2": "半衰期为一小时，持续到区块 {height}（约 {days} 天）。之后 ASERT 在该区块上重新锚定，改用两天。快速起步可以避免任何矿工在难度找到真实哈希率的过程中收集廉价的币。见[启动期](/monetary-policy#launch)。",
 
   "how.addresses.title": "地址",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const zhCN: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "启动",
   "monetary.eras.starts.years": "约 {years} 年后",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "第 {era} 纪元从高度 {height} 开始：高度 0 是创世区块，不支付任何补贴。高度 1 到 {free} 同样不支付（见下面的启动期）。该纪元的其余部分每个区块支付 {coins} LTR。",
+  "monetary.eras.p1": "第 {era} 纪元从高度 {height} 开始：高度 0 是创世区块，不支付任何补贴。高度 1 到 {free} 同样未支付（见下面的启动期）。该纪元的其余部分每个区块支付 {coins} LTR。",
 
   "monetary.launch.title": "启动期",
-  "monetary.launch.p1": "新链从最低难度开始。如果没有规则约束，最先带着大量哈希率到来的人会在难度赶上之前，又快又便宜地挖出许多区块。两条规则防止了这种情况。",
-  "monetary.launch.li1": "区块 1 到 {free}（约 {days} 天）**没有补贴**，只有手续费。与难度赛跑没有任何好处。",
+  "monetary.launch.p1": "新链从最低难度开始。如果没有规则约束，最先带着大量哈希率到来的人会在难度赶上之前，又快又便宜地挖出许多区块。两条规则防止了这种情况：第一条已经结束，第二条仍在运行。",
+  "monetary.launch.li1": "区块 1 到 {free}（约 {days} 天）**未支付补贴**，只有手续费，当时与难度赛跑没有任何好处。自区块 {first} 起，每个区块支付补贴外加手续费。",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "到区块 {height}（约 {days} 天）为止，难度半衰期是一小时（{halflife} 秒）而不是两天，所以哈希率的突增被吸收的速度快 {times} 倍。之后 ASERT 在该区块上重新锚定，并平稳地继续。",
   "monetary.launch.p2": "在一次启动模拟中，拥有 1 EH/s 的矿工比其公平份额多得约 0.03–0.06% 的供应量，而没有这些规则时为 1–3%。",
-  "monetary.launch.p3": "免费区块不发行任何币，所以供应量比简单时间表少 {coins} LTR。减半的高度不会移动。",
+  "monetary.launch.p3": "免费区块没有发行任何币，所以供应量比简单时间表少 {coins} LTR。减半的高度不会移动。",
 
   "monetary.supply.title": "总供应量",
   "monetary.supply.total.value": "最多 {coins} LTR（`{units}` 基本单位）",
@@ -835,8 +835,8 @@ export const zhCN: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris 使用 RandomX 挖矿，这是一种为普通处理器设计的工作量证明，可单独挖矿或通过矿池挖矿。",
 
   "mining.pays.title": "区块何时有奖励",
-  "mining.pays.p1": "区块 1 到 {free} 没有补贴，只有手续费：这是[启动期](/monetary-policy#launch)。区块 {first} 是第一个支付 {coins} LTR 的区块。",
-  "mining.pays.p2": "一个区块的奖励在该区块之后 {blocks} 个区块才能花费。区块浏览器的[供应量页面](https://explorer.lataris.com/supply)显示启动期还剩多少个区块。",
+  "mining.pays.p1": "区块 1 到 {free} 没有支付补贴，只有手续费：那就是[启动期](/monetary-policy#launch)。自区块 {first} 起，每个区块支付 {coins} LTR 外加手续费。",
+  "mining.pays.p2": "一个区块的奖励在该区块之后 {blocks} 个区块才能花费。补贴每 {interval} 个区块减半：见[货币政策](/monetary-policy)。",
   "mining.odds.title": "你多久能找到一个区块",
   "mining.odds.p1": "全网大约每分钟找到一个区块。你预期占有的区块比例是你的哈希率除以全网哈希率。例如，{mine} H/s 对比 {network} H/s 的网络，大约每 {ratio} 个区块找到一个，也就是大约每 {minutes} 分钟一个。",
   "mining.odds.p2": "区块浏览器的[挖矿页面](https://explorer.lataris.com/mining)显示全网哈希率。[矿池](/mining#pool)会更频繁地支付较小的金额。",
@@ -886,7 +886,7 @@ export const zhCN: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "给矿工的启动说明",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.other": "前 {blocks} 个区块（约 {days} 天）没有补贴，只有手续费。一开始与难度赛跑得不到任何奖励。",
+  "mining.launch.free.other": "前 {blocks} 个区块（约 {days} 天）未支付补贴，只有手续费。当初与难度赛跑得不到任何奖励。",
   "mining.launch.halflife.other": "在前 {blocks} 个区块（约 {days} 天）内，难度的半衰期是一小时，所以进入的大矿工获得的不会比他应得的份额多多少。",
   "mining.launch.maturity.other": "挖出的币在 {blocks} 个区块（约 {hours} 小时）之后才能花费。",
   "mining.launch.schedule": "完整时间表见[货币政策](/monetary-policy)。",
@@ -1043,7 +1043,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "faq.ltr.q": "在哪里可以获取 LTR？",
   "faq.ltr.a": "通过挖矿获取。你可以在自己的电脑处理器上[挖矿](/mining)，单独挖矿或通过矿池挖矿。用 Bitcoin、Ether 或 USDC 兑换 LTR 在主网上已关闭，只在测试网上进行，那里的币没有价值：见[兑换](/wallets#swaps)。该项目不出售 LTR，也没有预挖、代币销售或分配：每个币都通过挖矿产生。",
   "faq.live.q": "主网是何时启动的？",
-  "faq.live.a": "主网已于 {date} 启动。其创世区块已固定在代码中并包含该时间。最初的 {blocks} 个区块不支付补贴，因此启动时无需争抢难度奖励。见[挖矿](/mining#launch)。",
+  "faq.live.a": "主网已于 {date} 启动。其创世区块已固定在代码中并包含该时间。最初的 {blocks} 个区块未支付补贴，因此启动时无需争抢难度奖励。自区块 {first} 起，每个区块支付 {coins} LTR 外加手续费。见[挖矿](/mining#launch)。",
   "faq.live.provisional": "主网从其创世区块开始，该区块在启动时发布，节点只接受其时间前两小时起的主网区块。最初的 {blocks} 个区块不支付补贴，因此启动时无需争抢难度奖励。见[挖矿](/mining#launch)。",
   "faq.genesis.q": "什么是主网的创世区块？",
   "faq.genesis.a": "它是第一个区块，已固定在代码和规范中。其时间为 {date}，并包含消息“{message}”。它唯一的输出是一个无法花费的数据载体，因此没有人持有未经挖矿产生的币。其哈希为 `{hash}`。主网上的节点会用 `{command}` 打印该区块，任何人都可以重建该区块并进行比较。",

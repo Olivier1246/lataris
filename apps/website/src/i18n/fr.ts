@@ -364,7 +364,7 @@ export const fr: Readonly<Record<string, string>> = {
   "how.asert.title": "Difficulté : ASERT, à chaque bloc",
   // {halflife} is a number of seconds
   "how.asert.p1": "La difficulté est recalculée à chaque bloc avec ASERT (la construction aserti3-2d), en arithmétique entière. Elle ne dépend que d’un bloc d’ancrage et du dernier bloc. Chaque tranche de deux jours ({halflife} s) de retard sur le calendrier divise la difficulté par deux, et chaque tranche de deux jours d’avance la double.",
-  "how.asert.p2": "Au lancement, la demi-vie est d’une heure jusqu’au bloc {height} (environ {days} jours). Ensuite ASERT se réancre sur ce bloc et utilise deux jours. Ce démarrage rapide empêche un mineur de récolter des pièces bon marché pendant que la difficulté trouve le vrai taux de hachage. Voir [la période de lancement](/monetary-policy#launch).",
+  "how.asert.p2": "La demi-vie est d’une heure jusqu’au bloc {height} (environ {days} jours). Ensuite ASERT se réancre sur ce bloc et utilise deux jours. Ce démarrage rapide empêche un mineur de récolter des pièces bon marché pendant que la difficulté trouve le vrai taux de hachage. Voir [la période de lancement](/monetary-policy#launch).",
 
   "how.addresses.title": "Adresses",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const fr: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "le lancement",
   "monetary.eras.starts.years": "environ {years} ans",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "L’ère {era} commence à la hauteur {height} : la hauteur 0 est le bloc de genèse, qui ne verse rien. Les hauteurs 1 à {free} ne versent rien non plus (la période de lancement, ci-dessous). Le reste de l’ère verse {coins} LTR par bloc.",
+  "monetary.eras.p1": "L’ère {era} commence à la hauteur {height} : la hauteur 0 est le bloc de genèse, qui ne verse rien. Les hauteurs 1 à {free} n’ont rien versé non plus (la période de lancement, ci-dessous). Le reste de l’ère verse {coins} LTR par bloc.",
 
   "monetary.launch.title": "La période de lancement",
-  "monetary.launch.p1": "Une nouvelle chaîne démarre à sa difficulté la plus faible. Sans règle pour l’empêcher, celui qui arriverait le premier avec beaucoup de puissance de hachage minerait beaucoup de blocs vite et à bas coût avant que la difficulté ne rattrape. Deux règles l’en empêchent.",
-  "monetary.launch.li1": "Les blocs 1 à {free} (environ {days} jours) **ne versent aucune subvention**, seulement des frais. Il n’y a rien à gagner à courir contre la difficulté.",
+  "monetary.launch.p1": "Une nouvelle chaîne démarre à sa difficulté la plus faible. Sans règle pour l’empêcher, celui qui arriverait le premier avec beaucoup de puissance de hachage minerait beaucoup de blocs vite et à bas coût avant que la difficulté ne rattrape. Deux règles l’en empêchent : la première est arrivée à son terme, la seconde est toujours en vigueur.",
+  "monetary.launch.li1": "Les blocs 1 à {free} (environ {days} jours) **n’ont versé aucune subvention**, seulement des frais : il n’y avait rien à gagner à courir contre la difficulté. Depuis le bloc {first}, chaque bloc verse la subvention plus les frais.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "Jusqu’au bloc {height} (environ {days} jours), la demi-vie de la difficulté est d’une heure ({halflife} s) et non de deux jours : un saut du taux de hachage est donc absorbé {times} fois plus vite. Ensuite ASERT se réancre sur ce bloc et continue en douceur.",
   "monetary.launch.p2": "Dans une simulation du lancement, un mineur disposant de 1 EH/s gagne environ 0,03 à 0,06 % de l’offre au-delà de sa part équitable, contre 1 à 3 % sans ces règles.",
-  "monetary.launch.p3": "Les blocs libres n’émettent rien, donc l’offre est inférieure de {coins} LTR à celle du calendrier simple. Les hauteurs des réductions de moitié ne bougent pas.",
+  "monetary.launch.p3": "Les blocs libres n’ont rien émis, donc l’offre est inférieure de {coins} LTR à celle du calendrier simple. Les hauteurs des réductions de moitié ne bougent pas.",
 
   "monetary.supply.title": "L’offre totale",
   "monetary.supply.total.value": "au plus {coins} LTR (`{units}` unités de base)",
@@ -835,8 +835,8 @@ export const fr: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris se mine avec RandomX, une preuve de travail conçue pour les processeurs ordinaires, en solo ou via un pool.",
 
   "mining.pays.title": "Quand un bloc paie",
-  "mining.pays.p1": "Les blocs 1 à {free} ne versent aucune subvention, seulement des frais : c’est la [période de lancement](/monetary-policy#launch). Le bloc {first} est le premier à verser {coins} LTR.",
-  "mining.pays.p2": "La récompense d’un bloc peut être dépensée {blocks} blocs après lui. La [page de l’offre de l’explorateur](https://explorer.lataris.com/supply) indique combien de blocs de la période de lancement restent.",
+  "mining.pays.p1": "Les {free} premiers blocs n’ont versé aucune subvention, seulement des frais : c’était la [période de lancement](/monetary-policy#launch). Depuis le bloc {first}, chaque bloc verse {coins} LTR plus ses frais.",
+  "mining.pays.p2": "La récompense d’un bloc peut être dépensée {blocks} blocs après lui. La subvention est divisée par deux tous les {interval} blocs : voir [Politique monétaire](/monetary-policy).",
   "mining.odds.title": "À quelle fréquence vous trouvez un bloc",
   "mining.odds.p1": "Le réseau trouve un bloc environ chaque minute. Votre part attendue des blocs est votre taux de hachage divisé par le taux de hachage du réseau. Par exemple, {mine} H/s face à un réseau de {network} H/s trouve environ un bloc sur {ratio}, soit environ un toutes les {minutes} minutes.",
   "mining.odds.p2": "La [page du minage de l’explorateur](https://explorer.lataris.com/mining) indique le taux de hachage du réseau. Un [pool](/mining#pool) verse des montants plus petits plus souvent.",
@@ -886,8 +886,8 @@ export const fr: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "Le lancement, pour les mineurs",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.one": "Les {blocks} premiers blocs (environ {days} jour) ne versent aucune subvention, seulement des frais. Courir contre la difficulté au début ne rapporte rien.",
-  "mining.launch.free.other": "Les {blocks} premiers blocs (environ {days} jours) ne versent aucune subvention, seulement des frais. Courir contre la difficulté au début ne rapporte rien.",
+  "mining.launch.free.one": "Les {blocks} premiers blocs (environ {days} jour) n’ont versé aucune subvention, seulement des frais. Courir contre la difficulté au début ne rapportait rien.",
+  "mining.launch.free.other": "Les {blocks} premiers blocs (environ {days} jours) n’ont versé aucune subvention, seulement des frais. Courir contre la difficulté au début ne rapportait rien.",
   "mining.launch.halflife.one": "Pendant les {blocks} premiers blocs (environ {days} jour), la demi-vie de la difficulté est d’une heure ; un gros mineur qui arrive ne gagne donc guère plus que sa part.",
   "mining.launch.halflife.other": "Pendant les {blocks} premiers blocs (environ {days} jours), la demi-vie de la difficulté est d’une heure ; un gros mineur qui arrive ne gagne donc guère plus que sa part.",
   "mining.launch.maturity.one": "Une pièce minée peut être dépensée après {blocks} blocs (environ {hours} heure).",
@@ -1053,7 +1053,7 @@ export const fr: Readonly<Record<string, string>> = {
   "faq.ltr.q": "Où obtenir des LTR ?",
   "faq.ltr.a": "En les minant. [Minez](/mining) sur le processeur de votre ordinateur, en solo ou par l’intermédiaire d’un pool. Échanger Bitcoin, Ether ou USDC contre des LTR est fermé sur le réseau principal et se fait sur le réseau de test, où les pièces n’ont aucune valeur : voir [Swaps](/wallets#swaps). Le projet ne vend aucun LTR, et il n’y a ni préminage, ni vente de jetons, ni allocation : chaque pièce est minée.",
   "faq.live.q": "Quand le réseau principal a-t-il démarré ?",
-  "faq.live.a": "Le réseau principal a démarré à {date}. Son bloc de genèse est fixé dans le code et porte cette heure. Les {blocks} premiers blocs ne versent aucune subvention, il n’y a donc aucune récompense à devancer la difficulté au démarrage. Voir [Minage](/mining#launch).",
+  "faq.live.a": "Le réseau principal a démarré à {date}. Son bloc de genèse est fixé dans le code et porte cette heure. Les {blocks} premiers blocs n’ont versé aucune subvention, il n’y avait donc aucune récompense à devancer la difficulté au démarrage. Depuis le bloc {first}, chaque bloc verse {coins} LTR plus les frais. Voir [Minage](/mining#launch).",
   "faq.live.provisional": "Le réseau principal démarre à son bloc de genèse, publié au lancement, et les nœuds n’acceptent les blocs principaux qu’à partir de deux heures avant son heure. Les {blocks} premiers blocs ne versent aucune subvention, il n’y a donc aucune récompense à devancer la difficulté au démarrage. Voir [Minage](/mining#launch).",
   "faq.genesis.q": "Qu’est-ce que le bloc de genèse du réseau principal ?",
   "faq.genesis.a": "Son premier bloc, fixé dans le code et dans la spécification. Son heure est {date}, et il porte le message « {message} ». Sa sortie unique est un support de données qui ne peut pas être dépensé ; personne ne détient donc de pièces qui n’ont pas été minées. Son hash est `{hash}`. Un nœud sur le réseau principal l’affiche avec `{command}`, et chacun peut reconstruire le bloc et le comparer.",
@@ -1095,7 +1095,7 @@ export const fr: Readonly<Record<string, string>> = {
   "offline.asked": "{page} n’est pas encore conservée sur cet appareil. Elle s’ouvrira dès que la connexion sera rétablie.",
   "offline.unknown": "Cette page n’est pas encore conservée sur cet appareil. Elle s’ouvrira dès que la connexion sera rétablie.",
   "offline.kept": "Conservée sur cet appareil",
-  "mining.launch.free.many": "Les {blocks} premiers blocs (environ {days} jours) ne versent aucune subvention, seulement des frais. Courir contre la difficulté au début ne rapporte rien.",
+  "mining.launch.free.many": "Les {blocks} premiers blocs (environ {days} jours) n’ont versé aucune subvention, seulement des frais. Courir contre la difficulté au début ne rapportait rien.",
   "mining.launch.halflife.many": "Pendant les {blocks} premiers blocs (environ {days} jours), la demi-vie de la difficulté est d’une heure ; un gros mineur qui arrive ne gagne donc guère plus que sa part.",
   "mining.launch.maturity.many": "Une pièce minée peut être dépensée après {blocks} de blocs (environ {hours} heures).",
   "status.ago.days.many": "il y a {n} jours",

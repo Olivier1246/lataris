@@ -364,7 +364,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "how.asert.title": "Dificuldade: ASERT, a cada bloco",
   // {halflife} is a number of seconds
   "how.asert.p1": "A dificuldade é recalculada a cada bloco com ASERT (a construção aserti3-2d), em aritmética inteira. Ela depende apenas de um bloco âncora e do último bloco. Cada dois dias ({halflife} s) de atraso em relação ao cronograma reduz a dificuldade pela metade, e cada dois dias de adiantamento a dobra.",
-  "how.asert.p2": "No lançamento, a meia-vida é de uma hora até o bloco {height} (cerca de {days} dias). Depois o ASERT se reancora nesse bloco e usa dois dias. O início rápido impede que qualquer minerador junte moedas baratas enquanto a dificuldade encontra a taxa de hash real. Veja [o período de lançamento](/monetary-policy#launch).",
+  "how.asert.p2": "A meia-vida é de uma hora até o bloco {height} (cerca de {days} dias). Depois o ASERT se reancora nesse bloco e usa dois dias. O início rápido impede que qualquer minerador junte moedas baratas enquanto a dificuldade encontra a taxa de hash real. Veja [o período de lançamento](/monetary-policy#launch).",
 
   "how.addresses.title": "Endereços",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const ptBR: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "o lançamento",
   "monetary.eras.starts.years": "cerca de {years} anos",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "A era {era} começa na altura {height}: a altura 0 é o bloco gênese, que não paga nada. As alturas 1 a {free} também não pagam nada (o período de lançamento, abaixo). O resto da era paga {coins} LTR por bloco.",
+  "monetary.eras.p1": "A era {era} começa na altura {height}: a altura 0 é o bloco gênese, que não paga nada. As alturas 1 a {free} também não pagaram nada (o período de lançamento, abaixo). O resto da era paga {coins} LTR por bloco.",
 
   "monetary.launch.title": "O período de lançamento",
-  "monetary.launch.p1": "Uma cadeia nova começa com a menor dificuldade. Sem uma regra contra isso, quem chegasse primeiro com muita taxa de hash minaria muitos blocos rápido e barato antes de a dificuldade se ajustar. Duas regras impedem isso.",
-  "monetary.launch.li1": "Os blocos 1 a {free} (cerca de {days} dias) **não pagam subsídio**, apenas taxas. Não há nada a ganhar correndo contra a dificuldade.",
+  "monetary.launch.p1": "Uma cadeia nova começa com a menor dificuldade. Sem uma regra contra isso, quem chegasse primeiro com muita taxa de hash minaria muitos blocos rápido e barato antes de a dificuldade se ajustar. Duas regras impedem isso: a primeira já cumpriu o seu papel e a segunda continua em vigor.",
+  "monetary.launch.li1": "Os blocos 1 a {free} (cerca de {days} dias) **não pagaram subsídio**, apenas taxas, então não havia nada a ganhar correndo contra a dificuldade. Desde o bloco {first}, cada bloco paga o subsídio mais taxas.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "Até o bloco {height} (cerca de {days} dias) a meia-vida da dificuldade é de uma hora ({halflife} s), não de dois dias, então um salto na taxa de hash é absorvido {times} vezes mais rápido. Depois o ASERT se reancora nesse bloco e segue de forma suave.",
   "monetary.launch.p2": "Em uma simulação do lançamento, um minerador com 1 EH/s ganha cerca de 0,03–0,06 % da oferta acima da sua parcela justa, contra 1–3 % sem essas regras.",
-  "monetary.launch.p3": "Os blocos livres não emitem nada, então a oferta é {coins} LTR menor que a do cronograma simples. As alturas das reduções à metade não mudam.",
+  "monetary.launch.p3": "Os blocos livres não emitiram nada, então a oferta é {coins} LTR menor que a do cronograma simples. As alturas das reduções à metade não mudam.",
 
   "monetary.supply.title": "A oferta total",
   "monetary.supply.total.value": "no máximo {coins} LTR (`{units}` unidades base)",
@@ -835,8 +835,8 @@ export const ptBR: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris é minerada com RandomX, uma prova de trabalho projetada para processadores comuns, em solo ou por meio de um pool.",
 
   "mining.pays.title": "Quando um bloco paga",
-  "mining.pays.p1": "Os blocos 1 a {free} não pagam subsídio, apenas taxas: é o [período de lançamento](/monetary-policy#launch). O bloco {first} é o primeiro a pagar {coins} LTR.",
-  "mining.pays.p2": "A recompensa de um bloco pode ser gasta {blocks} blocos depois dele. A [página de oferta do explorador](https://explorer.lataris.com/supply) mostra quantos blocos do período de lançamento ainda faltam.",
+  "mining.pays.p1": "Os primeiros {free} blocos não pagaram subsídio, apenas taxas: esse foi o [período de lançamento](/monetary-policy#launch). Desde o bloco {first}, cada bloco paga {coins} LTR mais suas taxas.",
+  "mining.pays.p2": "A recompensa de um bloco pode ser gasta {blocks} blocos depois dele. O subsídio cai pela metade a cada {interval} blocos: veja [Política monetária](/monetary-policy).",
   "mining.odds.title": "Com que frequência você encontra um bloco",
   "mining.odds.p1": "A rede encontra um bloco cerca de uma vez por minuto. Sua parcela esperada dos blocos é a sua taxa de hash dividida pela taxa de hash da rede. Por exemplo, {mine} H/s contra uma rede de {network} H/s encontra cerca de um bloco em {ratio}, cerca de um a cada {minutes} minutos.",
   "mining.odds.p2": "A [página de mineração do explorador](https://explorer.lataris.com/mining) mostra a taxa de hash da rede. Um [pool](/mining#pool) paga valores menores com mais frequência.",
@@ -886,8 +886,8 @@ export const ptBR: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "O lançamento, para mineradores",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.one": "Os primeiros {blocks} blocos (cerca de {days} dia) não pagam subsídio, apenas taxas. Não há recompensa por correr contra a dificuldade no início.",
-  "mining.launch.free.other": "Os primeiros {blocks} blocos (cerca de {days} dias) não pagam subsídio, apenas taxas. Não há recompensa por correr contra a dificuldade no início.",
+  "mining.launch.free.one": "Os primeiros {blocks} blocos (cerca de {days} dia) não pagaram subsídio, apenas taxas. Não houve recompensa por correr contra a dificuldade no início.",
+  "mining.launch.free.other": "Os primeiros {blocks} blocos (cerca de {days} dias) não pagaram subsídio, apenas taxas. Não houve recompensa por correr contra a dificuldade no início.",
   "mining.launch.halflife.one": "Nos primeiros {blocks} blocos (cerca de {days} dia) a meia-vida da dificuldade é de uma hora, então um minerador grande que chega ganha pouco mais que a sua parte.",
   "mining.launch.halflife.other": "Nos primeiros {blocks} blocos (cerca de {days} dias) a meia-vida da dificuldade é de uma hora, então um minerador grande que chega ganha pouco mais que a sua parte.",
   "mining.launch.maturity.one": "Uma moeda minerada pode ser gasta após {blocks} blocos (cerca de {hours} hora).",
@@ -1053,7 +1053,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "faq.ltr.q": "Onde consigo LTR?",
   "faq.ltr.a": "Minerando. [Minere](/mining) no processador do seu computador, sozinho ou por meio de um pool. Trocar Bitcoin, Ether ou USDC por LTR está fechado na rede principal e acontece na rede de teste, onde as moedas não têm valor: veja [Swaps](/wallets#swaps). O projeto não vende LTR, e não há pré-mineração, venda de tokens nem alocação: todas as moedas são mineradas.",
   "faq.live.q": "Quando a rede principal começou?",
-  "faq.live.a": "A rede principal começou em {date}. Seu bloco gênese é fixado no código e contém esse horário. Os primeiros {blocks} blocos não pagam subsídio, então não há recompensa por correr contra a dificuldade no início. Veja [Mineração](/mining#launch).",
+  "faq.live.a": "A rede principal começou em {date}. Seu bloco gênese é fixado no código e contém esse horário. Os primeiros {blocks} blocos não pagaram subsídio, então não houve recompensa por correr contra a dificuldade no início. Desde o bloco {first}, cada bloco paga {coins} LTR mais taxas. Veja [Mineração](/mining#launch).",
   "faq.live.provisional": "A rede principal começa em seu bloco gênese, publicado no lançamento, e os nós aceitam blocos da rede principal apenas a partir de duas horas antes do horário dele. Os primeiros {blocks} blocos não pagam subsídio, então não há recompensa por correr contra a dificuldade no início. Veja [Mineração](/mining#launch).",
   "faq.genesis.q": "O que é o bloco gênese da rede principal?",
   "faq.genesis.a": "É o primeiro bloco, fixado no código e na especificação. Seu horário é {date}, e ele contém a mensagem “{message}”. Sua única saída é um portador de dados que não pode ser gasto, então ninguém possui moedas que não foram mineradas. Seu hash é `{hash}`. Um nó na rede principal o exibe com `{command}`, e qualquer pessoa pode reconstruir o bloco e compará-lo.",
@@ -1095,7 +1095,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "offline.asked": "{page} ainda não está armazenada neste dispositivo. Ela será aberta assim que a conexão voltar.",
   "offline.unknown": "Esta página ainda não está armazenada neste dispositivo. Ela será aberta assim que a conexão voltar.",
   "offline.kept": "Armazenada neste dispositivo",
-  "mining.launch.free.many": "Os primeiros {blocks} de blocos (cerca de {days} dias) não pagam subsídio, apenas taxas. Não há recompensa por correr contra a dificuldade no início.",
+  "mining.launch.free.many": "Os primeiros {blocks} de blocos (cerca de {days} dias) não pagaram subsídio, apenas taxas. Não houve recompensa por correr contra a dificuldade no início.",
   "mining.launch.halflife.many": "Nos primeiros {blocks} de blocos (cerca de {days} dias) a meia-vida da dificuldade é de uma hora, então um minerador grande que chega ganha pouco mais que a sua parte.",
   "mining.launch.maturity.many": "Uma moeda minerada pode ser gasta após {blocks} de blocos (cerca de {hours} horas).",
   "status.ago.days.many": "há {n} de dias",

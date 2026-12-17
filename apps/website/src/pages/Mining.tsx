@@ -55,7 +55,7 @@ export function MiningPage() {
             coins: x.coins(subsidy(MAIN.launchFreeBlocks + 1n)),
           })}
         </p>
-        <p>{x.rich("mining.pays.p2", { blocks: x.n(MAIN.coinbaseMaturity) })}</p>
+        <p>{x.rich("mining.pays.p2", { blocks: x.n(MAIN.coinbaseMaturity), interval: x.n(MAIN.halvingInterval) })}</p>
       </Section>
 
       <Section id="how-often" title={x.t("mining.odds.title")}>

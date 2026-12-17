@@ -821,6 +821,10 @@ async function main() {
 
   // Hot with the screen off: nobody is using the phone, so the core ends at once and nothing holds it awake; cool and
   // the screen on again, it mines again.
+  // This image's framework sometimes crashes when it stores the picture of a window that leaves the screen
+  // (SnapshotPersistQueue): every app ends with it. The app is then opened again, as a person would.
+  const fwBeforeSleep = framework();
+  if (ws) ws.onclose = null;
   tryShell("input keyevent KEYCODE_SLEEP");
   const screenOff = await until("the screen to be off", () => /mWakefulness=(Asleep|Dozing)/.test(tryShell("dumpsys power") ?? ""), { timeout: 15_000, every: 1000 })
     .catch(() => false);
@@ -835,6 +839,15 @@ async function main() {
   }
   tryShell("dumpsys battery set temp 250");
   tryShell("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+  await sleep(3000);
+  if (framework() !== fwBeforeSleep || windowPid() === "") {
+    log("the framework restarted while the screen was off: the app is opened again");
+    await settle();
+    tryShell("dumpsys battery set ac 1; dumpsys battery set temp 250");
+    await startApp();
+    await sleep(4000);
+  }
+  await attach();
   await untilStatus("the app to mine again when cool and the screen is on", (s) => s.phase === "mining", 180_000);
   check("cool again with the screen on, it mines again", true);
 
@@ -1067,10 +1080,20 @@ async function main() {
   runSince = Date.now();
   await letItRun();
   if (ws) ws.onclose = null;
-  tryShell("logcat -c");
-  // Taking a permission back ends the app's processes; the sticky restart must not mine without notifications.
-  tryShell(`pm revoke ${PKG} android.permission.POST_NOTIFICATIONS`);
-  await sleep(30_000);
+  // Taking a permission back ends the app's processes; the sticky restart must not mine without notifications. If the
+  // framework crashes at that moment (see above), it comes back without having stored the change, and the app is right
+  // to mine: the step is done again, and judged only with the permission taken back and the framework still the same.
+  for (let tries = 1; ; tries += 1) {
+    const fw = framework();
+    tryShell("logcat -c");
+    tryShell(`pm revoke ${PKG} android.permission.POST_NOTIFICATIONS`);
+    await sleep(30_000);
+    const granted = /android\.permission\.POST_NOTIFICATIONS: granted=true/.test(tryShell(`dumpsys package ${PKG}`) ?? "");
+    if (framework() === fw && !granted) break;
+    if (tries === 4) throw new Error(`the permission could not be taken back (granted ${granted}; the framework restarts each time)`);
+    log("the framework restarted while the permission was taken back: once more");
+    await settle();
+  }
   check("notifications taken back: the miner does not come back by itself", !serviceRuns(), minerLog().slice(-300));
   await reboot();
   await until("the boot receiver to have seen notifications off", () => /notifications are off/.test(minerLog()), { timeout: 240_000, every: 3000 });

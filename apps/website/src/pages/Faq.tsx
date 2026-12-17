@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { boxNumber, Page } from "../components";
 import { type I18n, useI18n } from "../i18n/use";
 import { MAIN_GENESIS } from "../facts";
-import { MAIN } from "../monetary";
+import { MAIN, subsidy } from "../monetary";
 import { net } from "../networks";
 
 interface Qa {
@@ -25,7 +25,12 @@ export const qas = (x: I18n): Qa[] => [
         {/* Until the launch ceremony the start time is not known (params.rs MAIN_GENESIS_PROVISIONAL). */}
         {MAIN_GENESIS.provisional
           ? x.rich("faq.live.provisional", { blocks: x.n(MAIN.launchFreeBlocks) })
-          : x.rich("faq.live.a", { date: x.date(net("main").genesisTime), blocks: x.n(MAIN.launchFreeBlocks) })}
+          : x.rich("faq.live.a", {
+              date: x.date(net("main").genesisTime),
+              blocks: x.n(MAIN.launchFreeBlocks),
+              first: x.n(MAIN.launchFreeBlocks + 1n),
+              coins: x.coins(subsidy(MAIN.launchFreeBlocks + 1n)),
+            })}
       </p>
     ),
   },

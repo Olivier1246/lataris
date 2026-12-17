@@ -364,7 +364,7 @@ export const de: Readonly<Record<string, string>> = {
   "how.asert.title": "Schwierigkeit: ASERT, bei jedem Block",
   // {halflife} is a number of seconds
   "how.asert.p1": "Die Schwierigkeit wird für jeden Block mit ASERT (der Konstruktion aserti3-2d) in Ganzzahlarithmetik neu berechnet. Sie hängt nur von einem Ankerblock und dem letzten Block ab. Je zwei Tage ({halflife} s) Rückstand auf den Zeitplan halbieren die Schwierigkeit, und je zwei Tage Vorsprung verdoppeln sie.",
-  "how.asert.p2": "Beim Start beträgt die Halbwertszeit eine Stunde bis Block {height} (etwa {days} Tage). Dann verankert sich ASERT neu auf diesem Block und nutzt zwei Tage. Der schnelle Start verhindert, dass ein Miner billige Coins einsammelt, während die Schwierigkeit die echte Hashrate findet. Siehe [die Startphase](/monetary-policy#launch).",
+  "how.asert.p2": "Die Halbwertszeit beträgt eine Stunde bis Block {height} (etwa {days} Tage). Dann verankert sich ASERT neu auf diesem Block und nutzt zwei Tage. Der schnelle Start verhindert, dass ein Miner billige Coins einsammelt, während die Schwierigkeit die echte Hashrate findet. Siehe [die Startphase](/monetary-policy#launch).",
 
   "how.addresses.title": "Adressen",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const de: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "dem Start",
   "monetary.eras.starts.years": "etwa {years} Jahren",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "Ära {era} beginnt bei Höhe {height}: Höhe 0 ist der Genesis-Block, der nichts auszahlt. Die Höhen 1 bis {free} zahlen ebenfalls nichts aus (die Startphase, unten). Der Rest der Ära zahlt {coins} LTR pro Block.",
+  "monetary.eras.p1": "Ära {era} beginnt bei Höhe {height}: Höhe 0 ist der Genesis-Block, der nichts auszahlt. Die Höhen 1 bis {free} zahlten ebenfalls nichts aus (die Startphase, unten). Der Rest der Ära zahlt {coins} LTR pro Block.",
 
   "monetary.launch.title": "Die Startphase",
-  "monetary.launch.p1": "Eine neue Chain beginnt mit ihrer niedrigsten Schwierigkeit. Ohne eine Regel dagegen würde, wer zuerst mit viel Hashrate kommt, schnell und billig viele Blöcke minen, bevor die Schwierigkeit aufholt. Zwei Regeln verhindern das.",
-  "monetary.launch.li1": "Die Blöcke 1 bis {free} (etwa {days} Tage) zahlen **keine Subvention**, nur Gebühren. Ein Wettlauf gegen die Schwierigkeit bringt nichts.",
+  "monetary.launch.p1": "Eine neue Chain beginnt mit ihrer niedrigsten Schwierigkeit. Ohne eine Regel dagegen würde, wer zuerst mit viel Hashrate kommt, schnell und billig viele Blöcke minen, bevor die Schwierigkeit aufholt. Zwei Regeln verhindern das: Die erste ist abgelaufen, die zweite gilt noch.",
+  "monetary.launch.li1": "Die Blöcke 1 bis {free} (etwa {days} Tage) zahlten **keine Subvention**, nur Gebühren; ein Wettlauf gegen die Schwierigkeit brachte nichts. Seit Block {first} zahlt jeder Block die Subvention plus Gebühren.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "Bis Block {height} (etwa {days} Tage) beträgt die Halbwertszeit der Schwierigkeit eine Stunde ({halflife} s) statt zwei Tage; ein Sprung der Hashrate wird also {times}-mal schneller aufgefangen. Dann verankert sich ASERT neu auf diesem Block und läuft gleichmäßig weiter.",
   "monetary.launch.p2": "In einer Simulation des Starts gewinnt ein Miner mit 1 EH/s etwa 0,03–0,06 % der Menge über seinen fairen Anteil hinaus, gegenüber 1–3 % ohne diese Regeln.",
-  "monetary.launch.p3": "Die freien Blöcke geben nichts aus, daher ist die Menge um {coins} LTR niedriger als im einfachen Zeitplan. Die Halbierungshöhen verschieben sich nicht.",
+  "monetary.launch.p3": "Die freien Blöcke gaben nichts aus, daher ist die Menge um {coins} LTR niedriger als im einfachen Zeitplan. Die Halbierungshöhen verschieben sich nicht.",
 
   "monetary.supply.title": "Die Gesamtmenge",
   "monetary.supply.total.value": "höchstens {coins} LTR (`{units}` Basiseinheiten)",
@@ -835,8 +835,8 @@ export const de: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris wird mit RandomX gemined, einem Proof of Work, der für gewöhnliche Prozessoren entwickelt wurde, solo oder über einen Pool.",
 
   "mining.pays.title": "Wann ein Block zahlt",
-  "mining.pays.p1": "Die Blöcke 1 bis {free} zahlen keine Subvention, nur Gebühren: Das ist die [Startphase](/monetary-policy#launch). Block {first} ist der erste, der {coins} LTR zahlt.",
-  "mining.pays.p2": "Die Belohnung eines Blocks kann {blocks} Blöcke nach ihm ausgegeben werden. Die [Seite des Explorers zur Gesamtmenge](https://explorer.lataris.com/supply) zeigt, wie viele Blöcke der Startphase noch übrig sind.",
+  "mining.pays.p1": "Die ersten {free} Blöcke zahlten keine Subvention, nur Gebühren: Das war die [Startphase](/monetary-policy#launch). Seit Block {first} zahlt jeder Block {coins} LTR plus seine Gebühren.",
+  "mining.pays.p2": "Die Belohnung eines Blocks kann {blocks} Blöcke nach ihm ausgegeben werden. Die Subvention halbiert sich alle {interval} Blöcke: Siehe [Geldpolitik](/monetary-policy).",
   "mining.odds.title": "Wie oft Sie einen Block finden",
   "mining.odds.p1": "Das Netzwerk findet etwa jede Minute einen Block. Ihr erwarteter Anteil an den Blöcken ist Ihre Hashrate geteilt durch die Hashrate des Netzwerks. Zum Beispiel findet {mine} H/s in einem Netzwerk mit {network} H/s etwa einen von {ratio} Blöcken, also etwa alle {minutes} Minuten einen.",
   "mining.odds.p2": "Die [Mining-Seite des Explorers](https://explorer.lataris.com/mining) zeigt die Hashrate des Netzwerks. Ein [Pool](/mining#pool) zahlt kleinere Beträge häufiger.",
@@ -886,8 +886,8 @@ export const de: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "Der Start, für Miner",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.one": "Die ersten {blocks} Blöcke (etwa {days} Tag) zahlen keine Subvention, nur Gebühren. Ein Wettlauf gegen die Schwierigkeit am Anfang wird nicht belohnt.",
-  "mining.launch.free.other": "Die ersten {blocks} Blöcke (etwa {days} Tage) zahlen keine Subvention, nur Gebühren. Ein Wettlauf gegen die Schwierigkeit am Anfang wird nicht belohnt.",
+  "mining.launch.free.one": "Die ersten {blocks} Blöcke (etwa {days} Tag) zahlten keine Subvention, nur Gebühren. Ein Wettlauf gegen die Schwierigkeit am Anfang wurde nicht belohnt.",
+  "mining.launch.free.other": "Die ersten {blocks} Blöcke (etwa {days} Tage) zahlten keine Subvention, nur Gebühren. Ein Wettlauf gegen die Schwierigkeit am Anfang wurde nicht belohnt.",
   "mining.launch.halflife.one": "Für die ersten {blocks} Blöcke (etwa {days} Tag) beträgt die Halbwertszeit der Schwierigkeit eine Stunde, sodass ein großer Miner, der hinzukommt, kaum mehr als seinen Anteil gewinnt.",
   "mining.launch.halflife.other": "Für die ersten {blocks} Blöcke (etwa {days} Tage) beträgt die Halbwertszeit der Schwierigkeit eine Stunde, sodass ein großer Miner, der hinzukommt, kaum mehr als seinen Anteil gewinnt.",
   "mining.launch.maturity.one": "Ein geminedter Coin kann nach {blocks} Blöcken ausgegeben werden (etwa {hours} Stunde).",
@@ -1053,7 +1053,7 @@ export const de: Readonly<Record<string, string>> = {
   "faq.ltr.q": "Wo bekomme ich LTR?",
   "faq.ltr.a": "Durch Mining. [Minen Sie](/mining) auf dem Prozessor Ihres Computers, solo oder über einen Pool. Bitcoin, Ether oder USDC gegen LTR zu tauschen, ist im Hauptnetz geschlossen und läuft im Testnetz, in dem Coins keinen Wert haben: siehe [Swaps](/wallets#swaps). Das Projekt verkauft kein LTR, und es gibt weder Premine noch Token-Verkauf oder Zuteilung: Jeder Coin wird gemined.",
   "faq.live.q": "Wann ist das Hauptnetz gestartet?",
-  "faq.live.a": "Das Hauptnetz ist am {date} gestartet. Sein Genesis-Block ist im Code festgelegt und trägt diesen Zeitpunkt. Die ersten {blocks} Blöcke zahlen keine Subvention, es gibt also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Siehe [Mining](/mining#launch).",
+  "faq.live.a": "Das Hauptnetz ist am {date} gestartet. Sein Genesis-Block ist im Code festgelegt und trägt diesen Zeitpunkt. Die ersten {blocks} Blöcke zahlten keine Subvention, es gab also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Seit Block {first} zahlt jeder Block {coins} LTR plus Gebühren. Siehe [Mining](/mining#launch).",
   "faq.live.provisional": "Das Hauptnetz startet mit seinem Genesis-Block, der beim Start veröffentlicht wird, und Nodes akzeptieren Hauptnetz-Blöcke erst ab zwei Stunden vor dessen Zeitpunkt. Die ersten {blocks} Blöcke zahlen keine Subvention, es gibt also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Siehe [Mining](/mining#launch).",
   "faq.genesis.q": "Was ist der Genesis-Block des Hauptnetzes?",
   "faq.genesis.a": "Sein erster Block, der im Code und in der Spezifikation festgelegt ist. Sein Zeitpunkt ist {date}, und er trägt die Nachricht „{message}“. Sein einziger Output ist ein Datenträger, der nicht ausgegeben werden kann, sodass niemand Coins hält, die nicht gemined wurden. Sein Hash ist `{hash}`. Ein Node im Hauptnetz gibt ihn mit `{command}` aus, und jeder kann den Block neu erstellen und vergleichen.",

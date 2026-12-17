@@ -1,7 +1,9 @@
 # Mining Lataris: RandomX-LTR on the CPU, solo or through a pool
 
-Status: the main network has been live since 2026-12-14. Blocks 1 to 4,320 pay no reward; block 4,321 is the
-first that does ([SUBSIDY-1]). Everything here also runs on the test network and regtest. Figures in §5 are measurements on one named machine, not promises for any other.
+Status: the main network has been live since 2026-12-14. Blocks 1 to 4,320 paid no reward; since block 4,321
+(mined on 2026-12-17) every block pays 5 LTR plus fees ([SUBSIDY-1]), and a reward can be spent after 1,000
+blocks. Everything here also runs on the test network and regtest. Figures in §5 are measurements on one named
+machine, not promises for any other.
 
 ## 1. What mines Lataris
 

@@ -118,6 +118,7 @@ export function MonetaryPolicyPage() {
           <li>
             {x.rich("monetary.launch.li1", {
               free: x.n(MAIN.launchFreeBlocks),
+              first: x.n(MAIN.launchFreeBlocks + 1n),
               days: x.n(Math.round(daysFor(MAIN.launchFreeBlocks))),
             })}
           </li>

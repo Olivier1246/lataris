@@ -364,7 +364,7 @@ export const ko: Readonly<Record<string, string>> = {
   "how.asert.title": "난이도: ASERT, 블록마다",
   // {halflife} is a number of seconds
   "how.asert.p1": "난이도는 ASERT(aserti3-2d 구성)로 정수 연산을 사용해 블록마다 다시 계산됩니다. 기준 블록 하나와 최신 블록에만 의존합니다. 일정보다 이틀({halflife}초) 뒤처질 때마다 난이도는 절반이 되고, 이틀 앞설 때마다 두 배가 됩니다.",
-  "how.asert.p2": "출시 때는 블록 {height}(약 {days}일)까지 반감기가 1시간입니다. 그 뒤 ASERT는 그 블록에 다시 기준을 맞추고 이틀을 사용합니다. 빠른 출발은 난이도가 실제 해시레이트를 찾는 동안 어떤 채굴자도 값싼 코인을 모으지 못하게 합니다. [출시 기간](/monetary-policy#launch) 참고.",
+  "how.asert.p2": "반감기는 블록 {height}(약 {days}일)까지 1시간입니다. 그 뒤 ASERT는 그 블록에 다시 기준을 맞추고 이틀을 사용합니다. 빠른 출발은 난이도가 실제 해시레이트를 찾는 동안 어떤 채굴자도 값싼 코인을 모으지 못하게 합니다. [출시 기간](/monetary-policy#launch) 참고.",
 
   "how.addresses.title": "주소",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const ko: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "출시",
   "monetary.eras.starts.years": "약 {years}년 뒤",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "{era}번째 시대는 높이 {height}에서 시작합니다. 높이 0은 제네시스 블록이며 아무것도 지급하지 않습니다. 높이 1부터 {free}까지도 아무것도 지급하지 않습니다(아래의 출시 기간). 그 시대의 나머지는 블록당 {coins} LTR를 지급합니다.",
+  "monetary.eras.p1": "{era}번째 시대는 높이 {height}에서 시작합니다. 높이 0은 제네시스 블록이며 아무것도 지급하지 않습니다. 높이 1부터 {free}까지도 아무것도 지급하지 않았습니다(아래의 출시 기간). 그 시대의 나머지는 블록당 {coins} LTR를 지급합니다.",
 
   "monetary.launch.title": "출시 기간",
-  "monetary.launch.p1": "새 체인은 가장 쉬운 난이도에서 시작합니다. 이를 막는 규칙이 없다면, 큰 해시레이트를 가지고 가장 먼저 도착한 사람이 난이도가 따라잡기 전에 빠르고 싸게 많은 블록을 채굴할 것입니다. 두 가지 규칙이 이를 막습니다.",
-  "monetary.launch.li1": "블록 1부터 {free}까지(약 {days}일)는 **블록 보상이 없고** 수수료만 있습니다. 난이도와 경주해서 얻을 것이 없습니다.",
+  "monetary.launch.p1": "새 체인은 가장 쉬운 난이도에서 시작합니다. 이를 막는 규칙이 없다면, 큰 해시레이트를 가지고 가장 먼저 도착한 사람이 난이도가 따라잡기 전에 빠르고 싸게 많은 블록을 채굴할 것입니다. 두 가지 규칙이 이를 막습니다. 첫 번째는 이미 끝났고, 두 번째는 아직 진행 중입니다.",
+  "monetary.launch.li1": "블록 1부터 {free}까지(약 {days}일)는 **블록 보상이 없었고** 수수료만 있었습니다. 난이도와 경주해서 얻을 것이 없었습니다. {first}번 블록부터 모든 블록은 블록 보상에 수수료를 더해 지급합니다.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "블록 {height}(약 {days}일)까지는 난이도 반감기가 이틀이 아니라 한 시간({halflife}초)이어서, 해시레이트의 급등이 {times}배 빠르게 흡수됩니다. 그 뒤 ASERT는 그 블록에 다시 기준을 맞추고 매끄럽게 이어집니다.",
   "monetary.launch.p2": "출시 시뮬레이션에서 1 EH/s를 가진 채굴자는 공정한 몫보다 약 0.03–0.06% 더 많은 공급량을 얻으며, 이 규칙이 없을 때는 1–3%입니다.",
-  "monetary.launch.p3": "무보상 블록은 아무것도 발행하지 않으므로, 공급량은 단순한 일정보다 {coins} LTR 적습니다. 반감 높이는 바뀌지 않습니다.",
+  "monetary.launch.p3": "무보상 블록은 아무것도 발행하지 않았으므로, 공급량은 단순한 일정보다 {coins} LTR 적습니다. 반감 높이는 바뀌지 않습니다.",
 
   "monetary.supply.title": "총 공급량",
   "monetary.supply.total.value": "최대 {coins} LTR(`{units}` 기본 단위)",
@@ -835,8 +835,8 @@ export const ko: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris는 일반 프로세서용으로 설계된 작업 증명 알고리즘인 RandomX를 사용해 채굴하며, 단독으로 또는 풀을 통해 채굴할 수 있습니다.",
 
   "mining.pays.title": "블록이 보상을 지급하는 때",
-  "mining.pays.p1": "블록 1부터 {free}까지는 블록 보상이 없고 수수료만 있습니다. 이것이 [출시 기간](/monetary-policy#launch)입니다. {first}번 블록은 {coins} LTR을 지급하는 첫 블록입니다.",
-  "mining.pays.p2": "블록의 보상은 그 블록으로부터 {blocks}개 블록 뒤에 사용할 수 있습니다. 탐색기의 [공급량 페이지](https://explorer.lataris.com/supply)에서 출시 기간이 몇 블록 남았는지 볼 수 있습니다.",
+  "mining.pays.p1": "블록 1부터 {free}까지는 블록 보상이 없고 수수료만 있었습니다. 이것이 [출시 기간](/monetary-policy#launch)이었습니다. {first}번 블록부터 모든 블록은 {coins} LTR에 수수료를 더해 지급합니다.",
+  "mining.pays.p2": "블록의 보상은 그 블록으로부터 {blocks}개 블록 뒤에 사용할 수 있습니다. 블록 보상은 {interval}개 블록마다 반감합니다. [통화 정책](/monetary-policy)을 참고하세요.",
   "mining.odds.title": "블록을 찾는 빈도",
   "mining.odds.p1": "네트워크는 약 1분마다 블록 하나를 찾습니다. 블록에 대한 내 예상 몫은 내 해시레이트를 네트워크의 해시레이트로 나눈 값입니다. 예를 들어 {network} H/s의 네트워크에서 {mine} H/s는 약 {ratio}개 블록 중 하나를 찾으며, 약 {minutes}분에 한 번입니다.",
   "mining.odds.p2": "탐색기의 [채굴 페이지](https://explorer.lataris.com/mining)에서 네트워크의 해시레이트를 볼 수 있습니다. [풀](/mining#pool)은 더 적은 금액을 더 자주 지급합니다.",
@@ -886,7 +886,7 @@ export const ko: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "채굴자를 위한 출시 안내",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.other": "처음 {blocks}개 블록(약 {days}일)은 블록 보상이 없고 수수료만 있습니다. 초반에 난이도와 경주해도 보상이 없습니다.",
+  "mining.launch.free.other": "처음 {blocks}개 블록(약 {days}일)은 블록 보상이 없고 수수료만 있었습니다. 초반에 난이도와 경주해도 보상이 없었습니다.",
   "mining.launch.halflife.other": "처음 {blocks}개 블록(약 {days}일) 동안 난이도 반감기는 한 시간이므로, 뒤늦게 들어온 대형 채굴자는 자기 몫을 조금 넘는 정도만 얻습니다.",
   "mining.launch.maturity.other": "채굴된 코인은 {blocks}개 블록(약 {hours}시간) 뒤에 사용할 수 있습니다.",
   "mining.launch.schedule": "전체 일정은 [통화 정책](/monetary-policy)을 참고하세요.",
@@ -1043,7 +1043,7 @@ export const ko: Readonly<Record<string, string>> = {
   "faq.ltr.q": "LTR 코인은 어디서 얻습니까?",
   "faq.ltr.a": "채굴로 얻을 수 있습니다. 컴퓨터의 프로세서에서 단독으로 또는 풀을 통해 [채굴](/mining)하세요. Bitcoin, Ether 또는 USDC 코인을 LTR 코인으로 스왑하는 것은 메인 네트워크에서 닫혀 있고, 코인에 가치가 없는 테스트넷에서 진행됩니다. [스왑](/wallets#swaps)을 참조하세요. 프로젝트는 LTR 코인을 판매하지 않으며, 프리마인, 토큰 판매 또는 할당도 없습니다. 모든 코인은 채굴됩니다.",
   "faq.live.q": "메인 네트워크는 언제 시작했습니까?",
-  "faq.live.a": "메인 네트워크는 {date}에 시작했습니다. 제네시스 블록은 코드에 고정되어 해당 시각을 담고 있습니다. 처음 {blocks}개 블록에는 보조금이 지급되지 않으므로 시작 시 난이도 경쟁에 대한 보상이 없습니다. [채굴](/mining#launch)을 참조하세요.",
+  "faq.live.a": "메인 네트워크는 {date}에 시작했습니다. 제네시스 블록은 코드에 고정되어 해당 시각을 담고 있습니다. 처음 {blocks}개 블록에는 보조금이 지급되지 않았으므로 시작 시 난이도 경쟁에 대한 보상이 없었습니다. {first}번 블록부터 모든 블록은 {coins} LTR에 수수료를 더해 지급합니다. [채굴](/mining#launch)을 참조하세요.",
   "faq.live.provisional": "메인 네트워크는 출시 시 공개되는 제네시스 블록에서 시작하며, 노드는 그 시각보다 두 시간 전부터 메인 블록을 받습니다. 처음 {blocks}개 블록에는 보조금이 지급되지 않으므로 시작 시 난이도 경쟁에 대한 보상이 없습니다. [채굴](/mining#launch)을 참조하세요.",
   "faq.genesis.q": "메인 네트워크의 제네시스 블록은 무엇입니까?",
   "faq.genesis.a": "코드와 사양에 고정된 첫 번째 블록입니다. 시각은 {date}이며, “{message}” 메시지를 담고 있습니다. 하나뿐인 출력은 사용할 수 없는 데이터 운반자이므로 채굴되지 않은 코인을 보유한 사람은 없습니다. 해시는 `{hash}`입니다. 메인 네트워크의 노드에서 `{command}`를 실행하면 이를 출력하며, 누구나 블록을 다시 만들고 비교할 수 있습니다.",

@@ -364,7 +364,7 @@ export const tr: Readonly<Record<string, string>> = {
   "how.asert.title": "Zorluk: ASERT, her blokta",
   // {halflife} is a number of seconds
   "how.asert.p1": "Zorluk, ASERT (aserti3-2d yapısı) ile tamsayı aritmetiğinde her blok için yeniden hesaplanır. Yalnızca bir çıpa bloğa ve en son bloğa bağlıdır. Programın iki gün ({halflife} sn) gerisinde kalmak zorluğu yarıya indirir, iki gün ilerisinde olmak ise ikiye katlar.",
-  "how.asert.p2": "Başlangıçta yarı ömür, blok {height}’e kadar (yaklaşık {days} gün) bir saattir. Sonra ASERT o blokta yeniden çıpalanır ve iki gün kullanır. Hızlı başlangıç, zorluk gerçek hash hızını bulurken hiçbir madencinin ucuz coin toplamasını engeller. Bkz. [başlangıç dönemi](/monetary-policy#launch).",
+  "how.asert.p2": "Yarı ömür, blok {height}’e kadar (yaklaşık {days} gün) bir saattir. Sonra ASERT o blokta yeniden çıpalanır ve iki gün kullanır. Hızlı başlangıç, zorluk gerçek hash hızını bulurken hiçbir madencinin ucuz coin toplamasını engeller. Bkz. [başlangıç dönemi](/monetary-policy#launch).",
 
   "how.addresses.title": "Adresler",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const tr: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "başlangıç",
   "monetary.eras.starts.years": "yaklaşık {years} yıl sonra",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "Çağ {era}, {height} yüksekliğinde başlar: 0 yüksekliği genesis bloğudur ve hiçbir şey ödemez. 1’den {free}’e kadar olan yükseklikler de hiçbir şey ödemez (aşağıdaki başlangıç dönemi). Çağın geri kalanı blok başına {coins} LTR öder.",
+  "monetary.eras.p1": "Çağ {era}, {height} yüksekliğinde başlar: 0 yüksekliği genesis bloğudur ve hiçbir şey ödemez. 1’den {free}’e kadar olan yükseklikler de hiçbir şey ödemedi (aşağıdaki başlangıç dönemi). Çağın geri kalanı blok başına {coins} LTR öder.",
 
   "monetary.launch.title": "Başlangıç dönemi",
-  "monetary.launch.p1": "Yeni bir zincir en kolay zorluğuyla başlar. Buna karşı bir kural olmasa, ilk gelen ve çok hash gücü getiren biri zorluk yetişene kadar çok sayıda bloğu hızlı ve ucuza kazardı. İki kural bunu önler.",
-  "monetary.launch.li1": "1’den {free}’e kadar olan bloklar (yaklaşık {days} gün) **blok ödülü ödemez**, yalnızca ücret öder. Zorlukla yarışarak kazanılacak bir şey yoktur.",
+  "monetary.launch.p1": "Yeni bir zincir en kolay zorluğuyla başlar. Buna karşı bir kural olmasa, ilk gelen ve çok hash gücü getiren biri zorluk yetişene kadar çok sayıda bloğu hızlı ve ucuza kazardı. İki kural bunu önler: ilki sona erdi, ikincisi sürüyor.",
+  "monetary.launch.li1": "1’den {free}’e kadar olan bloklar (yaklaşık {days} gün) **blok ödülü ödemedi**, yalnızca ücret ödedi. Zorlukla yarışarak kazanılacak bir şey yoktu. {first}. bloktan itibaren her blok, blok ödülüne ek olarak ücret öder.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "{height}. bloğa kadar (yaklaşık {days} gün) zorluğun yarı ömrü iki gün değil bir saattir ({halflife} sn); bu yüzden hash hızındaki bir sıçrama {times} kat daha hızlı sönümlenir. Sonra ASERT o blokta yeniden çıpalanır ve pürüzsüzce devam eder.",
   "monetary.launch.p2": "Başlangıcın bir simülasyonunda, 1 EH/s’lik bir madenci adil payının üzerinde arzın yaklaşık %0,03–0,06’sını kazanır; bu kurallar olmadan oran %1–3’tür.",
-  "monetary.launch.p3": "Ücretsiz bloklar hiçbir şey çıkarmaz; bu yüzden arz, düz takvime göre {coins} LTR daha azdır. Yarılanma yükseklikleri kaymaz.",
+  "monetary.launch.p3": "Ücretsiz bloklar hiçbir şey çıkarmadı; bu yüzden arz, düz takvime göre {coins} LTR daha azdır. Yarılanma yükseklikleri kaymaz.",
 
   "monetary.supply.title": "Toplam arz",
   "monetary.supply.total.value": "en fazla {coins} LTR (`{units}` temel birim)",
@@ -835,8 +835,8 @@ export const tr: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris madenciliği, sıradan işlemciler için tasarlanmış bir iş kanıtı olan RandomX ile, tek başına ya da bir havuz üzerinden yapılır.",
 
   "mining.pays.title": "Bir blok ne zaman ödeme yapar",
-  "mining.pays.p1": "1 ile {free} arasındaki bloklar blok ödülü ödemez, yalnızca ücret öder: bu [başlangıç dönemidir](/monetary-policy#launch). {first}. blok, {coins} LTR ödeyen ilk bloktur.",
-  "mining.pays.p2": "Bir bloğun ödülü, o bloktan {blocks} blok sonra harcanabilir. Gezginin [arz sayfası](https://explorer.lataris.com/supply), başlangıç döneminden kaç blok kaldığını gösterir.",
+  "mining.pays.p1": "1 ile {free} arasındaki bloklar blok ödülü ödemedi, yalnızca ücret ödedi: o [başlangıç dönemiydi](/monetary-policy#launch). {first}. bloktan itibaren her blok, ücretlere ek olarak {coins} LTR öder.",
+  "mining.pays.p2": "Bir bloğun ödülü, o bloktan {blocks} blok sonra harcanabilir. Blok ödülü her {interval} blokta yarıya iner: bkz. [Para politikası](/monetary-policy).",
   "mining.odds.title": "Ne sıklıkla blok bulursunuz",
   "mining.odds.p1": "Ağ yaklaşık her dakika bir blok bulur. Blokların içindeki beklenen payınız, hash hızınızın ağın hash hızına bölünmesiyle bulunur. Örneğin, {network} H/s’lik bir ağda {mine} H/s, yaklaşık {ratio} bloktan birini bulur; bu da yaklaşık {minutes} dakikada bir eder.",
   "mining.odds.p2": "Gezginin [madencilik sayfası](https://explorer.lataris.com/mining) ağın hash hızını gösterir. Bir [havuz](/mining#pool) daha küçük tutarları daha sık öder.",
@@ -886,8 +886,8 @@ export const tr: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "Madenciler için başlangıç",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.one": "İlk {blocks} blok (yaklaşık {days} gün) blok ödülü ödemez, yalnızca ücret öder. Başlangıçta zorlukla yarışmanın bir ödülü yoktur.",
-  "mining.launch.free.other": "İlk {blocks} blok (yaklaşık {days} gün) blok ödülü ödemez, yalnızca ücret öder. Başlangıçta zorlukla yarışmanın bir ödülü yoktur.",
+  "mining.launch.free.one": "İlk {blocks} blok (yaklaşık {days} gün) blok ödülü ödemedi, yalnızca ücret ödedi. Başlangıçta zorlukla yarışmanın bir ödülü yoktu.",
+  "mining.launch.free.other": "İlk {blocks} blok (yaklaşık {days} gün) blok ödülü ödemedi, yalnızca ücret ödedi. Başlangıçta zorlukla yarışmanın bir ödülü yoktu.",
   "mining.launch.halflife.one": "İlk {blocks} blok (yaklaşık {days} gün) boyunca zorluğun yarı ömrü bir saattir; bu yüzden gelen büyük bir madenci payından biraz fazlasını kazanır.",
   "mining.launch.halflife.other": "İlk {blocks} blok (yaklaşık {days} gün) boyunca zorluğun yarı ömrü bir saattir; bu yüzden gelen büyük bir madenci payından biraz fazlasını kazanır.",
   "mining.launch.maturity.one": "Kazılmış bir coin {blocks} blok (yaklaşık {hours} saat) sonra harcanabilir.",
@@ -1053,7 +1053,7 @@ export const tr: Readonly<Record<string, string>> = {
   "faq.ltr.q": "LTR nereden alınır?",
   "faq.ltr.a": "Madencilik yaparak. Bilgisayarınızın işlemcisinde tek başınıza veya bir havuz aracılığıyla [madencilik yapın](/mining). Bitcoin, Ether veya USDC ile LTR takas etmek ana ağda kapalıdır ve coinlerin değeri olmadığı Test ağında yapılır: bkz. [Takaslar](/wallets#swaps). Proje LTR satmaz; ön madencilik, token satışı veya tahsis yoktur: her coin madencilikle üretilir.",
   "faq.live.q": "Ana ağ ne zaman başladı?",
-  "faq.live.a": "Ana ağ {date} tarihinde başladı. Genesis bloğu kodda sabitlenmiştir ve bu zamanı taşır. İlk {blocks} blok ödül sübvansiyonu ödemez, bu yüzden başlangıçta zorluk yarışının ödülü yoktur. Bkz. [Madencilik](/mining#launch).",
+  "faq.live.a": "Ana ağ {date} tarihinde başladı. Genesis bloğu kodda sabitlenmiştir ve bu zamanı taşır. İlk {blocks} blok ödül sübvansiyonu ödemedi, bu yüzden başlangıçta zorluk yarışının ödülü yoktu. {first}. bloktan itibaren her blok, ücretlere ek olarak {coins} LTR öder. Bkz. [Madencilik](/mining#launch).",
   "faq.live.provisional": "Ana ağ, lansmanda yayımlanan genesis bloğuyla başlar ve düğümler ana blokları bu bloğun zamanından iki saat öncesinden itibaren kabul eder. İlk {blocks} blok ödül sübvansiyonu ödemez, bu yüzden başlangıçta zorluk yarışının ödülü yoktur. Bkz. [Madencilik](/mining#launch).",
   "faq.genesis.q": "Ana ağın genesis bloğu nedir?",
   "faq.genesis.a": "İlk bloktur; kodda ve teknik özelliklerde sabitlenmiştir. Zamanı {date} ve “{message}” iletisini taşır. Tek çıktısı harcanamayan bir veri taşıyıcısıdır; dolayısıyla hiç kimse madencilikle üretilmemiş coinleri elinde tutmaz. Hash’i `{hash}` şeklindedir. Ana ağdaki bir düğüm bunu `{command}` ile yazdırır; herkes bloğu yeniden oluşturup karşılaştırabilir.",

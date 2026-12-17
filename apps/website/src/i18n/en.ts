@@ -375,7 +375,7 @@ export const en = {
   "how.asert.title": "Difficulty: ASERT, every block",
   // {halflife} is a number of seconds
   "how.asert.p1": "The difficulty is recomputed for every block with ASERT (the aserti3-2d construction), in integer arithmetic. It depends only on an anchor block and the latest block. Every two days ({halflife} s) behind schedule halves the difficulty, and every two days ahead doubles it.",
-  "how.asert.p2": "At launch the half-life is one hour until block {height} (about {days} days). Then ASERT re-anchors on that block and uses two days. The fast start keeps any miner from collecting cheap coins while the difficulty finds the real hash rate. See [the launch period](/monetary-policy#launch).",
+  "how.asert.p2": "The half-life is one hour until block {height} (about {days} days). Then ASERT re-anchors on that block and uses two days. The fast start keeps any miner from collecting cheap coins while the difficulty finds the real hash rate. See [the launch period](/monetary-policy#launch).",
 
   "how.addresses.title": "Addresses",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -423,15 +423,15 @@ export const en = {
   "monetary.eras.starts.launch": "launch",
   "monetary.eras.starts.years": "about {years} years",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "Era {era} starts at height {height}: height 0 is the genesis block, which pays nothing. Heights 1 to {free} pay nothing either (the launch period below). The rest of the era pays {coins} LTR a block.",
+  "monetary.eras.p1": "Era {era} starts at height {height}: height 0 is the genesis block, which pays nothing. Heights 1 to {free} paid nothing either (the launch period below). The rest of the era pays {coins} LTR a block.",
 
   "monetary.launch.title": "The launch period",
-  "monetary.launch.p1": "A new chain starts at its easiest difficulty. Without a rule against it, whoever arrived first with a lot of hash rate would mine many blocks quickly and cheaply before the difficulty caught up. Two rules prevent it.",
-  "monetary.launch.li1": "Blocks 1 to {free} (about {days} days) pay **no subsidy**, only fees. There is nothing to win by racing the difficulty.",
+  "monetary.launch.p1": "A new chain starts at its easiest difficulty. Without a rule against it, whoever arrived first with a lot of hash rate would mine many blocks quickly and cheaply before the difficulty caught up. Two rules prevent it: the first has run its course, and the second is still running.",
+  "monetary.launch.li1": "Blocks 1 to {free} (about {days} days) paid **no subsidy**, only fees, so there was nothing to win by racing the difficulty. Since block {first}, every block pays the subsidy plus fees.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "Until block {height} (about {days} days) the difficulty half-life is one hour ({halflife} s), not two days, so a jump in hash rate is absorbed {times} times faster. Then ASERT re-anchors on that block and continues smoothly.",
   "monetary.launch.p2": "In a simulation of the launch, a miner with 1 EH/s gains about 0.03–0.06% of the supply above its fair share, against 1–3% without these rules.",
-  "monetary.launch.p3": "The free blocks issue nothing, so the supply is {coins} LTR lower than the plain schedule. The halving heights do not move.",
+  "monetary.launch.p3": "The free blocks issued nothing, so the supply is {coins} LTR lower than the plain schedule. The halving heights do not move.",
 
   "monetary.supply.title": "The total supply",
   "monetary.supply.total.value": "at most {coins} LTR (`{units}` base units)",
@@ -871,8 +871,8 @@ export const en = {
   "mining.lede": "Lataris is mined with RandomX, a proof of work designed for ordinary processors, solo or through a pool.",
 
   "mining.pays.title": "When a block pays",
-  "mining.pays.p1": "Blocks 1 to {free} pay no subsidy, only fees: this is the [launch period](/monetary-policy#launch). Block {first} is the first to pay {coins} LTR.",
-  "mining.pays.p2": "A block’s reward can be spent {blocks} blocks after it. The [explorer’s supply page](https://explorer.lataris.com/supply) shows how many blocks of the launch period are left.",
+  "mining.pays.p1": "The first {free} blocks paid no subsidy, only fees: that was the [launch period](/monetary-policy#launch). Since block {first}, every block pays {coins} LTR plus its fees.",
+  "mining.pays.p2": "A block’s reward can be spent {blocks} blocks after it. The subsidy halves every {interval} blocks: see [Monetary policy](/monetary-policy).",
   "mining.odds.title": "How often you find a block",
   "mining.odds.p1": "The network finds a block about every minute. Your expected share of the blocks is your hash rate divided by the network’s hash rate. For example, {mine} H/s against a network of {network} H/s finds about one block in {ratio}, about one every {minutes} minutes.",
   "mining.odds.p2": "The [explorer’s mining page](https://explorer.lataris.com/mining) shows the network’s hash rate. A [pool](/mining#pool) pays smaller amounts more often.",
@@ -922,8 +922,8 @@ export const en = {
 
   "mining.launch.title": "The launch, for miners",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.one": "The first {blocks} blocks (about {days} day) pay no subsidy, only fees. There is no reward for racing the difficulty at the start.",
-  "mining.launch.free.other": "The first {blocks} blocks (about {days} days) pay no subsidy, only fees. There is no reward for racing the difficulty at the start.",
+  "mining.launch.free.one": "The first {blocks} blocks (about {days} day) paid no subsidy, only fees. There was no reward for racing the difficulty at the start.",
+  "mining.launch.free.other": "The first {blocks} blocks (about {days} days) paid no subsidy, only fees. There was no reward for racing the difficulty at the start.",
   "mining.launch.halflife.one": "For the first {blocks} blocks (about {days} day) the difficulty half-life is one hour, so a large miner who arrives gains little more than its share.",
   "mining.launch.halflife.other": "For the first {blocks} blocks (about {days} days) the difficulty half-life is one hour, so a large miner who arrives gains little more than its share.",
   "mining.launch.maturity.one": "A mined coin can be spent after {blocks} blocks (about {hours} hour).",
@@ -1133,7 +1133,7 @@ export const en = {
   "faq.ltr.a": "By mining it. [Mine](/mining) on your computer’s processor, solo or through a pool. Swapping Bitcoin, Ether or USDC for LTR is closed on the main network and runs on Testnet, where coins have no value: see [Swaps](/wallets#swaps). The project sells no LTR, and there is no premine, token sale or allocation: every coin is mined.",
 
   "faq.live.q": "When did the main network start?",
-  "faq.live.a": "The main network started at {date}. Its genesis block is fixed in the code and carries that time. The first {blocks} blocks pay no subsidy, so there is no reward for racing the difficulty at the start. See [Mining](/mining#launch).",
+  "faq.live.a": "The main network started at {date}. Its genesis block is fixed in the code and carries that time. The first {blocks} blocks paid no subsidy, so there was no reward for racing the difficulty at the start. Since block {first}, every block pays {coins} LTR plus fees. See [Mining](/mining#launch).",
   // Before the launch ceremony, in place of faq.live.a: the start time is not known yet.
   "faq.live.provisional": "The main network starts at its genesis, published at launch, and nodes accept main blocks only from two hours before its time. The first {blocks} blocks pay no subsidy, so there is no reward for racing the difficulty at the start. See [Mining](/mining#launch).",
 

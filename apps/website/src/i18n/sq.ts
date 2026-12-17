@@ -364,7 +364,7 @@ export const sq: Readonly<Record<string, string>> = {
   "how.asert.title": "Vështirësia: ASERT, në çdo bllok",
   // {halflife} is a number of seconds
   "how.asert.p1": "Vështirësia rillogaritet për çdo bllok me ASERT (ndërtimi aserti3-2d), në aritmetikë të plotë. Varet vetëm nga një bllok spirancë dhe nga blloku i fundit. Çdo dy ditë ({halflife} s) vonesë ndaj orarit e përgjysmojnë vështirësinë, dhe çdo dy ditë përpara e dyfishojnë.",
-  "how.asert.p2": "Në nisje, gjysmë-jeta është një orë deri te blloku {height} (rreth {days} ditë). Pastaj ASERT spirancohet përsëri në atë bllok dhe përdor dy ditë. Fillimi i shpejtë e pengon çdo minator të mbledhë monedha të lira ndërsa vështirësia gjen shpejtësinë reale të hashit. Shih [periudhën e nisjes](/monetary-policy#launch).",
+  "how.asert.p2": "Gjysmë-jeta është një orë deri te blloku {height} (rreth {days} ditë). Pastaj ASERT spirancohet përsëri në atë bllok dhe përdor dy ditë. Fillimi i shpejtë e pengon çdo minator të mbledhë monedha të lira ndërsa vështirësia gjen shpejtësinë reale të hashit. Shih [periudhën e nisjes](/monetary-policy#launch).",
 
   "how.addresses.title": "Adresat",
   // {main}, {testnet}, {regtest}: the address prefixes, which stay as code
@@ -410,15 +410,15 @@ export const sq: Readonly<Record<string, string>> = {
   "monetary.eras.starts.launch": "nisjes",
   "monetary.eras.starts.years": "rreth {years} vjetësh",
   "monetary.eras.subsidy": "{coins} LTR",
-  "monetary.eras.p1": "Epoka {era} fillon në lartësinë {height}: lartësia 0 është blloku i gjenezës, që nuk paguan asgjë. Lartësitë 1 deri {free} nuk paguajnë asgjë as ato (periudha e nisjes, më poshtë). Pjesa tjetër e epokës paguan {coins} LTR për bllok.",
+  "monetary.eras.p1": "Epoka {era} fillon në lartësinë {height}: lartësia 0 është blloku i gjenezës, që nuk paguan asgjë. Lartësitë 1 deri {free} nuk paguanin asgjë as ato (periudha e nisjes, më poshtë). Pjesa tjetër e epokës paguan {coins} LTR për bllok.",
 
   "monetary.launch.title": "Periudha e nisjes",
-  "monetary.launch.p1": "Një zinxhir i ri fillon me vështirësinë më të lehtë. Pa një rregull kundër, kushdo që do të vinte i pari me shumë shpejtësi hashi do të minonte shumë blloqe shpejt dhe lirë përpara se vështirësia të arrinte. Dy rregulla e pengojnë këtë.",
-  "monetary.launch.li1": "Blloqet 1 deri {free} (rreth {days} ditë) **nuk paguajnë shpërblim**, vetëm tarifa. Nuk ka asgjë për të fituar duke garuar me vështirësinë.",
+  "monetary.launch.p1": "Një zinxhir i ri fillon me vështirësinë më të lehtë. Pa një rregull kundër, kushdo që do të vinte i pari me shumë shpejtësi hashi do të minonte shumë blloqe shpejt dhe lirë përpara se vështirësia të arrinte. Dy rregulla e pengojnë këtë: e para ka përfunduar, e dyta vazhdon ende.",
+  "monetary.launch.li1": "Blloqet 1 deri {free} (rreth {days} ditë) **nuk paguanin shpërblim**, vetëm tarifa. Nuk kishte asgjë për të fituar duke garuar me vështirësinë. Që nga blloku {first}, çdo bllok paguan shpërblimin plus tarifat.",
   // {halflife} is a number of seconds; {times} how many times faster than with the two-day half-life
   "monetary.launch.li2": "Deri te blloku {height} (rreth {days} ditë) gjysmë-jeta e vështirësisë është një orë ({halflife} s), jo dy ditë, kështu që një kërcim i shpejtësisë së hashit thithet {times} herë më shpejt. Pastaj ASERT spirancohet përsëri në atë bllok dhe vazhdon butësisht.",
   "monetary.launch.p2": "Në një simulim të nisjes, një minator me 1 EH/s fiton rreth 0,03–0,06% të ofertës mbi pjesën e vet të drejtë, kundrejt 1–3% pa këto rregulla.",
-  "monetary.launch.p3": "Blloqet e lira nuk lëshojnë asgjë, ndaj oferta është {coins} LTR më e ulët se orari i thjeshtë. Lartësitë e përgjysmimeve nuk lëvizin.",
+  "monetary.launch.p3": "Blloqet e lira nuk lëshuan asgjë, ndaj oferta është {coins} LTR më e ulët se orari i thjeshtë. Lartësitë e përgjysmimeve nuk lëvizin.",
 
   "monetary.supply.title": "Oferta totale",
   "monetary.supply.total.value": "më së shumti {coins} LTR (`{units}` njësi bazë)",
@@ -835,8 +835,8 @@ export const sq: Readonly<Record<string, string>> = {
   "mining.lede": "Lataris minohet me RandomX, një provë pune e projektuar për procesorë të zakonshëm, vetëm ose përmes një pool-i.",
 
   "mining.pays.title": "Kur paguan një bllok",
-  "mining.pays.p1": "Blloqet 1 deri në {free} nuk paguajnë shpërblim, vetëm tarifa: kjo është [periudha e nisjes](/monetary-policy#launch). Blloku {first} është i pari që paguan {coins} LTR.",
-  "mining.pays.p2": "Shpërblimi i një blloku mund të shpenzohet {blocks} blloqe pas tij. [Faqja e ofertës e eksploruesit](https://explorer.lataris.com/supply) tregon sa blloqe të periudhës së nisjes kanë mbetur.",
+  "mining.pays.p1": "Blloqet 1 deri në {free} nuk paguanin shpërblim, vetëm tarifa: ajo ishte [periudha e nisjes](/monetary-policy#launch). Që nga blloku {first}, çdo bllok paguan {coins} LTR plus tarifat e tij.",
+  "mining.pays.p2": "Shpërblimi i një blloku mund të shpenzohet {blocks} blloqe pas tij. Shpërblimi përgjysmohet çdo {interval} blloqe: shih [Politika monetare](/monetary-policy).",
   "mining.odds.title": "Sa shpesh gjen një bllok",
   "mining.odds.p1": "Rrjeti gjen një bllok afërsisht çdo minutë. Pjesa jote e pritur e blloqeve është shpejtësia jote e hashit pjesëtuar me shpejtësinë e hashit të rrjetit. Për shembull, {mine} H/s kundër një rrjeti prej {network} H/s gjen afërsisht një bllok nga {ratio}, domethënë afërsisht një çdo {minutes} minuta.",
   "mining.odds.p2": "[Faqja e minimit e eksploruesit](https://explorer.lataris.com/mining) tregon shpejtësinë e hashit të rrjetit. Një [pool](/mining#pool) paguan shuma më të vogla më shpesh.",
@@ -886,8 +886,8 @@ export const sq: Readonly<Record<string, string>> = {
 
   "mining.launch.title": "Nisja, për minatorët",
   // Plurals follow {count}: the days (or hours) in brackets.
-  "mining.launch.free.one": "{blocks} blloku i parë (rreth {days} ditë) nuk paguan shpërblim, vetëm tarifa. Nuk ka shpërblim për garën me vështirësinë në fillim.",
-  "mining.launch.free.other": "{blocks} blloqet e para (rreth {days} ditë) nuk paguajnë shpërblim, vetëm tarifa. Nuk ka shpërblim për garën me vështirësinë në fillim.",
+  "mining.launch.free.one": "{blocks} blloku i parë (rreth {days} ditë) nuk paguante shpërblim, vetëm tarifa. Nuk kishte shpërblim për garën me vështirësinë në fillim.",
+  "mining.launch.free.other": "{blocks} blloqet e para (rreth {days} ditë) nuk paguanin shpërblim, vetëm tarifa. Nuk kishte shpërblim për garën me vështirësinë në fillim.",
   "mining.launch.halflife.one": "Për {blocks} bllokun e parë (rreth {days} ditë) gjysmë-jeta e vështirësisë është një orë, kështu që një minator i madh që vjen fiton pak më shumë se pjesën e vet.",
   "mining.launch.halflife.other": "Për {blocks} blloqet e para (rreth {days} ditë) gjysmë-jeta e vështirësisë është një orë, kështu që një minator i madh që vjen fiton pak më shumë se pjesën e vet.",
   "mining.launch.maturity.one": "Një monedhë e minuar mund të shpenzohet pas {blocks} blloku (rreth {hours} orë).",
@@ -1053,7 +1053,7 @@ export const sq: Readonly<Record<string, string>> = {
   "faq.ltr.q": "Ku mund të marr LTR?",
   "faq.ltr.a": "Duke e minuar. [Mino](/mining) me procesorin e kompjuterit tënd, vetëm ose përmes një pool-i. Shkëmbimi i Bitcoin, Ether ose USDC me LTR është i mbyllur në rrjetin kryesor dhe bëhet në rrjetin provë, ku monedhat nuk kanë vlerë: shih [Shkëmbimet](/wallets#swaps). Projekti nuk shet LTR dhe nuk ka paraminim, shitje token-ash ose alokim: çdo monedhë minohet.",
   "faq.live.q": "Kur nisi rrjeti kryesor?",
-  "faq.live.a": "Rrjeti kryesor nisi në {date}. Blloku i tij i gjenezës është i fiksuar në kod dhe përmban atë kohë. Për {blocks} blloqet e para nuk paguhet subvencion, ndaj nuk ka shpërblim për garimin me vështirësinë në fillim. Shih [Minimi](/mining#launch).",
+  "faq.live.a": "Rrjeti kryesor nisi në {date}. Blloku i tij i gjenezës është i fiksuar në kod dhe përmban atë kohë. Për {blocks} blloqet e para nuk paguhej subvencion, ndaj nuk kishte shpërblim për garimin me vështirësinë në fillim. Që nga blloku {first}, çdo bllok paguan {coins} LTR plus tarifat. Shih [Minimi](/mining#launch).",
   "faq.live.provisional": "Rrjeti kryesor nis nga blloku i tij i gjenezës, i publikuar në nisje, dhe nyjet pranojnë blloqe të rrjetit kryesor vetëm duke filluar dy orë para kohës së tij. Për {blocks} blloqet e para nuk paguhet subvencion, ndaj nuk ka shpërblim për garimin me vështirësinë në fillim. Shih [Minimi](/mining#launch).",
   "faq.genesis.q": "Cili është blloku i gjenezës së rrjetit kryesor?",
   "faq.genesis.a": "Është blloku i tij i parë, i fiksuar në kod dhe në specifikim. Koha e tij është {date} dhe përmban mesazhin “{message}”. Dalja e tij e vetme është një bartës të dhënash që nuk mund të shpenzohet, ndaj askush nuk mban monedha që nuk janë minuar. Hash-i i tij është `{hash}`. Një nyje në rrjetin kryesor e shfaq me `{command}`, dhe kushdo mund ta rindërtojë bllokun e ta krahasojë.",

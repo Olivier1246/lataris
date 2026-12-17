@@ -282,9 +282,20 @@ function prepare() {
   return on.length === 0;
 }
 
+/**
+ * Make adbd root, only if it is not root already. `adb root` restarts adbd, which drops every `adb forward`, the page's
+ * debugging socket among them: so it is done before attaching to a page (attach() calls this), never in the middle.
+ */
+function ensureRoot() {
+  if ((tryShell("id -u") ?? "").trim() === "0") return;
+  adb("root");
+  execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+  for (let i = 0; i < 60 && (tryShell("id -u") ?? "").trim() !== "0"; i++) execFileSync("sleep", ["1"]);
+}
+
 /** Kill the app's process the way Android's low-memory killer does (no task removal, so no framework restart). */
 function killApp() {
-  adb("root");
+  ensureRoot();
   return until("the app to be killed", () => {
     try {
       shell(`kill -9 $(pidof ${PKG})`);
@@ -302,8 +313,7 @@ const minerLog = () => tryShell("logcat -d -s lataris-miner:*", 60_000) ?? "";
 
 /** Kill the miner's process by its PID, as Android's low-memory killer does; its PID. */
 async function killMiner() {
-  adb("root");
-  execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+  ensureRoot();
   const pid = await until("the miner's process", () => minerPid(), { timeout: 60_000, every: 1000 });
   shell(`kill -9 ${pid}`);
   await until("the miner's process to end", () => minerPid() !== pid, { timeout: 30_000, every: 500 });
@@ -451,6 +461,8 @@ let nextId = 1;
 const pending = new Map();
 
 async function attach() {
+  // Root first: becoming root later would restart adbd and drop this page's forward.
+  ensureRoot();
   const pid = await until("the app's process", () => shell(`pidof ${PKG}`).trim(), { timeout: 60_000 });
   const socket = await until("the WebView's debugging socket", () => {
     const m = shell("cat /proc/net/unix").match(/@(webview_devtools_remote_\d+)/g);
@@ -874,13 +886,16 @@ async function main() {
     `miner pids "${minerPid()}", service records ${serviceCount()}`);
   screenshot("07-reopened-mining");
 
-  // The miner's process killed with the window open: it comes back and the page follows.
+  // The miner's process killed with the window open: the window lives on, the miner comes back and the page follows.
   await letItRun();
+  const windowBefore = windowPid();
   const killedOpen = await killMiner();
   await until("the miner's process to come back", () => minerPid() !== "" && minerPid() !== killedOpen && serviceRuns(), { timeout: 300_000, every: 2000 });
   runSince = Date.now();
   const back = await untilStatus("the page to show the miner mining again", (s) => s.phase === "mining", 300_000);
-  check("killed with the window open, the miner comes back and the page shows it mining", back.phase === "mining" && back.wanted === true);
+  check("killed with the window open, the window lives on (same process), the miner comes back and the page shows it mining",
+    back.phase === "mining" && back.wanted === true && windowBefore !== "" && windowPid() === windowBefore,
+    `window ${windowBefore} -> ${windowPid()}`);
 
   // Stop, then a reboot: it stays off.
   await click(/Stop mining/i);
@@ -906,8 +921,7 @@ async function main() {
   // An update over the settings of 0.1.1 (one process: swiping the app away stopped mining but left mining_on true,
   // and its text promised that nothing starts by itself): nothing may start until the app is opened.
   await killApp();
-  adb("root");
-  execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+  ensureRoot();
   for (const pid of minerPid().split(" ").filter(Boolean)) shell(`kill -9 ${pid}`);
   await until("no process of the app", () => minerPid() === "" && windowPid() === "", { timeout: 30_000, every: 1000 });
   const published = { payout_address: address, network: "main", threads: 2, charging_only: true, fast_mode: false, mining_on: true };
@@ -938,8 +952,7 @@ async function main() {
     tryShell("dumpsys battery set ac 1");
   } else {
     await until("the service to start after the reboot (it waits for the charger)", () => serviceRuns() && minerPid() !== "", { timeout: 300_000, every: 2000 });
-    adb("root");
-    execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+    ensureRoot();
     await sleep(20_000);
     const pid = minerPid();
     const cpu0 = cpuTicks(pid);

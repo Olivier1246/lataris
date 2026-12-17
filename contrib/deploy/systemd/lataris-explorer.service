@@ -33,6 +33,8 @@ TimeoutStopSec=30
 
 # Hardening: the services need their state directory and the network, nothing else.
 # Memory: past MemoryHigh it is slowed, past MemoryMax ended, so it never takes the whole machine's.
+# Two allocator arenas: with one per thread, the memory of large answers stays with the process.
+Environment=MALLOC_ARENA_MAX=2
 MemoryHigh=1536M
 MemoryMax=2G
 OOMScoreAdjust=200

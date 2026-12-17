@@ -110,7 +110,10 @@ describe("PAGE_HEADERS", () => {
     // A header set by a one-line directive, or inside a handle block or another snippet, would reach the live
     // page and not a repaired file, with the comparison above still passing.
     const imports = [...WALLET.matchAll(/^\s*import (\S+)$/gm)].map((m) => m[1]);
-    expect(imports.sort()).toEqual(["security_headers", "static_cache"]);
+    // seo_app answers /robots.txt and the sitemaps' addresses alone, none of them a file of the wallet's build.
+    expect(imports.sort()).toEqual(["security_headers", "seo_app", "static_cache"]);
+    expect([...snippet("seo_app").matchAll(/^\s*@\S+ path (.+)$/gm)].flatMap((m) => m[1]?.split(" ") ?? [])).toEqual(["/robots.txt", "/sitemap.xml", "/sitemap-pages.xml", "/sitemap-apps.xml"]);
+    expect(snippet("seo_app")).not.toMatch(/^\theader/m);
     for (const [where, text] of [["wallet.caddy", WALLET], ["security_headers", snippet("security_headers")], ["static_cache", snippet("static_cache")]] as const) {
       const lines = headerDirectives(text);
       const blocks = lines.filter((l) => l === "header {");

@@ -17,12 +17,15 @@ import { appUrls, CARD, DEFAULT_SITE_URL, llmsTxt, NOT_FOUND_HEAD, type PageDate
 const SITE = "https://lataris.com/";
 const DATES = pageDates as PageDates;
 
-/** What a page says, in all its languages: its date changes when this does. */
+/** What a page says: its date changes when this does. The whole text in English, and what search results show in
+ * every language. (The other languages' dates and numbers come from `Intl`, whose words differ between versions of
+ * Node, so their whole text would have another fingerprint on another machine.) */
 function fingerprint(path: string): string {
   const h = createHash("sha256");
+  h.update(pageText(path));
   for (const l of LOCALES) {
     const w = routeText(path, CATALOGUES[l]);
-    h.update(JSON.stringify([l, w.seoTitle, w.seoDescription, pageText(path, l)]));
+    h.update(JSON.stringify([l, w.seoTitle, w.seoDescription]));
   }
   return h.digest("hex").slice(0, 16);
 }

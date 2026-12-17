@@ -57,8 +57,9 @@ describe("the browser's colours", () => {
     expect(html).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
     expect(html).toContain('<meta name="apple-mobile-web-app-status-bar-style" content="default" />');
     expect(html).toContain(`<meta name="apple-mobile-web-app-title" content="${app.short_name}" />`);
-    // The page's own title is the manifest's name (the website's pages each carry "<page> · Lataris").
-    if (id !== "website") expect(html).toContain(`<title>${app.name}</title>`);
+    // The page's own title begins with the manifest's name; the explorer's goes on with what search results show
+    // (the website's pages each carry their own).
+    if (id !== "website") expect(/<title>([^<]*)<\/title>/.exec(html)?.[1]?.split(": ")[0]).toBe(app.name);
   });
 });
 

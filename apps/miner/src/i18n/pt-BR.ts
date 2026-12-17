@@ -25,8 +25,8 @@ export const ptBR = {
   "state.stop": "Parar a mineração",
   "state.needs_address": "Informe seu endereço de recebimento em Configurações para iniciar a mineração.",
   "state.open_settings": "Abrir Configurações",
-  "state.notifications_off": "As notificações estão desativadas para este app. A mineração continua, mas o botão Parar da notificação fica oculto. Você pode ativar as notificações nas configurações do celular.",
-  "state.notifications_resume": "Sem notificações, a mineração não continua sozinha depois que o celular reinicia, depois de uma atualização ou quando o Android a encerra: abra o app para continuar.",
+  "state.notifications_off": "As notificações estão desativadas para este app, então a notificação do minerador com o botão Parar não pode ser exibida. Você pode ativar as notificações nas configurações do celular.",
+  "state.notifications_resume": "Sem notificações, a mineração só funciona enquanto o app está aberto: ela para quando você fecha o app e não continua sozinha depois que o celular reinicia ou depois de uma atualização.",
   "state.gave_up": "A mineração foi desativada porque o minerador foi encerrado inesperadamente várias vezes seguidas. Toque em Iniciar a mineração para tentar de novo.",
   "state.sync_progress": "Cabeçalhos lidos",
 

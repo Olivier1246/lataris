@@ -115,6 +115,8 @@ describe("the main view", () => {
     const html = main(snapshot({ notifications: false }));
     expect(html).toContain("Notifications are off");
     expect(html).toContain("does not continue by itself after the phone restarts");
+    expect(html).toContain("it stops when you close the app");
+    expect(html).not.toContain("Mining goes on, but");
     expect(main(snapshot())).not.toContain("does not continue by itself");
   });
 

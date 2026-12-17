@@ -25,8 +25,8 @@ export const zhCN = {
   "state.stop": "停止挖矿",
   "state.needs_address": "请先在设置中输入你的收款地址，再开始挖矿。",
   "state.open_settings": "打开设置",
-  "state.notifications_off": "此应用的通知已关闭。挖矿会继续，但通知中的“停止”按钮不会显示。你可以在手机的设置中开启通知。",
-  "state.notifications_resume": "没有通知时，手机重启后、应用更新后或 Android 结束挖矿时，挖矿不会自行继续：请打开应用以继续。",
+  "state.notifications_off": "此应用的通知已关闭，因此无法显示带有“停止”按钮的矿工通知。你可以在手机的设置中开启通知。",
+  "state.notifications_resume": "没有通知时，挖矿只在应用打开时运行：关闭应用后会停止，手机重启后或应用更新后也不会自行继续。",
   "state.gave_up": "由于矿工连续多次意外结束，挖矿已关闭。按“开始挖矿”即可重试。",
   "state.sync_progress": "已读取的区块头",
 

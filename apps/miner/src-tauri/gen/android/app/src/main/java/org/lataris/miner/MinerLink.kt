@@ -30,6 +30,10 @@ class MinerLink : Service() {
     const val OP = "op"
     const val BODY = "body"
     private const val TAG = "lataris-miner"
+
+    /** When the app's window last asked (elapsedRealtime): it asks every 2 s while its page is shown. */
+    @Volatile var lastRequestAt = 0L
+      private set
   }
 
   private val pool = Executors.newCachedThreadPool()
@@ -51,6 +55,7 @@ class MinerLink : Service() {
     val body = msg.data.getString(BODY) ?: ""
     val replyTo = msg.replyTo ?: return
     val id = msg.arg1
+    lastRequestAt = android.os.SystemClock.elapsedRealtime()
     try {
       pool.execute {
         // The phone's facts can change while the app is open (notifications allowed, background use allowed).

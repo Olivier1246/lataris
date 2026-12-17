@@ -80,6 +80,17 @@ object ResumeRules {
   fun afterBroadcast(action: String?, wanted: Boolean, allowed: Boolean, notifications: Boolean): Unattended? =
     if (action == BOOT_COMPLETED || action == MY_PACKAGE_REPLACED) unattended(wanted, allowed, notifications) else null
 
+  /** With notifications off, the app's window counts as gone this long after its last request (it asks every 2 s). */
+  const val WINDOW_GONE_MS = 15_000L
+
+  /**
+   * Whether running mining is out of sight: its notification cannot be seen (notifications or the channel turned off)
+   * and the app's window has not asked for [sinceWindowMs]. Then the service stops mining until the app is opened
+   * (mining stays on), so mining is never out of sight.
+   */
+  fun outOfSight(notificationsVisible: Boolean, sinceWindowMs: Long): Boolean =
+    !notificationsVisible && sinceWindowMs > WINDOW_GONE_MS
+
   // ------------------------------------------------------------------------------------------ crashes
 
   /**

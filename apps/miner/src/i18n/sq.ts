@@ -25,8 +25,8 @@ export const sq = {
   "state.stop": "Ndal minimin",
   "state.needs_address": "Shkruani adresën tuaj të pagesës te Cilësimet për të nisur minimin.",
   "state.open_settings": "Hap Cilësimet",
-  "state.notifications_off": "Njoftimet janë të çaktivizuara për këtë aplikacion. Minimi vazhdon, por butoni Ndal i njoftimit është i fshehur. Njoftimet mund t’i aktivizoni te cilësimet e telefonit.",
-  "state.notifications_resume": "Pa njoftime, minimi nuk vazhdon vetë pas rinisjes së telefonit, pas një përditësimi ose kur Android e mbyll: hapni aplikacionin për të vazhduar.",
+  "state.notifications_off": "Njoftimet janë të çaktivizuara për këtë aplikacion, prandaj njoftimi i minatorit me butonin Ndal nuk mund të shfaqet. Njoftimet mund t’i aktivizoni te cilësimet e telefonit.",
+  "state.notifications_resume": "Pa njoftime, minimi funksionon vetëm kur aplikacioni është i hapur: ndalon kur e mbyllni aplikacionin dhe nuk vazhdon vetë pas rinisjes së telefonit ose pas një përditësimi.",
   "state.gave_up": "Minimi u çaktivizua sepse minatori u mbyll papritur disa herë radhazi. Shtypni Nis minimin për të provuar përsëri.",
   "state.sync_progress": "Titujt e lexuar",
 

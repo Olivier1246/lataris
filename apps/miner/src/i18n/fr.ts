@@ -25,8 +25,8 @@ export const fr = {
   "state.stop": "Arrêter le minage",
   "state.needs_address": "Saisissez votre adresse de versement dans les Paramètres pour démarrer le minage.",
   "state.open_settings": "Ouvrir les Paramètres",
-  "state.notifications_off": "Les notifications sont désactivées pour cette application. Le minage continue, mais le bouton Arrêter de la notification est masqué. Vous pouvez activer les notifications dans les réglages du téléphone.",
-  "state.notifications_resume": "Sans notifications, le minage ne reprend pas tout seul après un redémarrage du téléphone, après une mise à jour ou quand Android l’arrête : ouvrez l’application pour continuer.",
+  "state.notifications_off": "Les notifications sont désactivées pour cette application : la notification du mineur, avec son bouton Arrêter, ne peut donc pas s’afficher. Vous pouvez activer les notifications dans les réglages du téléphone.",
+  "state.notifications_resume": "Sans notifications, le minage ne fonctionne que lorsque l’application est ouverte : il s’arrête quand vous fermez l’application, et il ne reprend pas tout seul après un redémarrage du téléphone ou après une mise à jour.",
   "state.gave_up": "Le minage a été désactivé, car le mineur s’est arrêté de façon inattendue plusieurs fois de suite. Appuyez sur Démarrer le minage pour réessayer.",
   "state.sync_progress": "En-têtes lus",
 

@@ -55,6 +55,9 @@ class MiningService : Service() {
 
     /** The wake lock times out by itself if the service is ever killed; each tick that finds mining on takes it again. */
     private const val WAKE_LOCK_MS = 10L * 60 * 1000
+
+    /** The wake lock held until a core's end outlasts that moment by this much. */
+    private const val IDLE_GRACE_MS = 5_000L
   }
 
   /** This run's number: its calls to the library carry it, so a late call of an older service changes nothing. */
@@ -101,6 +104,14 @@ class MiningService : Service() {
         endQuietly()
         return
       }
+      val sinceWindow = SystemClock.elapsedRealtime() - MinerLink.lastRequestAt
+      if (ResumeRules.outOfSight(Notices.visible(this@MiningService), sinceWindow)) {
+        // Notifications (or the channel) were turned off and the app is closed: nothing of the mining can be seen.
+        // It stops until the app is opened; mining stays on.
+        Log.i(TAG, "notifications are off and the app is closed: mining stops until the app is opened")
+        endQuietly(keepOn = true)
+        return
+      }
       evaluate()
       if (NativeMiner.nativeState() == MiningRules.STATE_FAILED) {
         endWithFailure(getString(R.string.notification_error))
@@ -110,6 +121,12 @@ class MiningService : Service() {
       handler.postDelayed(this, TICK_MS)
     }
   }
+
+  /** The receivers and the thermal listener are registered (once per instance, whatever revives it). */
+  private var watching = false
+
+  /** A look at the phone when a held core is due to end (posted for that moment, under a wake lock until then). */
+  private val idleCheck = Runnable { evaluate() }
 
   /** The end of a pause after quick ends. */
   private val delayedStart = Runnable {
@@ -149,7 +166,7 @@ class MiningService : Service() {
       Log.i(TAG, "service start ($how): ${ResumeRules.unattended(wanted, allowed, visible)}, the service ends")
       // A start through startForegroundService must be answered with startForeground, even one that ends at once.
       if (intent != null) enterForeground(getString(R.string.notification_starting))
-      if (!started || gone) {
+      if (!started || gone || failed) {
         gone = true
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
@@ -157,12 +174,12 @@ class MiningService : Service() {
       return START_NOT_STICKY
     }
     // Within seconds of startForegroundService: the notification first, the miner after.
-    if (!enterForeground(if (started && !gone) statusText() else getString(R.string.notification_starting))) {
+    if (!enterForeground(if (started && !gone && !failed) statusText() else getString(R.string.notification_starting))) {
       // Android 12 and newer may refuse a start from the background (a restart after the process ended, without an
       // exemption): no crash; mining stays on, and the notification opens the app, which starts it again.
       Log.w(TAG, "service start ($how): Android refused the foreground service")
       Notices.resumeBlocked(this)
-      if (!started || gone) {
+      if (!started || gone || failed) {
         gone = true
         stopSelf(startId)
       }
@@ -171,19 +188,21 @@ class MiningService : Service() {
     Log.i(TAG, "service start ($how): mining is on, run $run")
     Notices.clearResumeBlocked(this)
     if (ResumeRules.attended(action)) byPerson = true
-    if (gone) {
-      // A Stop came first, and this newer start kept the service (stopSelf(startId) leaves it for the newer start):
-      // mining was turned on again, so this run goes on.
-      gone = false
-      failed = false
+    if (gone || failed) {
+      // A Stop, a failure or the give-up came first, and this newer start kept the service (stopSelf(startId) leaves
+      // it for the newer start): mining was turned on again, so this instance begins again from the start.
       handler.post {
-        if (started) {
-          handler.removeCallbacks(tick)
-          gate = MiningRules.CoreGate()
-          tick.run()
-        } else {
-          begin()
-        }
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(idleCheck)
+        handler.removeCallbacks(delayedStart)
+        gone = false
+        failed = false
+        waiting = false
+        started = false
+        coreUp = false
+        reason = MiningRules.UNREPORTED
+        gate = MiningRules.CoreGate()
+        begin()
       }
     } else {
       handler.post { begin() }
@@ -210,21 +229,25 @@ class MiningService : Service() {
 
   /** On the service's thread: watch the phone, then start the miner (after a pause if earlier runs ended quickly). */
   private fun begin() {
-    if (started || gone) return
+    if (started || gone || failed) return
     started = true
-    val filter = IntentFilter().apply {
-      addAction(Intent.ACTION_BATTERY_CHANGED)
-      addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
-    }
-    if (Build.VERSION.SDK_INT >= 33) {
-      registerReceiver(changes, filter, null, handler, Context.RECEIVER_NOT_EXPORTED)
-    } else {
-      registerReceiver(changes, filter, null, handler)
-    }
-    if (Build.VERSION.SDK_INT >= 29) {
-      val listener = PowerManager.OnThermalStatusChangedListener { evaluate() }
-      thermalListener = listener
-      power.addThermalStatusListener({ handler.post(it) }, listener)
+    if (!watching) {
+      watching = true
+      val filter = IntentFilter().apply {
+        addAction(Intent.ACTION_BATTERY_CHANGED)
+        addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        addAction(Intent.ACTION_SCREEN_OFF)
+      }
+      if (Build.VERSION.SDK_INT >= 33) {
+        registerReceiver(changes, filter, null, handler, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        registerReceiver(changes, filter, null, handler)
+      }
+      if (Build.VERSION.SDK_INT >= 29) {
+        val listener = PowerManager.OnThermalStatusChangedListener { evaluate() }
+        thermalListener = listener
+        power.addThermalStatusListener({ handler.post(it) }, listener)
+      }
     }
     val plan = ResumeRules.plan(record.read(), System.currentTimeMillis(), byPerson, lastEndWasOurCrash())
     record.waiting(owner, plan.streak)
@@ -290,8 +313,12 @@ class MiningService : Service() {
     stopSelf(lastStartId)
   }
 
-  /** Mining was turned off elsewhere (the page's Stop reached the miner first): the service ends quietly. */
-  private fun endQuietly() {
+  /**
+   * Mining was turned off elsewhere (the page's Stop reached the miner first), or with [keepOn] it is out of sight
+   * (notifications off, the app closed) and stops until the app is opened: the service ends quietly.
+   */
+  private fun endQuietly(keepOn: Boolean = false) {
+    if (keepOn) Log.i(TAG, "mining stays on and goes on when the app is opened")
     gone = true
     NativeMiner.nativeStop(run, false)
     coreUp = false
@@ -323,7 +350,7 @@ class MiningService : Service() {
     // The core runs only while nothing holds the phone (not during a pause after quick ends either).
     val now = SystemClock.elapsedRealtime()
     if (!waiting) {
-      when (gate.step(now, reason, coreUp)) {
+      when (gate.step(now, reason, coreUp, power.isInteractive)) {
         MiningRules.CoreAction.START -> startCore()
         MiningRules.CoreAction.IDLE -> {
           Log.i(TAG, "the phone holds the miner (reason $reason): its core ends until the wait is over")
@@ -337,15 +364,26 @@ class MiningService : Service() {
     val state = NativeMiner.nativeState()
     startingSince = if (state == MiningRules.STATE_STARTING) (if (startingSince == 0L) now else startingSince) else 0L
     val startingFor = if (startingSince == 0L) 0L else now - startingSince
-    if (MiningRules.wakeLock(reason, state, startingFor, waiting)) holdWakeLock() else releaseWakeLock()
+    val dueIn = if (waiting) null else gate.idleDueIn(now, reason, coreUp)
+    handler.removeCallbacks(idleCheck)
+    when {
+      // A held core is due to end: stay awake until then and look again exactly then, so a paused light client does
+      // not run on for long in deep sleep.
+      dueIn != null -> {
+        holdWakeLock(dueIn + IDLE_GRACE_MS)
+        handler.postDelayed(idleCheck, dueIn)
+      }
+      MiningRules.wakeLock(reason, state, startingFor, waiting) -> holdWakeLock()
+      else -> releaseWakeLock()
+    }
   }
 
-  private fun holdWakeLock() {
+  private fun holdWakeLock(timeoutMs: Long = WAKE_LOCK_MS) {
     val lock = wakeLock ?: power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LatarisMiner:mining").also {
       it.setReferenceCounted(false)
       wakeLock = it
     }
-    lock.acquire(WAKE_LOCK_MS)
+    lock.acquire(timeoutMs)
   }
 
   private fun releaseWakeLock() {
@@ -417,8 +455,10 @@ class MiningService : Service() {
     NativeMiner.ensure(this)
     NativeMiner.nativeCall("unwant", "")
     Notices.clearResumeBlocked(this)
+    // Mining is already off (above). The posted call only ends the core: a person's Start pressed right after this
+    // Stop must not be undone by it.
     handler.post {
-      NativeMiner.nativeStop(run, true)
+      NativeMiner.nativeStop(run, false)
       coreUp = false
       record.ended(owner)
       releaseWakeLock()
@@ -431,9 +471,10 @@ class MiningService : Service() {
     gone = true
     handler.removeCallbacks(tick)
     handler.removeCallbacks(delayedStart)
+    handler.removeCallbacks(idleCheck)
     // The miner ends and everything the service held is let go, on the service's thread, before it ends.
     handler.post {
-      if (started) {
+      if (watching) {
         runCatching { unregisterReceiver(changes) }
         if (Build.VERSION.SDK_INT >= 29) {
           (thermalListener as? PowerManager.OnThermalStatusChangedListener)?.let { power.removeThermalStatusListener(it) }

@@ -73,15 +73,25 @@ object MiningRules {
    * running core at once (the service tells the library) and ends it after [IDLE_AFTER_MS] (heat: [HOT_IDLE_AFTER_MS]), so
    * a waiting miner neither follows the network nor checks headers with RandomX. The first look of a run starts it at
    * once when nothing holds the phone (a quick resume); after a wait it starts once nothing has held it for
-   * [START_STABLE_MS]. Plain state of plain numbers: [step] is called at each look at the phone with the time
-   * (elapsedRealtime) and whether a core is up.
+   * [START_STABLE_MS]. Heat with the screen off ends the core at once (nobody is using the phone; it should cool).
+   * Plain state of plain numbers: [step] is called at each look at the phone with the time (elapsedRealtime), whether a
+   * core is up, and whether the screen is on; [idleDueIn] says when the core is due to end, so the service can hold a
+   * wake lock until then and look again exactly then (a tick alone stretches in deep sleep).
    */
   class CoreGate {
     private var first = true
     private var clearSince = -1L
     private var heldSince = -1L
 
-    fun step(now: Long, reason: Int, coreUp: Boolean): CoreAction {
+    /** How long until a held core is due to end (0: now), or null when none is due. */
+    fun idleDueIn(now: Long, reason: Int, coreUp: Boolean): Long? {
+      if (reason == NONE || !coreUp || heldSince < 0) return null
+      return maxOf(0L, heldSince + idleAfter(reason) - now)
+    }
+
+    private fun idleAfter(reason: Int): Long = if (reason == HOT) HOT_IDLE_AFTER_MS else IDLE_AFTER_MS
+
+    fun step(now: Long, reason: Int, coreUp: Boolean, screenOn: Boolean = true): CoreAction {
       if (reason == NONE) {
         heldSince = -1L
         if (coreUp) return CoreAction.NOTHING.also { first = false }
@@ -97,9 +107,12 @@ object MiningRules {
       first = false
       clearSince = -1L
       if (!coreUp) return CoreAction.NOTHING
+      if (reason == HOT && !screenOn) {
+        heldSince = -1L
+        return CoreAction.IDLE
+      }
       if (heldSince < 0) heldSince = now
-      val after = if (reason == HOT) HOT_IDLE_AFTER_MS else IDLE_AFTER_MS
-      if (now - heldSince < after) return CoreAction.NOTHING
+      if (now - heldSince < idleAfter(reason)) return CoreAction.NOTHING
       heldSince = -1L
       return CoreAction.IDLE
     }

@@ -25,8 +25,8 @@ export const es = {
   "state.stop": "Detener la minería",
   "state.needs_address": "Ingresa tu dirección de cobro en Configuración para iniciar la minería.",
   "state.open_settings": "Abrir Configuración",
-  "state.notifications_off": "Las notificaciones están desactivadas para esta app. La minería continúa, pero el botón Detener de la notificación queda oculto. Puedes activar las notificaciones en la configuración del teléfono.",
-  "state.notifications_resume": "Sin notificaciones, la minería no continúa sola después de reiniciar el teléfono, después de una actualización o cuando Android la detiene: abre la app para continuar.",
+  "state.notifications_off": "Las notificaciones están desactivadas para esta app, así que no se puede mostrar la notificación del minero con su botón Detener. Puedes activar las notificaciones en la configuración del teléfono.",
+  "state.notifications_resume": "Sin notificaciones, la minería solo funciona mientras la app está abierta: se detiene cuando cierras la app y no continúa sola después de reiniciar el teléfono o después de una actualización.",
   "state.gave_up": "La minería se desactivó porque el minero terminó de forma inesperada varias veces seguidas. Pulsa Iniciar la minería para volver a intentarlo.",
   "state.sync_progress": "Encabezados leídos",
 

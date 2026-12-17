@@ -25,8 +25,8 @@ export const it = {
   "state.stop": "Ferma il mining",
   "state.needs_address": "Inserisci il tuo indirizzo di pagamento nelle Impostazioni per avviare il mining.",
   "state.open_settings": "Apri le Impostazioni",
-  "state.notifications_off": "Le notifiche sono disattivate per questa app. Il mining continua, ma il pulsante Ferma nella notifica è nascosto. Puoi attivare le notifiche nelle impostazioni del telefono.",
-  "state.notifications_resume": "Senza notifiche, il mining non riprende da solo dopo un riavvio del telefono, dopo un aggiornamento o quando Android lo chiude: apri l’app per continuare.",
+  "state.notifications_off": "Le notifiche sono disattivate per questa app, quindi la notifica del miner con il pulsante Ferma non può essere mostrata. Puoi attivare le notifiche nelle impostazioni del telefono.",
+  "state.notifications_resume": "Senza notifiche, il mining funziona solo mentre l’app è aperta: si ferma quando chiudi l’app e non riprende da solo dopo un riavvio del telefono o dopo un aggiornamento.",
   "state.gave_up": "Il mining è stato disattivato perché il miner si è chiuso in modo imprevisto più volte di seguito. Premi Avvia il mining per riprovare.",
   "state.sync_progress": "Intestazioni lette",
 

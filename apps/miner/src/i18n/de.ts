@@ -25,8 +25,8 @@ export const de = {
   "state.stop": "Mining beenden",
   "state.needs_address": "Geben Sie in den Einstellungen Ihre Auszahlungsadresse ein, um das Mining zu starten.",
   "state.open_settings": "Einstellungen öffnen",
-  "state.notifications_off": "Benachrichtigungen sind für diese App ausgeschaltet. Das Mining läuft weiter, aber die Schaltfläche „Beenden“ in der Benachrichtigung ist verborgen. Sie können Benachrichtigungen in den Einstellungen des Telefons einschalten.",
-  "state.notifications_resume": "Ohne Benachrichtigungen läuft das Mining nach einem Neustart des Telefons, nach einem Update oder wenn Android es beendet nicht von selbst weiter: Öffnen Sie die App, um fortzufahren.",
+  "state.notifications_off": "Benachrichtigungen sind für diese App ausgeschaltet, daher kann die Benachrichtigung des Miners mit der Schaltfläche „Beenden“ nicht angezeigt werden. Sie können Benachrichtigungen in den Einstellungen des Telefons einschalten.",
+  "state.notifications_resume": "Ohne Benachrichtigungen läuft das Mining nur, solange die App geöffnet ist: Es stoppt, wenn Sie die App schließen, und läuft nach einem Neustart des Telefons oder nach einem Update nicht von selbst weiter.",
   "state.gave_up": "Das Mining wurde ausgeschaltet, weil der Miner mehrmals hintereinander unerwartet beendet wurde. Drücken Sie „Mining starten“, um es erneut zu versuchen.",
   "state.sync_progress": "Gelesene Header",
 

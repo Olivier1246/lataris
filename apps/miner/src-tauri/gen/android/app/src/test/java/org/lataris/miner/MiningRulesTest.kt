@@ -195,4 +195,35 @@ class MiningRulesTest {
     assertFalse(MiningRules.wakeLock(MiningRules.NOT_CHARGING, 0, 0, crashPause = true))
     assertFalse(MiningRules.wakeLock(MiningRules.HOT, 1, 0, crashPause = true))
   }
+
+  @Test
+  fun aHeldCoreSaysWhenItIsDueToEnd_soTheServiceCanWakeForIt() {
+    val g = MiningRules.CoreGate()
+    g.step(0, MiningRules.NONE, false)
+    assertEquals(null, g.idleDueIn(1_000, MiningRules.NONE, true))
+    g.step(1_000, MiningRules.NOT_CHARGING, true)
+    assertEquals(30_000L, g.idleDueIn(1_000, MiningRules.NOT_CHARGING, true))
+    assertEquals(10_000L, g.idleDueIn(21_000, MiningRules.NOT_CHARGING, true))
+    assertEquals(0L, g.idleDueIn(40_000, MiningRules.NOT_CHARGING, true))
+    assertEquals(G.IDLE, g.step(31_000, MiningRules.NOT_CHARGING, true))
+    assertEquals(null, g.idleDueIn(31_000, MiningRules.NOT_CHARGING, false))
+  }
+
+  @Test
+  fun heatWithTheScreenOffEndsTheCoreAtOnce_withTheScreenOnAfterFiveMinutes() {
+    val g = MiningRules.CoreGate()
+    g.step(0, MiningRules.NONE, false)
+    assertEquals(G.IDLE, g.step(1_000, MiningRules.HOT, coreUp = true, screenOn = false))
+    val h = MiningRules.CoreGate()
+    h.step(0, MiningRules.NONE, false)
+    assertEquals(G.NOTHING, h.step(1_000, MiningRules.HOT, coreUp = true, screenOn = true))
+    assertEquals(300_000L, h.idleDueIn(1_000, MiningRules.HOT, true))
+  }
+
+  @Test
+  fun withNotificationsOffMiningStopsOnceTheWindowIsGone() {
+    assertFalse(ResumeRules.outOfSight(notificationsVisible = true, sinceWindowMs = 10_000_000))
+    assertFalse(ResumeRules.outOfSight(notificationsVisible = false, sinceWindowMs = 2_000))
+    assertTrue(ResumeRules.outOfSight(notificationsVisible = false, sinceWindowMs = 15_001))
+  }
 }

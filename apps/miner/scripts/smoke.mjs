@@ -25,7 +25,8 @@
 //   0.1.1's settings (mining_on true, no resume_allowed) and an update over them: nothing starts until the app is
 //   opened -> off the charger (the emulator's battery), reboot: the service waits with no core (no core start in the
 //   log, under 3 s of CPU in a minute), then mines once the charger is connected -> the notification's own Stop ->
-//   notifications taken back, then a reboot: no mining until the app is opened, and the page says why -> uninstall.
+//   notifications taken back, then a reboot: no mining until the app is opened, and the page says why; the app closed
+//   with notifications off: mining stops until it is opened again -> uninstall.
 //
 // This image restarts its whole framework when an activity's task is removed (see settle): if the swipe does that,
 // every app's process ends with it, and the test says so plainly instead of claiming the miner outlived the swipe; the
@@ -1004,6 +1005,18 @@ async function main() {
   const visible = await untilStatus("the opened app to mine", (s) => s.phase === "mining", 300_000);
   check("opened with notifications off, it mines, and the page says that a restart needs notifications",
     visible.notifications === false && /does not continue by itself after the phone restarts/.test(await pageText()), `notifications ${visible.notifications}`);
+  // The app closed with notifications off: nothing of the mining could be seen, so it stops until the app is opened.
+  tryShell("logcat -c");
+  if (ws) ws.onclose = null;
+  await killApp();
+  await until("mining to stop once the app is closed (notifications off)", () => !serviceRuns(), { timeout: 90_000, every: 2000 });
+  check("closed with notifications off, mining stops until the app is opened (mining stays on)", /mining stops until the app is opened/.test(minerLog()),
+    minerLog().slice(-300));
+  await startApp();
+  await sleep(4000);
+  await attach();
+  const reopenedOff = await untilStatus("the reopened app to mine", (s) => s.phase === "mining", 300_000);
+  check("opened again, it mines again", reopenedOff.wanted === true);
   await click(/Stop mining/i);
   await untilStatus("the app to stop", (s) => s.phase === "stopped", 60_000);
   tryShell(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);

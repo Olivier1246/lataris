@@ -29,8 +29,8 @@ export const en = {
   "state.stop": "Stop mining",
   "state.needs_address": "Enter your payout address in Settings to start mining.",
   "state.open_settings": "Open Settings",
-  "state.notifications_off": "Notifications are off for this app. Mining goes on, but the Stop button in the notification is hidden. You can turn notifications on in the phone's settings.",
-  "state.notifications_resume": "Without notifications, mining does not continue by itself after the phone restarts, after an update or when Android ends it: open the app to continue.",
+  "state.notifications_off": "Notifications are off for this app, so the miner's notification with its Stop button cannot be shown. You can turn notifications on in the phone's settings.",
+  "state.notifications_resume": "Without notifications, mining runs only while the app is open: it stops when you close the app, and it does not continue by itself after the phone restarts or after an update.",
   "state.gave_up": "Mining was turned off because the miner ended unexpectedly several times in a row. Press Start mining to try again.",
   "state.sync_progress": "Headers read",
 

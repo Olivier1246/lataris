@@ -25,8 +25,8 @@ export const tr = {
   "state.stop": "Madenciliği durdur",
   "state.needs_address": "Madenciliği başlatmak için Ayarlar’da ödeme adresinizi girin.",
   "state.open_settings": "Ayarlar’ı aç",
-  "state.notifications_off": "Bu uygulama için bildirimler kapalı. Madencilik devam eder, ancak bildirimdeki Durdur düğmesi gizlenir. Bildirimleri telefonun ayarlarından açabilirsiniz.",
-  "state.notifications_resume": "Bildirimler kapalıyken madencilik; telefon yeniden başladıktan sonra, bir güncellemeden sonra veya Android onu kapattığında kendiliğinden devam etmez: devam etmek için uygulamayı açın.",
+  "state.notifications_off": "Bu uygulama için bildirimler kapalı, bu nedenle madencinin Durdur düğmeli bildirimi gösterilemez. Bildirimleri telefonun ayarlarından açabilirsiniz.",
+  "state.notifications_resume": "Bildirimler kapalıyken madencilik yalnızca uygulama açıkken çalışır: uygulamayı kapattığınızda durur ve telefon yeniden başladıktan veya bir güncellemeden sonra kendiliğinden devam etmez.",
   "state.gave_up": "Madenci art arda birkaç kez beklenmedik şekilde kapandığı için madencilik kapatıldı. Yeniden denemek için Madenciliği başlat’a basın.",
   "state.sync_progress": "Okunan başlıklar",
 

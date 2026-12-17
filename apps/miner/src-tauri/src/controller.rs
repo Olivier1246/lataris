@@ -162,6 +162,9 @@ struct Inner {
     /// Whether that run is still on (its service has not ended): a core is started for a live run only, so a settings
     /// change that restarts the core never leaves one running with no service.
     run_live: bool,
+    /// The service has ended the core while the phone holds the miner ([`Controller::idle_for`]): a settings restart
+    /// starts no core then (the service starts one when the wait is over).
+    idle: bool,
 }
 
 impl Inner {
@@ -228,6 +231,7 @@ impl Controller {
                 error: None,
                 run: 0,
                 run_live: false,
+                idle: false,
             }),
         }
     }
@@ -417,7 +421,12 @@ impl Controller {
                         return Ok(());
                     }
                     inner.run_live = true;
-                } else if t != inner.run || !inner.run_live || !inner.settings.mining_on {
+                    inner.idle = false;
+                } else if t != inner.run
+                    || !inner.run_live
+                    || inner.idle
+                    || !inner.settings.mining_on
+                {
                     return Ok(());
                 }
             }
@@ -440,7 +449,7 @@ impl Controller {
         let mut inner = self.lock();
         let unwanted = inner.running.is_some()
             || run.is_some_and(|(t, _)| {
-                t != inner.run || !inner.run_live || !inner.settings.mining_on
+                t != inner.run || !inner.run_live || inner.idle || !inner.settings.mining_on
             });
         if unwanted {
             // Another core started meanwhile, a newer run took over, the run ended, or mining was turned off.
@@ -520,9 +529,15 @@ impl Controller {
     /// minutes): its core ends, to follow the network and hash nothing while it waits, and starts again when the wait is
     /// over. Mining stays on and the pause is kept, so the page and the notification still say why it waits.
     pub fn idle_for(&self, token: u64) {
-        if self.lock().admit(token) {
-            self.drop_core();
+        {
+            let mut inner = self.lock();
+            if !inner.admit(token) {
+                return;
+            }
+            // A settings restart that is starting a core now stops it when it finishes.
+            inner.idle = true;
         }
+        self.drop_core();
     }
 
     /// [`Self::set_pause`] from the service run `token`; a replaced run changes nothing, and a new run starts with
@@ -1164,6 +1179,73 @@ mod tests {
             "no core runs once its service has ended ({} started)",
             cores.len()
         );
+    }
+
+    #[test]
+    fn an_idle_while_a_settings_restart_is_starting_a_core_leaves_no_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let cores: Started = Arc::default();
+        let log = Arc::clone(&cores);
+        let start: Starter = Box::new(move |config| {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let core = Arc::new(Fake::default());
+            log.lock()
+                .unwrap()
+                .push((config.clone(), Arc::clone(&core)));
+            Ok(core)
+        });
+        let c = Arc::new(Controller::new(dir.path(), Facts::host(), start, None));
+        c.save_settings(Settings {
+            payout_address: MAIN.into(),
+            ..c.settings()
+        })
+        .unwrap();
+        c.want().unwrap();
+        c.start_core_for(1).unwrap();
+        let saver = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || {
+                let s = Settings {
+                    network: settings::NetworkId::Devnet,
+                    payout_address: TESTNET.into(),
+                    ..c.settings()
+                };
+                c.save_settings(s).unwrap();
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // The phone holds the miner: the service ends the core while the restart is starting one.
+        c.set_pause_for(1, Some(Pause::NotCharging));
+        c.idle_for(1);
+        saver.join().unwrap();
+        let cores = cores.lock().unwrap();
+        let running = cores
+            .iter()
+            .filter(|(_, k)| k.stops.load(Ordering::SeqCst) == 0)
+            .count();
+        assert_eq!(running, 0, "the service thinks the core ended: none runs");
+        drop(cores);
+        // The wait is over: the service starts a core again, on the new network.
+        c.set_pause_for(1, None);
+        c.start_core_for(1).unwrap();
+        assert_eq!(c.snapshot().phase, Phase::Mining);
+        assert_eq!(c.snapshot().network, "devnet");
+    }
+
+    #[test]
+    fn the_end_of_a_run_after_the_notifications_stop_does_not_undo_a_start_pressed_after_it() {
+        let r = rig(false);
+        with_address(&r);
+        r.c.want().unwrap();
+        r.c.start_core_for(1).unwrap();
+        // The notification's Stop: mining off at once (synchronously), the core's end posted for later.
+        r.c.unwant();
+        // The person presses Start right after it (a new run), then the posted end of run 1 arrives.
+        r.c.want().unwrap();
+        r.c.start_core_for(2).unwrap();
+        r.c.stop_for(1, false);
+        assert!(r.c.wanted(), "the Start pressed after the Stop holds");
+        assert_eq!(r.c.snapshot().phase, Phase::Mining);
     }
 
     #[test]

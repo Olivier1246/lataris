@@ -496,8 +496,10 @@ that fails for good ends the service too: the page keeps the reason, mining is t
 (not ongoing, so it can be swiped away) says so. The notification goes with the service, and each run of the service has a
 number, so an old service that ends late after a quick Stop then Start stops nothing of the new run. The service owns
 the miner: starting it is slow, so it happens on a thread of its own. Permissions: `INTERNET`, `FOREGROUND_SERVICE`,
-`FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `POST_NOTIFICATIONS` (asked once, when mining is first started; without it
-mining goes on and the page says the Stop button is hidden), `RECEIVE_BOOT_COMPLETED` (the boot receiver) and
+`FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `POST_NOTIFICATIONS` (asked once, when mining is first started; without it,
+or with the app's notification channel turned off, mining runs only while the app is open: the service looks every 5 s
+and, once the window has not asked for 15 s, stops mining until the app is opened, mining staying on, so it is never out
+of sight; the page says so), `RECEIVE_BOOT_COMPLETED` (the boot receiver) and
 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (Settings, "Allow background use"; offered, never required).
 
 **Until Stop** (`ResumeRules.kt`, unit-tested). The person presses Start once; mining then goes on until they press
@@ -547,7 +549,8 @@ the person's Start or an opening of the app begins afresh.
 
 **Waiting is waiting** (`MiningRules.CoreGate`, unit-tested). The core runs only while nothing holds the phone. A
 reason to wait pauses it at once (no hashing) and ends it after 30 s of not charging or battery saver, 5 minutes of
-heat, so a waiting miner neither follows the network nor checks headers with RandomX, after a boot neither; the
+heat (at once with the screen off), under a wake lock held until that moment and a look posted for it, so deep sleep
+does not stretch it, so a waiting miner neither follows the network nor checks headers with RandomX, after a boot neither; the
 notification and the page still say why it waits, and mining stays on. When the reason is gone the core starts again
 once nothing has held the phone for 15 s (a loose charger only pauses and resumes it); the first look of a run starts
 it at once. While the core keeps "starting" (no network, or no node answers) the wake lock is held 3 minutes, then one

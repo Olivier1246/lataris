@@ -297,6 +297,10 @@ Unattended-Upgrade::Automatic-Reboot "false";
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 EOF
 systemctl enable --now unattended-upgrades.service
+# One service cannot read another's memory, and kernel addresses stay out of /proc.
+printf '%s\n' '# Written by contrib/deploy/provision.sh' 'kernel.yama.ptrace_scope = 1' 'kernel.kptr_restrict = 1' \
+  > /etc/sysctl.d/60-lataris.conf
+sysctl -q -p /etc/sysctl.d/60-lataris.conf
 
 say "journald limits"
 install -d /etc/systemd/journald.conf.d

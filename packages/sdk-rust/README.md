@@ -6,8 +6,8 @@ wallet service (`ltr-walletd`, `docs/WALLET.md`) with cookie authentication. It 
 TypeScript SDK (`packages/sdk`) and the Python SDK (`packages/sdk-python`): the same checks in the same
 order, the same error reasons, tested against the same vector files.
 
-Lataris is pre-launch, and so is this SDK. Do not secure real value with it. The crate is
-not published (`publish = false`); use it as a path dependency.
+The main network is live and its coins may have value: try this crate on regtest or the testnet before you
+let it handle real value. The crate is not published (`publish = false`); use it as a path dependency.
 
 ## Use
 

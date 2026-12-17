@@ -1,6 +1,6 @@
 # Formal methods
 
-Lataris is pre-launch. This page records what has been **proved with tools**, under
+The Lataris main network is live, and its coins may have value to people. This page records what has been **proved with tools**, under
 which bounds and assumptions, and what has not. A proof here covers exactly the property and the
 bounds it states, and nothing else. It does not replace the tests, the fuzzing (docs/FUZZING.md).
 

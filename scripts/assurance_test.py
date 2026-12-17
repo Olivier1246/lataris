@@ -1,6 +1,7 @@
 """Tests of the test tooling's own logic (docs/TESTING.md): the SBOM merge, chaos.py's helpers
 (ASERT, damage to files, the byzantine peer's messages), propagation.py's network and stale-rate model,
-and the reproducible-build scripts (release_build's path maps, repro_containers.sh against a fake docker).
+and the reproducible-build scripts (release_build's path maps, repro_containers.sh against a fake docker), and
+that the tracked documents do not say what stopped being true at the main network's start (CurrentDocuments).
 
   python3 -I scripts/assurance_test.py        (check.sh runs it; no node, no network, a few seconds)
 
@@ -587,6 +588,123 @@ class GateConfiguration(unittest.TestCase):
             # only a job that builds both has it.
             light = next(l for l in lists if "ltr-light" in l)
             self.assertIn("latarisd", light, f"{job}: ltr-light's tests need latarisd built in the same job")
+
+
+class CurrentDocuments(unittest.TestCase):
+    """The tracked current documents do not say what stopped being true on 2026-12-14: that the main network has
+    not launched, that no coin has value, that no release exists, that the release keys are missing or that a
+    second person approves a release. Release notes are history and are not read; an ADR may keep a sentence
+    that was true when it was written (ALLOWED)."""
+
+    # (label, pattern). Matched against one sentence at a time, white space collapsed, case ignored.
+    STALE = [
+        ("pre-launch", r"pre-?launch"),
+        ("main not launched", r"\b(main ?net|main network|main)\b[^.]{0,30}\b(has not|hasn't|is not|isn't|was not) (yet )?(launched|live)"),
+        ("has not launched", r"\b(has|have) not (yet )?launched|\bnot (yet )?launched\b"),
+        ("no main network", r"\bno main ?net\b|\bno main network\b"),
+        ("no release yet", r"no release (has been made|is published)|none has been made"),
+        ("release keys missing", r"release-signers[^.]{0,80}\b(is|are) empty|release-signers[^.]{0,40}, which is empty|none (yet )?listed"),
+        ("genesis placeholder", r"genesis:? (is )?a placeholder|a placeholder until the launch"),
+        ("double SHA-256 proof of work", r"proof of work \(double sha-256\)"),
+        ("not for real value", r"not for real value|do not secure real value"),
+        ("revised before main", r"revised before any main network"),
+        ("explorer read-only", r"ltr-explorer \(read-only\)"),
+        ("second person approves", r"prevent self-review\" on|other than the one who pushes release tags"),
+        ("miner waits for signing", r"miner stays out of the windows release until|only in a build whose miner is code-signed"),
+    ]
+    # True of the testnet, regtest or devnet (a sentence that names one is let through), stale of main.
+    TESTNET_OK = [
+        ("no coin has value", r"\bno coins? (has|have|of)( any)? value|\bcoins?\b[^.]{0,30}\b(has|have) no value"),
+    ]
+    TESTNET_FILES = ["docs/TESTNET.md"]   # all of it is about the testnet
+    TESTNET_WORDS = re.compile(r"testnet|test network|regtest|devnet|demo", re.I)
+    # Files that carry a sentence which was true when it was written.
+    ALLOWED = {"docs/adr/0010-name-lataris.md": ["no coin has value"]}
+    EXTRA_FILES = ["apps/desktop/src-tauri/Cargo.toml", ".github/workflows/release-desktop.yml"]
+
+    @classmethod
+    def sentences(cls, text):
+        """Paragraphs and table rows, then sentences, each on one line."""
+        for para in re.split(r"\n\s*\n|\n(?=\|)", text):
+            para = " ".join(re.sub(r"^\s*(#+|[-*]|//!?|///?|\d+\.|>)\s*", "", l) for l in para.splitlines())
+            for s in re.split(r"(?<=[.!?])\s+(?=[A-Z`*(\[])", para):
+                yield re.sub(r"\s+", " ", s).strip()
+
+    @classmethod
+    def stale(cls, text, path=""):
+        """The stale statements of one document: [(label, sentence)]."""
+        found = []
+        allowed = [a.lower() for a in cls.ALLOWED.get(path, [])]
+        for s in cls.sentences(text):
+            low = s.lower()
+            if any(a in low for a in allowed):
+                continue
+            for label, pat in cls.STALE:
+                if re.search(pat, low):
+                    found.append((label, s[:160]))
+            if path not in cls.TESTNET_FILES and not cls.TESTNET_WORDS.search(s):
+                for label, pat in cls.TESTNET_OK:
+                    if re.search(pat, low):
+                        found.append((f"{label} (not said of a test network)", s[:160]))
+        return found
+
+    @classmethod
+    def documents(cls):
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True).stdout
+        for raw in out.split(b"\0"):
+            p = raw.decode()
+            if p.startswith(("docs/release-notes/", "contracts/evm/lib/")) or not (ROOT / p).is_file():
+                continue
+            if p.endswith(".md") or pathlib.PurePath(p).name.startswith("README") or p in cls.EXTRA_FILES:
+                yield p
+
+    def test_the_phrases_catch_what_the_documents_used_to_say(self):
+        old = [
+            "Lataris is pre-launch software. The main network has not launched, so it must not be used to secure real value.",
+            "There is no mainnet, and no coin has value.",
+            "There is no main network and no coin\nof value. Integrate on regtest or the devnet; this page will be revised before any main network.",
+            "Lataris is pre-launch: no coin has value yet.",
+            "Blocks carry proof of work (double SHA-256), nodes follow the chain with the most work.",
+            "- [ ] Release signing keys listed: [`contrib/release-signers`](../contrib/release-signers) is empty.",
+            "- [ ] The main network's genesis: a placeholder until the launch-day ceremony",
+            "browser ──HTTP (untrusted pages)──▶ ltr-walletd (keys) / ltr-explorer (read-only)",
+            "Release verification needs two signers, and there are none yet. `release.sh --verify` reads contrib/release-signers, which is empty; no release can be verified, and none has been made.",
+            '1. **Required reviewers**: at least one maintainer other than the one who pushes release tags, and "Prevent self-review" on.',
+            "The Windows files carry no Authenticode signature (the miner stays out of the Windows release until they are signed)",
+            "# The miner is shown on Windows only in a build whose miner is code-signed (docs/DESKTOP.md).",
+            "Lataris is pre-launch; so is this SDK. Do not secure real value with it.",
+            "- Lataris has not launched. Every release so far has v2 on by default.",
+            "No release has been made yet: `contrib/release-signers` lists two keys.",
+        ]
+        for text in old:
+            self.assertTrue(self.stale(text), text)
+
+    def test_what_is_still_true_is_not_flagged(self):
+        fine = [
+            "The public testnet's coins have no value, and it may be reset.",
+            "An explorer of testnet or regtest shows coins that have no value.",
+            "The testnet has no coin of value.",
+            "The main network is live: it started on 2026-12-14 at 15:14:30 UTC.",
+            "Testnet coins have no value.\n\nThe main network's coins may have value to people.",
+            "A release needs valid signatures from two distinct keys of `contrib/release-signers`.",
+            "One maintainer holds both keys: two signatures protect against one leaked key file.",
+            "The main genesis is final.",
+        ]
+        for text in fine:
+            self.assertEqual(self.stale(text), [], text)
+        self.assertEqual(self.stale("While no coin has value, the change costs only regeneration.",
+                                    "docs/adr/0010-name-lataris.md"), [])
+
+    def test_the_tracked_documents_say_none_of_it(self):
+        paths = list(self.documents())
+        self.assertGreater(len(paths), 50)
+        self.assertIn("docs/SECURITY_MAP.md", paths)
+        self.assertIn("SECURITY.md", paths)
+        bad = []
+        for p in paths:
+            for label, s in self.stale((ROOT / p).read_text(encoding="utf-8", errors="replace"), p):
+                bad.append(f"{p}: {label}: {s}")
+        self.assertEqual(bad, [], "\n".join(bad))
 
 
 class Propagation(unittest.TestCase):

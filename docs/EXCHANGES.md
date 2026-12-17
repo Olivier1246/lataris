@@ -5,9 +5,8 @@ deposits, decide when they are safe to credit, pay out in batches, estimate fees
 most keys offline. Every method and flag named here exists in this repository; the references are
 `docs/RPC.md` (the node), `docs/WALLET.md` (the wallet service) and SPEC §8–§9.
 
-**Lataris is pre-launch.** There is no main network and no coin
-of value. Integrate on regtest or the devnet; this page will be revised before any main network.
-`docs/KNOWN_ISSUES.md` lists what is open.
+**The main network is live** (since 2026-12-14), and its coins may have value to people. Integrate and
+test on regtest or the testnet first: testnet coins have no value. `docs/KNOWN_ISSUES.md` lists what is open.
 
 ## The parts
 | Program | Role for an integrator |

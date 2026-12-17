@@ -28,6 +28,10 @@ RestartSec=5
 TimeoutStopSec=30
 
 # Hardening: the services need their state directory and the network, nothing else.
+# Memory: past MemoryHigh it is slowed, past MemoryMax ended, so it never takes the whole machine's.
+MemoryHigh=384M
+MemoryMax=512M
+OOMScoreAdjust=200
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

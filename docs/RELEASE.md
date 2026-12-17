@@ -452,10 +452,11 @@ ones out, transitive ones and hashes present, workspace links followed) and that
 its inputs.
 
 ## Keys
-`contrib/release-signers` lists the keys allowed to sign. A maintainer adds their key in a commit that an
-existing maintainer reviews. More signers make a release harder to fake: a
-user can require that two or more independent builders signed the same `SHA256SUMS`. Until two keys are
-listed, `--verify` cannot pass with its default of two signers, and no release is published.
+`contrib/release-signers` lists the keys allowed to sign: two today, `lataris-release-1` and
+`lataris-release-2`. `release.sh --verify` passes only with valid signatures by two distinct keys of the list, and
+nothing reaches GitHub without that. Both keys are held by one maintainer, so two signatures protect against one
+leaked key file, not against that maintainer's computer. A key added in a later commit is reviewed by an existing
+maintainer. A user can require that two or more independent builders signed the same `SHA256SUMS`.
 
 Making a key (once per maintainer, free, on the machine that will sign: ideally one that stays offline):
 ```sh
@@ -463,7 +464,8 @@ ssh-keygen -t ed25519 -C "lataris-release <name>" -f ~/.ssh/lataris-release   # 
 cat ~/.ssh/lataris-release.pub
 ```
 The line for `contrib/release-signers` is `<name> namespaces="lataris-release,lataris-update"` followed by
-the first two fields of the `.pub` file. Keep a copy of the private key and its passphrase on paper or on a
+the first two fields of the `.pub` file. `release.sh --sign` refuses a key file that opens without a passphrase
+(`ssh-keygen -p -f <key>` sets one). Keep a copy of the private key and its passphrase on paper or on a
 second offline medium: a lost key cannot be recovered, only replaced (`contrib/release-signers-next`, above).
 
 ## Signing
@@ -513,8 +515,9 @@ one), and its build jobs run in the GitHub Environment `release`; the signing se
 Environment and nowhere else. The
 repository's owner sets it up once, under Settings → Environments → New environment, named `release`:
 
-1. **Required reviewers**: at least one maintainer other than the one who pushes release tags, and
-   "Prevent self-review" on. A run waits for that approval before any job sees a secret.
+1. **Required reviewers**: a review is required. There is one maintainer, so "Prevent self-review" is off and
+   the maintainer approves their own run. The review is a pause before any job sees a secret, in which the
+   tag and the commit are looked at again; it does not bring in a second person.
 2. **Allow administrators to bypass configured protection rules**: off.
 3. **Deployment branches and tags**: "Selected branches and tags", with one rule of type *Tag*, pattern
    `v*`, and no branch rule. A run from any branch, or from a tag not matching `v*`, cannot enter the
@@ -527,9 +530,12 @@ repository's owner sets it up once, under Settings → Environments → New envi
 5. **Repository secrets**: none of the names above. Delete any that were set at repository level, so that
    no other workflow, branch or pull request can read them.
 
-Also, under Settings → Rules → Rulesets, a tag ruleset for `v*` that only maintainers may create, update or
-delete keeps anyone else from pushing a tag that would start the workflow. The workflow itself stops unless
-the tagged commit is on `main`.
+Also, under Settings → Rules → Rulesets, a tag ruleset for `v*` keeps `v*` tags from being moved or deleted
+(helper tags named `v*-desktop`, above, are excepted), so a published version's tag stays on its commit. The
+workflow itself stops unless the tagged commit is on `main`. The repository also allows workflows to run only
+actions pinned by commit. `scripts/github_settings_check.sh` reads all of these settings (the Environment's
+review, no administrator bypass and `v*` tags only, the action pinning, the tag rule, and more) and fails if one
+differs from what this page says; run it before a release (needs `gh auth status`).
 
 The build runs third-party code (npm packages, crates' build scripts, Tauri), so the Developer ID key is
 kept from it: the certificate is imported before any of that runs, with its private key non-extractable

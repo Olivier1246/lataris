@@ -15,7 +15,8 @@ python3 -I scripts/economics.py --markdown    # this document's tables
 python3 -I scripts/economics.py --check-doc   # does this document match?
 ```
 
-**No prices.** There is no mainnet, no market and no price. Amounts are in LTR or base units (1 LTR =
+**No prices.** The main network is live (since 2026-12-14), but this document names and
+forecasts no price. Amounts are in LTR or base units (1 LTR =
 10^8 units), never in money. Hash rates are either measured in this repository (named) or inputs, marked as
 such, that you can change at the top of the script. Nothing here forecasts demand, fees, hash rate or value:
 the last section lists what is unknown.

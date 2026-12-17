@@ -1,7 +1,8 @@
 # Threat model
 
 What Lataris defends against, how, where each defence is tested, and what it does not defend against.
-Rules are cited by their SPEC identifiers. Lataris is pre-launch: no coin has value yet.
+Rules are cited by their SPEC identifiers. The main network has been live since 2026-12-14 and its coins may have value to
+people; the testnet's coins have none.
 
 ## What is protected
 | Asset | Why it matters |
@@ -32,12 +33,17 @@ under "Supply chain"), and anything that needs a majority of the hash rate.
 ```
  internet / LAN ──P2P (untrusted bytes)──▶ latarisd ◀──JSON-RPC (cookie, loopback)── CLI, miner, walletd, explorer
                                               │
- browser ──HTTP (untrusted pages)──▶ ltr-walletd (keys) / ltr-explorer (read-only)
+ browser ──HTTP (untrusted pages)──▶ ltr-walletd (keys, local) / ltr-explorer (public, behind a proxy)
                                               │
  disk ──files (untrusted on read-back)──▶ every program
 ```
 Data crossing a boundary is decoded with strict, capped, canonical decoders ([SER-2]–[SER-6]), and
 every one of them is fuzzed (`docs/FUZZING.md`).
+
+`ltr-explorer` is the program the internet reaches (behind Caddy and Cloudflare on the public host). It reads the
+node with a login of role `read`. With `--wallet-api` it also serves the browser wallet's history and fee queries
+and broadcasts transactions, with a second node login of role `wallet` (`--wallet-node-cookie`); without that
+file broadcasting is answered 503.
 
 ## Threats and defences
 
@@ -187,6 +193,17 @@ every one of them is fuzzed (`docs/FUZZING.md`).
   checksum it checks, in a step without secrets. The deployment kit pins every public container image by
   digest, Caddy's apt signing key by its full fingerprint set, and Caddy's repository to the `caddy` package
   (`contrib/deploy/check.sh` checks each).
+- Releases: `SHA256SUMS` is signed by two keys of `contrib/release-signers` and `release.sh --verify` refuses
+  anything less (`docs/RELEASE.md`, "Keys"). One maintainer holds both keys: the second signature guards against
+  one leaked key file, not against that maintainer's computer. The keys have passphrases, and
+  `scripts/release.sh --sign` refuses a key file without one. The desktop installers' signing runs in the GitHub
+  Environment `release`: a required review (the one maintainer may approve their own run), no administrator
+  bypass, `v*` tags only; a tag rule keeps `v*` tags from being moved or deleted, workflows may only run actions
+  pinned by commit, and `scripts/github_settings_check.sh` checks these settings before a release.
+- The browser wallet trusts the server at the first visit: the page, its scripts and the release check it runs
+  all come from the server. The check (`/release/SHA256SUMS` and the signatures beside it) describes the files
+  that same server serves, so it tells a visitor that an update is signed, not that the first visit was honest.
+  A downloaded file is checked against the signed `SHA256SUMS` instead (`docs/RELEASE.md`).
 
 ## Assurance by asset
 One line per asset: the protection, what it assumes, the evidence for it, and the risk that remains. The
@@ -266,6 +283,7 @@ the full `corrupt` fault passes with it. The last two are open.
   Ubuntu 24.04 gives different bytes for every binary (the distribution's C start-up objects, and `ring`'s C
   code built by GCC 12 or 13 with or without stack protection). Independent builders must use the same build
   image to compare `SHA256SUMS`.
-- **Release verification needs two signers, and there are none yet.** `scripts/release.sh --verify` requires
-  valid signatures from at least two distinct keys of `contrib/release-signers`, which is empty; no release
-  can be verified, and none has been made.
+- **Release verification needs two signers, and one maintainer holds both keys.** `scripts/release.sh --verify`
+  requires valid signatures from at least two distinct keys of `contrib/release-signers`, which lists two. Both
+  are held by one maintainer, so two signatures protect against one leaked key file, not against that
+  maintainer's computer. Releases v0.1.0 and v0.1.1 are signed this way.

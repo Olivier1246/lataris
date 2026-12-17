@@ -7,8 +7,8 @@
 //!   free when mining starts; light mode (256 MB, slower) otherwise ([`mode`]).
 //! - It pauses while the computer runs on battery, where the system says so ([`power`]), and goes
 //!   on when the charger is back.
-//! - Windows shows it only in a build whose miner is code-signed (`windows-miner` feature); Linux
-//!   and macOS builds always may.
+//! - Windows shows it in builds with the `windows-miner` feature, as the release is: its miner is a zip of its
+//!   own, pinned by hash; Linux and macOS builds always may.
 //!
 //! The supervisor owns the process (it stops with the node and with the app); this module decides.
 
@@ -18,8 +18,7 @@ use serde::Serialize;
 
 use crate::config::{Network, Ports, Settings};
 
-/// What a build offers: Windows builds only with the `windows-miner` feature, once the miner is
-/// code-signed.
+/// What a build offers: Windows builds only with the `windows-miner` feature.
 pub const fn offered() -> bool {
     !cfg!(windows) || cfg!(feature = "windows-miner")
 }

@@ -63,8 +63,10 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 ltr-windows = { path = "../../../crates/ltr-windows" }
 
 [features]
-# The miner is shown on Windows only in a build whose miner is code-signed (docs/DESKTOP.md,
-# "Mining testnet coins"). Off by default; Linux and macOS never need it.
+# The Windows miner is unsigned and not in the installer: a release file of its own. A build with this
+# feature knows the SHA-256 of that file's ltr-miner.exe and shows the miner card, which accepts only a file
+# with that hash (docs/DESKTOP.md, "Mining"; docs/RELEASE.md, "Windows"). Off by default; Linux and macOS
+# never need it.
 windows-miner = []
 
 [lints.rust]

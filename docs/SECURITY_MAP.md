@@ -3,19 +3,21 @@
 This is the starting point for anyone reading Lataris for security problems: contributors, reviewers and
 researchers. It names the areas that matter most, the questions we most want answered, and where untrusted
 input enters. Lataris is open source and anyone is welcome to read it and report what they find
-([SECURITY.md](../SECURITY.md)). There is no mainnet, and no coin has value.
+([SECURITY.md](../SECURITY.md)). The main network has been live since 2026-12-14, and its coins may have
+value to people. The testnet's coins have none.
 
 ## 1. What this covers
-Lataris is a UTXO chain written from scratch in Rust. Blocks carry proof of work (double SHA-256), nodes
-follow the chain with the most work, and witnesses are kept out of the transaction id ([TX-1]). Signatures
+Lataris is a UTXO chain written from scratch in Rust. Blocks carry proof of work (RandomX-LTR; the block id is
+SHA-256d of the header), nodes follow the chain with the most work, and witnesses are kept out of the transaction id ([TX-1]). Signatures
 are ML-DSA-65 (FIPS 204), and the encrypted peer-to-peer transport uses a hybrid ML-KEM-768 and X25519 key
 exchange.
 `docs/ARCHITECTURE.md` describes the components. `docs/SPEC.md` is the normative protocol, with every
 rule numbered (`[TX-3]`, `[BLK-10]`, …), and the code cites those numbers.
 
 Read a fixed commit: note `git rev-parse HEAD` first. Every crate and binary of the workspace forbids
-unsafe code except `crates/ltr-windows`, a small Windows-only crate that calls the operating system: it
-denies unsafe code, allows it per module by name, and otherwise has the workspace's lints. The desktop app
+unsafe code except two crates that deny it and allow it per module by name, otherwise with the workspace's
+lints: `crates/ltr-windows`, a small Windows-only crate that calls the operating system, and
+`crates/ltr-randomx` (its module `sys`, the FFI to the RandomX C++ code). The desktop app
 (`apps/desktop/src-tauri`, a Cargo workspace of its own) makes `libc` calls: signals to the programs it
 runs, the parent-death signal, and the effective user and group ids.
 
@@ -28,7 +30,8 @@ runs, the parent-death signal, and the effective user and group ids.
 | 1 | Cryptography and its use | `crates/ltr-crypto` (ML-DSA and ML-KEM wrappers, strict decoding, context strings, tagged hashes, merkle tree), `crates/ltr-p2p/src/transport.rs` (handshake, HKDF, AEAD framing, rekeying), `crates/ltr-p2p/src/identity.rs` (pinned-peer authentication, [P2P-16]) | Forged spends, a readable or forgeable P2P session |
 | 2 | Wallet | `crates/ltr-wallet` (BIP39 seed, hardened derivation into ML-DSA seeds, Argon2id + XChaCha20-Poly1305 wallet file, PSLT offline signing, coin selection), `bins/ltr-walletd` (local service, web sessions, CSRF, Host and Origin checks), `apps/wallet-web` | Loss of keys or coins, a web page on another origin spending the wallet |
 | 2 | Denial of service and eclipse | `crates/ltr-p2p` (wire decoding, `handler.rs`, address manager, bans, anchors, read budget), `crates/ltr-mempool` (policy, package limits, RBF, eviction) | Nodes crashed, stalled or cut off from honest peers |
-| 3 | Local interfaces | `crates/ltr-rpc` (JSON-RPC, REST, SSE; cookie authentication; 127.0.0.1 only), `bins/latarisd`, `bins/ltr-explorer`, `bins/ltr-miner`, `apps/explorer-web` | Local privilege problems; wrong data shown to a user |
+| 2 | Public services | `bins/ltr-explorer` (internet-facing behind Caddy and Cloudflare; with `--wallet-api` it also serves the browser wallet and broadcasts transactions with a node login of role `wallet`), `apps/explorer-web` | Wrong chain data shown to many users; a transaction relay or a node login abused; the service stalled by requests |
+| 3 | Local interfaces | `crates/ltr-rpc` (JSON-RPC, REST, SSE; cookie authentication; loopback by default, another address needs `--allow-nonloopback-rpc`), `bins/latarisd`, `bins/ltr-miner` | Local privilege problems |
 
 Out of scope, but please record what you rely on:
 - The internals of third-party crates. The cryptographic ones are `ml-dsa` 0.1.x (RustCrypto, pre-1.0),
@@ -41,15 +44,17 @@ Size, in lines of Rust under `src/`:
 
 | Crate | Lines | Crate | Lines |
 |---|---|---|---|
-| ltr-p2p | 5,443 | ltr-primitives | 2,012 |
-| ltr-wallet | 3,400 | ltr-mempool | 1,455 |
-| ltr-rpc | 2,373 | ltr-chain | 1,362 |
-| ltr-consensus | 2,342 | ltr-crypto | 1,109 |
-| ltr-walletd | 2,264 | ltr-node | 1,062 |
-| ltr-explorer | 2,228 | ltr-miner | 901 |
-| latarisd | 758 | ltr-storage | 606 |
+| ltr-wallet | 17,954 | ltr-light | 11,767 |
+| ltr-p2p | 12,230 | ltr-explorer | 8,793 |
+| ltr-walletd | 7,662 | ltr-rpc | 7,269 |
+| ltr-consensus | 6,103 | ltr-chain | 4,492 |
+| ltr-primitives | 3,554 | ltr-mempool | 3,066 |
+| ltr-storage | 2,939 | ltr-node | 2,891 |
+| ltr-miner | 2,782 | latarisd | 2,663 |
+| ltr-crypto | 1,830 | ltr-randomx | 1,004 |
 
-The web apps add about 4,200 lines of TypeScript.
+The web apps `apps/wallet-web` and `apps/explorer-web` add about 22,500 lines of TypeScript, without tests and
+translations.
 
 ## 3. Questions we most want answered
 1. **Can two implementations that follow SPEC disagree on whether a block is valid?** Look for ambiguous
@@ -78,7 +83,7 @@ The web apps add about 4,200 lines of TypeScript.
 | Blocks and transactions | `ltr-primitives` `decode` (`encode.rs`) | `ltr-consensus/src/validation.rs` (`check_block`, `check_transaction`, `check_tx_inputs`, `verify_input`) → `ltr-chain` `Chainstate::process_block` → `ltr-mempool` for transactions |
 | JSON-RPC, REST, SSE | `ltr-rpc/src/web.rs` (HTTP server), `ltr-rpc/src/auth.rs` (cookie check) | `ltr-rpc/src/methods/*` |
 | Wallet service | `ltr-walletd/src/web.rs` (sessions, CSRF, Host and Origin) | `ltr-walletd/src/methods.rs` → `ltr-wallet` |
-| Explorer | `ltr-explorer` HTTP handlers | the node's RPC |
+| Explorer (public) | `ltr-explorer` HTTP handlers; with `--wallet-api` also `/api/wallet/v1/` (queries and broadcasting for browser wallets) | the node's RPC, with a login of role `read`, and of role `wallet` for broadcasting |
 | Files a node reads back | `peers.dat`, `anchors.dat`, `banlist.dat`, `mempool.dat`, the wallet file, `p2pidentity.key`, the block files and the redb databases | each has its own decoder; the `disk` fuzz target covers block index entries, coins, undo data, wallet records, `peers.dat`, `banlist.dat`, `mempool.dat` and `anchors.dat` |
 
 ## 5. Building and testing
@@ -109,7 +114,7 @@ request (`.github/workflows/check.yml`); `docs/TESTING.md` ("Continuous integrat
     the invalid case of [BLK-13].
 - **Tests:** unit, property, multi-process functional (P2P sync, relay, reorgs, bans, crash recovery,
   authentication), and Playwright end to end.
-- **Fuzzing:** 20 targets (`docs/FUZZING.md`): a 30-minute campaign for the first twelve, shorter runs for
+- **Fuzzing:** 22 targets (`docs/FUZZING.md`): a 30-minute campaign for the first twelve, shorter runs for
   the newer ones, and 15 minutes per target each night in CI. Long campaigns are ticket T-6.
 - **Findings fixed with regression tests:** a rule-by-rule check against the SPEC; the documents cite its
   findings as R-n where they apply.
@@ -145,9 +150,9 @@ item says the thing exists, not that it is right. Unticked items are open.
 **Code rules**
 - [x] `unsafe_code = "forbid"` for the workspace ([`Cargo.toml`](../Cargo.toml), `[workspace.lints.rust]`),
   and `#![forbid(unsafe_code)]` in every crate root and binary under `crates/` and `bins/`, except
-  `crates/ltr-windows` (Windows only, calls the operating system): its `Cargo.toml` copies the workspace's
-  lints with `unsafe_code = "deny"`, and `src/lib.rs` allows unsafe code on its modules by name; every
-  unsafe block there says why it is sound.
+  `crates/ltr-windows` (Windows only, calls the operating system) and `crates/ltr-randomx` (the FFI to
+  RandomX): their `Cargo.toml` copies the workspace's lints with `unsafe_code = "deny"`, and `src/lib.rs`
+  allows unsafe code on its modules by name; every unsafe block there says why it is sound.
 - [x] The desktop app (`apps/desktop/src-tauri`, its own workspace) uses `libc` in functions marked
   `#[allow(unsafe_code)]` (`src/process.rs`, `src/config.rs`).
 - [x] Clippy pedantic with `unwrap_used`, `expect_used` and `panic` warned (`Cargo.toml`,
@@ -190,7 +195,10 @@ item says the thing exists, not that it is right. Unticked items are open.
   bytes for every binary (the C toolchain): [`docs/TESTING.md`](TESTING.md) ("Two distributions", "The
   whole release in the pinned image").
 - [x] A software bill of materials for every release: [`scripts/sbom_merge.py`](../scripts/sbom_merge.py).
-- [ ] Release signing keys listed: [`contrib/release-signers`](../contrib/release-signers) is empty.
+- [x] Release signing keys listed: [`contrib/release-signers`](../contrib/release-signers) holds two, and
+  `release.sh --verify` needs both. One maintainer holds both: two signatures protect against one leaked key
+  file, not against that maintainer's computer. The keys have passphrases, and `scripts/release.sh --sign`
+  refuses one without.
 - [x] Continuous integration on GitHub Actions: `check.yml` on every push and pull request, `repro.yml`
   weekly and on release tags, `fuzz-nightly.yml` each night ([`docs/TESTING.md`](TESTING.md),
   "Continuous integration").
@@ -205,5 +213,5 @@ item says the thing exists, not that it is right. Unticked items are open.
 - [ ] ADR 0011 (one-minute blocks), 0014 (borrowed hash power), 0015 (rescue, dormant), 0016 (SLH-DSA and
   hybrid: active on regtest only), 0018 (v1 transport sunset) and 0019 (policy tree, draft) are proposed, not
   accepted ([`docs/adr/`](adr)).
-- [ ] The main network's genesis: a placeholder until the launch-day ceremony
-  ([`docs/GENESIS.md`](GENESIS.md)).
+- [x] The main network's genesis is final: made by the ceremony on 2026-12-14
+  ([`docs/GENESIS.md`](GENESIS.md), `contrib/genesis/main-result.json`).

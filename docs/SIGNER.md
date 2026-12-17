@@ -4,8 +4,8 @@
 hardware wallet, an air-gapped computer, a phone kept offline) must derive, check, show and refuse. No such
 device exists yet. The normative rules are SPEC §5 and §9, quoted here with their identifiers; anything this
 page adds is marked **(proposal)** and is not a rule until it is in SPEC. The reference behaviour is
-`ltr-wallet-cli sign` (`crates/ltr-wallet`, `Wallet::review_pslt` and `Wallet::sign_pslt_with`). Lataris is
-pre-launch.
+`ltr-wallet-cli sign` (`crates/ltr-wallet`, `Wallet::review_pslt` and `Wallet::sign_pslt_with`). The main network is live
+(since 2026-12-14) and its coins may have value to people.
 
 The keywords MUST, SHOULD and MAY are used as in RFC 2119.
 

@@ -26,6 +26,11 @@ TimeoutStopSec=300
 LimitNOFILE=65536
 
 # Hardening: the services need their state directory and the network, nothing else.
+# Memory: the caches of a busy node fit well inside; past MemoryHigh it is slowed, past MemoryMax ended and started
+# again, alone. When the machine itself runs out, the kernel ends the other programs before the node.
+MemoryHigh=4G
+MemoryMax=5G
+OOMScoreAdjust=-500
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

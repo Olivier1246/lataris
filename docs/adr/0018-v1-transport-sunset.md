@@ -10,8 +10,8 @@ ADR 0009, which kept v1 "for peers that don't support v2", and changes SPEC [P2P
   first attempt ([P2P-14]); `getpeerinfo` shows it, nothing stops it.
 - Pinned peers ([P2P-16]) already never use v1: the dialler gets no fallback and a node with v2 off refuses
   pins. Nothing below changes that.
-- Lataris has not launched. Every release so far has v2 on by default, and no other implementation is known.
-  So there may be no installed base of v1-only nodes to wait for.
+- Every release so far (v0.1.0 and v0.1.1, on the main network since 2026-12-14) has v2 on by default, and no
+  other implementation is known. So there may be no installed base of v1-only nodes to wait for.
 - The v2 code is new, and so are some of the crates it uses (`ml-kem`, `x25519-dalek`).
 
 **Proposal: three stages, each a release of its own, each entered only when its criteria hold.**

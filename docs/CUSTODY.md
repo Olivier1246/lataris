@@ -5,8 +5,8 @@ setup ([WAL-7], P2PQMS outputs [LOCK-3]) in which one cosigner never touches a n
 air gap as PSLTs ([WAL-4]) on paper-free animated QR codes ([WAL-10]), and each cosigner keeps a recovery
 card ([WAL-9]). Every command below exists in this repository (`docs/WALLET.md` is the reference).
 
-**Lataris is pre-launch.** There is no main network and no coin of value; rehearse this on
-regtest or the devnet.
+**The main network is live** (since 2026-12-14), and its coins may have value to people. Rehearse this
+setup on regtest or the testnet first: testnet coins have no value.
 
 ## The setup
 | Role | Holds | Machine |

@@ -304,6 +304,21 @@ class File(Base):
             self.assertNotIn(private, text)
         self.assertFalse(out.with_name("status.json.tmp").exists())
 
+    def test_a_waiting_restart_is_in_the_metrics_and_not_in_the_public_status(self):
+        flag = pathlib.Path(self.dir.name) / "reboot-required"
+        was, probe.REBOOT_REQUIRED = probe.REBOOT_REQUIRED, str(flag)
+        try:
+            doc = {"generated_at": 1, "services": []}
+            self.assertIn("\nltr_probe_reboot_required 0\n", probe.metrics_text(doc))
+            flag.touch()
+            self.assertIn("\nltr_probe_reboot_required 1\n", probe.metrics_text(doc))
+            out, prom = pathlib.Path(self.dir.name) / "s.json", pathlib.Path(self.dir.name) / "m.prom"
+            probe.run_once([], str(out), metrics_out=str(prom))
+            self.assertNotIn("reboot", out.read_text())
+            self.assertIn("ltr_probe_reboot_required 1", prom.read_text())
+        finally:
+            probe.REBOOT_REQUIRED = was
+
     def test_writes_metrics_for_the_alert_rules(self):
         self.stub.routes[("GET", "/api/status")] = (200, {
             "network": "devnet", "amount_units": 100000000, "queue": {"unpaid": 0, "last_error": None},

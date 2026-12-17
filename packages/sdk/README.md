@@ -4,7 +4,8 @@ A typed TypeScript client for the Lataris node RPC (`latarisd`, docs/RPC.md) and
 (`ltr-walletd`, docs/WALLET.md). No runtime dependencies: it uses `fetch`, so it runs in Node 22 and
 later and in browsers. ESM only, strict TypeScript.
 
-Lataris is pre-launch; so is this SDK. Do not secure real value with it.
+The main network is live and its coins may have value. This SDK is not published as a package: try it on
+regtest or the testnet before you let it handle real value.
 
 ```ts
 import { WalletClient, formatLtr, invoiceStatusText } from "@ltr/sdk";

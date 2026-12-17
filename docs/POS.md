@@ -2,7 +2,7 @@
 
 A counter app for asking for payments in LTR: type an amount, show a QR code, watch the payment
 arrive, print a receipt. It is built on `@ltr/sdk` (docs/SDK.md) and the Reserve design of
-`@ltr/ui-kit`. Lataris is pre-launch: use it on regtest or testnet, not for real value.
+`@ltr/ui-kit`. The main network is live and its coins may have value: try the till on regtest or the testnet first.
 
 ```
 browser (the till) ──session + CSRF──▶ POS server (apps/pos/server) ──cookie auth──▶ ltr-walletd ──▶ latarisd

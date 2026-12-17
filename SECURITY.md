@@ -1,8 +1,8 @@
 # Security policy
 
-Lataris is pre-launch software. The main network has not launched, so it must not be used to secure real
-value. Reports are still taken seriously: finding problems now is
-what keeps them out of the main network.
+The Lataris main network has been live since 2026-12-14, and its coins may have value to people. A flaw in
+consensus, in a wallet or in a service can cost them money, so reports are taken seriously and answered as
+set out below. The public testnet runs beside it; its coins have no value.
 
 ## Reporting a vulnerability
 

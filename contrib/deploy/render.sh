@@ -890,6 +890,7 @@ ${pool_targets%$'\n'}
     fi
   else
     AM_OPERATOR_CONFIG="    # ALERT_EMAIL_TO is empty in site.env: no notifications are sent."
+    echo "render.sh: WARNING: ALERT_EMAIL_TO is empty: the alerts of $m reach nobody. Set it, or watch the public status from outside (.github/workflows/uptime.yml)" >&2
   fi
   export AM_OPERATOR_CONFIG
   render prometheus/alertmanager.yml "$dir/etc/prometheus/alertmanager.yml"

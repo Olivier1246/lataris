@@ -38,6 +38,10 @@ TimeoutStopSec=150
 # machine's loopback (the node and the wallet service), nothing else.
 IPAddressDeny=any
 IPAddressAllow=localhost
+# Memory: past MemoryHigh it is slowed, past MemoryMax ended, so it never takes the whole machine's.
+MemoryHigh=384M
+MemoryMax=512M
+OOMScoreAdjust=0
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

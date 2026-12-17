@@ -28,6 +28,10 @@ expect() {
 for k in alice bob carol; do
   ssh-keygen -q -t ed25519 -N '' -C "throwaway-$k" -f "$tmp/$k"
 done
+# A release key without a passphrase never signs: a copy of its file would be enough to make a release.
+expect 2 "has no passphrase" "--sign refuses a key without a passphrase" -- --sign "$tmp/alice" --signer alice
+ssh-keygen -q -t ed25519 -N 'a throwaway passphrase' -C throwaway-dave -f "$tmp/dave"
+expect 2 "refusing to empty" "--sign goes on to the next check with a key that has one" -- --sign "$tmp/dave" --signer dave --dist /
 signer_line() { echo "$1 namespaces=\"lataris-release\" $(cut -d' ' -f1,2 "$tmp/$2.pub")"; }
 sign() {   # sign DIR KEY NAME [NAMESPACE]
   ssh-keygen -Y sign -q -f "$tmp/$2" -n "${4:-lataris-release}" "$1/SHA256SUMS"

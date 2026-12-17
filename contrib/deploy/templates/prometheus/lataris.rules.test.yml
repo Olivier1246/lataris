@@ -7,6 +7,22 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      - series: 'ltr_probe_reboot_required{machine="web"}'
+        values: '0x10 1x2000'
+    alert_rule_test:
+      - eval_time: 20h
+        alertname: RebootRequired
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: RebootRequired
+        exp_alerts:
+          - exp_labels: { severity: warning, machine: web }
+            exp_annotations:
+              summary: "web has needed a restart for a day"
+              description: "An installed update, probably a kernel, is not running yet (contrib/deploy/README.md, Upgrades)."
+
+  - interval: 1m
+    input_series:
       - series: 'ltr_probe_faucet_balance_units{service="Faucet",kind="faucet",machine="web"}'
         values: '4900000000x20'
       - series: 'ltr_probe_faucet_amount_units{service="Faucet",kind="faucet",machine="web"}'

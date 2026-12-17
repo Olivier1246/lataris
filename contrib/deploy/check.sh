@@ -1609,6 +1609,24 @@ node_unit_limits() {
   grep -qx 'LimitNOFILE=65536' "$kit/systemd/lataris-node.service" || { echo "the node unit has no nofile limit"; return 1; }
 }
 check "the node unit sets LimitNOFILE for 200 connections" node_unit_limits
+# Every service has a memory limit, and the node is the last the kernel ends when memory runs out.
+unit_memory_limits() {
+  local f n oom bad=0
+  for f in "$kit"/systemd/lataris-*.service "$kit/systemd/caddy-lataris.conf"; do
+    for n in MemoryHigh MemoryMax; do
+      [ "$(grep -cE "^$n=[0-9]+[MG]$" "$f")" = 1 ] || { echo "$(basename "$f") has no $n"; bad=1; }
+    done
+    oom="$(sed -n 's/^OOMScoreAdjust=//p' "$f")"
+    case "$f" in
+      */lataris-node.service) [ "$oom" = -500 ] || { echo "the node's OOMScoreAdjust is '$oom'"; bad=1; } ;;
+      */caddy-lataris.conf) ;;
+      *) [ "${oom:--1}" -ge 0 ] || { echo "$(basename "$f"): OOMScoreAdjust '$oom' would outlive the node"; bad=1; } ;;
+    esac
+  done
+  return "$bad"
+}
+check "every unit has memory limits, and the node is ended last" unit_memory_limits
+check "provision.sh sets ptrace_scope and kptr_restrict" grep -q "kernel.yama.ptrace_scope = 1' 'kernel.kptr_restrict = 1'" "$kit/provision.sh"
 # The region file's refresh: the kit's script against a local file instead of db-ip.com.
 # shellcheck disable=SC2010,SC2143,SC2015 # a directory of known files; A && B || fail, on purpose
 region_refresh() {

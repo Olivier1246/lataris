@@ -7,7 +7,8 @@
 # It runs for a pushed v* tag, or by hand (workflow_dispatch) on a v* tag ("Use workflow from" the tag): the
 # build jobs run in the GitHub Environment "release", which holds every signing secret below and admits v*
 # tags only. The repository's owner sets that Environment up as docs/RELEASE.md ("The desktop installers'
-# signing secrets") lists: deployment tags limited to v*, required reviewers, no administrator bypass; the
+# signing secrets") lists: deployment tags limited to v*, a required review (one maintainer, so self-review is
+# allowed), no administrator bypass; scripts/github_settings_check.sh checks it. The
 # secrets are the Environment's, never the repository's, so no other workflow or branch can read them.
 # No cache of target/ is restored here: what gets signed is built from scratch.
 #

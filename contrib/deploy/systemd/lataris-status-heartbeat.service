@@ -13,6 +13,10 @@ LoadCredential=heartbeat-url:/etc/lataris/heartbeat.url
 DynamicUser=yes
 TimeoutStartSec=60
 
+# Memory: past MemoryHigh it is slowed, past MemoryMax ended, so it never takes the whole machine's.
+MemoryHigh=64M
+MemoryMax=128M
+OOMScoreAdjust=300
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

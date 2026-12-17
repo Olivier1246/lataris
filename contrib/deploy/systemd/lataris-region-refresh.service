@@ -17,6 +17,10 @@ StateDirectory=lataris-region
 StateDirectoryMode=0755
 TimeoutStartSec=15min
 
+# Memory: past MemoryHigh it is slowed, past MemoryMax ended, so it never takes the whole machine's.
+MemoryHigh=384M
+MemoryMax=512M
+OOMScoreAdjust=300
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

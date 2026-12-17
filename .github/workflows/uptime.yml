@@ -1,0 +1,51 @@
+# Watches the live services from outside: it reads the public status file (docs/STATUS.md) and opens the sites
+# themselves, and fails when one is down or the status is old, also when the whole server is gone. GitHub then
+# writes to whoever last changed this schedule (github.com/settings/notifications, Actions). It holds no secret.
+name: uptime
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: "Fail on purpose, to see that the notice arrives"
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+jobs:
+  watch:
+    name: the live services answer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      REHEARSE: ${{ inputs.rehearse || false }}
+    steps:
+      - name: status.json is fresh and every service is up (three tries, a minute apart)
+        run: |
+          set -u
+          [ "$REHEARSE" != true ] || { echo "::error::a rehearsal: nothing is wrong"; exit 1; }
+          look() {
+            curl -fsS --max-time 20 https://status.lataris.com/status.json -o status.json || { echo "status.json does not answer"; return 1; }
+            python3 -I - <<'PY' || return 1
+          import json, sys, time
+          d = json.load(open("status.json"))
+          age = time.time() - d["generated_at"]
+          bad = [f"{s['name']}: {s['status']} ({s['message']})" for s in d["services"] if s["status"] != "up"]
+          if age > 600:
+              bad.append(f"the status is {int(age // 60)} minutes old")
+          print("\n".join(bad) or f"all {len(d['services'])} services are up")
+          sys.exit(bool(bad))
+          PY
+            for u in https://lataris.com/ https://wallet.lataris.com/ https://explorer.lataris.com/; do
+              curl -fsS --max-time 20 -o /dev/null "$u" || { echo "$u does not answer"; return 1; }
+            done
+          }
+          for try in 1 2 3; do
+            look && exit 0
+            [ "$try" = 3 ] || sleep 60
+          done
+          echo "::error::a Lataris service is down or the status is old"
+          exit 1

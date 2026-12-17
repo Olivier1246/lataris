@@ -48,6 +48,9 @@ MAX_BODY = 1 << 20
 # Every request names the probe: a reverse proxy in front of the sites may refuse urllib's default
 # ("Python-urllib/…") as a script it does not know.
 USER_AGENT = "lataris-status-probe"
+# Debian's packages make this file when an update (a kernel, for one) works only after a restart. It goes into the
+# metrics alone: the public status.json does not say which updates a machine still lacks.
+REBOOT_REQUIRED = "/run/reboot-required"
 
 
 class ConfigError(Exception):
@@ -331,7 +334,9 @@ def metrics_text(doc):
         "ltr_probe_node_tip_age_seconds": ("gauge", "Seconds since the node's tip block's time.", []),
         "ltr_probe_node_peers": ("gauge", "The node's connected peers.", []),
         "ltr_probe_height": ("gauge", "The height a service reports (explorer index, pool template, node).", []),
+        "ltr_probe_reboot_required": ("gauge", "1 when an installed update waits for a restart of the machine.", []),
     }
+    families["ltr_probe_reboot_required"][2].append(("", int(os.path.exists(REBOOT_REQUIRED))))
     families["ltr_probe_generated_timestamp_seconds"][2].append(("", doc["generated_at"]))
     for s in doc["services"]:
         lab = f'{{service="{label(s["name"])}",kind="{label(s["kind"])}"}}'

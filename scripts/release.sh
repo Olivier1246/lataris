@@ -647,6 +647,12 @@ case "$signer" in
   wallet | wallet-testnet) echo "release.sh: a signer may not be called $signer (SHA256SUMS.$signer is a browser wallet's sums file)" >&2; exit 2 ;;
 esac
 [ -z "$key" ] || [ "$wallet_only" = 0 ] || { echo "release.sh: --wallet-only is not a release: nothing to sign" >&2; exit 2; }
+# A release key lies encrypted: a copy of its file alone signs nothing. (A .pub file names a key held by the
+# SSH agent, or on a device.)
+if [ -n "$key" ] && [[ "$key" != *.pub ]] && ssh-keygen -y -P "" -f "$key" >/dev/null 2>&1; then
+  echo "release.sh: the signing key $key has no passphrase: set one first (ssh-keygen -p -f '$key'; docs/RELEASE.md)" >&2
+  exit 2
+fi
 for d in "$dist" "$work"; do
   case "$(realpath -m "$d")" in
     / | "$HOME" | "$ROOT" | "$(realpath -m "$HOME")") echo "release.sh: refusing to empty $d" >&2; exit 2 ;;

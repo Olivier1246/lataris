@@ -17,6 +17,10 @@ IOSchedulingClass=idle
 # No network: the archives stay on the machine, encrypted, until the operator copies them off.
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 AmbientCapabilities=
+# Memory: past MemoryHigh it is slowed, past MemoryMax ended, so it never takes the whole machine's.
+MemoryHigh=1G
+MemoryMax=2G
+OOMScoreAdjust=300
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/backups/lataris

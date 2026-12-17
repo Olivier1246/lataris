@@ -72,6 +72,15 @@ groups:
           summary: "The status probe has not written a round for 5 minutes"
           description: "status.json is no longer current: check lataris-status-probe.timer on the status machine."
 
+      # Security updates install by themselves, but a new kernel runs only after a restart.
+      - alert: RebootRequired
+        expr: ltr_probe_reboot_required == 1
+        for: 24h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.machine }} has needed a restart for a day"
+          description: "An installed update, probably a kernel, is not running yet (contrib/deploy/README.md, Upgrades)."
+
       - alert: ServiceDown
         expr: ltr_probe_status == 2
         for: 5m

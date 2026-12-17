@@ -924,11 +924,20 @@ machine the programs serve their metrics on loopback only; Caddy's metrics site 
 | `FaucetBalanceLow` | the faucet's wallet holds fewer than `ALERT_FAUCET_MIN_PAYOUTS` (50) payouts for 10 minutes |
 | `FaucetBudgetExhausted` | the faucet has given its whole hourly budget, hour after hour, for 2 hours: one actor may be claiming from many addresses, and other visitors get nothing. The faucet's log names the networks claiming most |
 | `StatusProbeStale` | no probe round for 5 minutes (status.json no longer current) |
+| `RebootRequired` | a machine has had an installed update waiting for a restart (`/run/reboot-required`, read by the status probe) for 24 hours; a warning, see "Upgrades" |
 | `Watchdog` | always firing: route it to a heartbeat service, which then tells when the alerting itself stops |
 
 With `ALERT_EMAIL_TO` set, Alertmanager mails alerts (the SMTP password: `provision.sh
---smtp-password-file`). Without it, alerts show at http://127.0.0.1:9093 through the SSH tunnel above.
-Nothing outside watches the status machine itself: the `Watchdog` route is the way to know it is down.
+--smtp-password-file`). Without it, alerts show at http://127.0.0.1:9093 through the SSH tunnel above, and
+`render.sh` warns that the alerts reach nobody.
+
+Two things watch from outside the machines. The `Watchdog` route is the way to know the status machine itself is
+down. `.github/workflows/uptime.yml` runs on GitHub every 30 minutes (at :07 and :37): it reads
+`https://status.lataris.com/status.json` and fails when a service is not `up` or the file is older than 10
+minutes, or when the website, the web wallet or the explorer does not answer (three tries, a minute apart). It
+holds no secret. A failed run is mailed by GitHub to whoever last changed the workflow's schedule (their
+notification settings, Actions, decide whether it arrives). Started by hand with "rehearse" it fails on purpose, to
+show that the notice arrives.
 
 ## Rate limits and what bounds abuse
 Caddy's standard build has no request rate limiting. What bounds each service:
@@ -979,7 +988,16 @@ Caddy's standard build has no request rate limiting. What bounds each service:
   `ln -sfn /opt/lataris/<old> /opt/lataris/current && systemctl restart 'lataris-*'`.
 - **Configuration**: change site.env or a template, render, `provision.sh --skip-release`.
 - **Debian and Caddy** update themselves (security updates; no reboot). After a kernel update
-  (`/var/run/reboot-required` exists) reboot the machines one at a time, seeds first.
+  (`/run/reboot-required` exists) reboot the machines one at a time, seeds first. The status probe reports that
+  file, and the `RebootRequired` alert warns when a machine has waited for a day.
+- **Memory limits.** Every unit of `systemd/` has `MemoryHigh` (the service is slowed past it) and `MemoryMax`
+  (it is ended and started again past it) and an `OOMScoreAdjust`: the node has 4G and 5G and -500, so when the
+  machine itself runs out of memory the kernel ends the other programs first; the miner is ended before them
+  (500). `check.sh` fails if a unit lacks a limit or the node is not the last to be ended. Caddy's drop-in
+  has 1G and 1536M.
+- **Kernel settings.** `provision.sh` writes `/etc/sysctl.d/60-lataris.conf`: `kernel.yama.ptrace_scope = 1`
+  (a service cannot read another's memory) and `kernel.kptr_restrict = 1` (kernel addresses stay out of
+  `/proc`). `check.sh` looks for both lines in `provision.sh`.
 - **A testnet reset** (a new genesis or rules, docs/TESTNET.md): stop the node units, delete
   `/var/lib/lataris/devnet` (the chain), `/var/lib/lataris-explorer/devnet` (the explorer's index) and the
   pool's ledger, keep the faucet's wallet (its coins of the old chain are gone with it, the wallet itself

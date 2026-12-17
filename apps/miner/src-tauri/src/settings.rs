@@ -38,7 +38,8 @@ impl NetworkId {
     }
 }
 
-/// What the user chose.
+/// What the user chose. (Each flag is one plain fact of the saved file, read and written whole.)
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -54,6 +55,14 @@ pub struct Settings {
     pub fast_mode: bool,
     /// The user has mining on and has not stopped it: the app starts it again when it is opened.
     pub mining_on: bool,
+    /// The miner may come back by itself, unattended (after a reboot, an update, or Android ending its process): set
+    /// by the person's Start and by the app opened with mining on, cleared by Stop. Version 0.1.1 (one process, where
+    /// closing the app stopped mining but left `mining_on` true, and the text promised that nothing starts by itself)
+    /// wrote no such field, so an update from it never starts mining the person has not seen since.
+    pub resume_allowed: bool,
+    /// Mining was turned off because the miner's process ended unexpectedly several times in a row; the page says so
+    /// until the next Start.
+    pub gave_up: bool,
 }
 
 impl Default for Settings {
@@ -65,6 +74,8 @@ impl Default for Settings {
             charging_only: true,
             fast_mode: false,
             mining_on: false,
+            resume_allowed: false,
+            gave_up: false,
         }
     }
 }
@@ -180,6 +191,21 @@ mod tests {
         assert!(!dir.path().join("settings.json.tmp").exists());
         std::fs::write(dir.path().join(FILE), "not json").unwrap();
         assert_eq!(load(dir.path()), Settings::default());
+    }
+
+    #[test]
+    fn the_file_of_version_0_1_1_with_mining_left_on_never_allows_an_unattended_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        // Byte for byte what 0.1.1 writes (serde's field order of its Settings) for a person who swiped the app away.
+        let published = r#"{"payout_address":"lt1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0s3um0hy","network":"main","threads":2,"charging_only":true,"fast_mode":false,"mining_on":true}"#;
+        std::fs::write(dir.path().join(FILE), published).unwrap();
+        let s = load(dir.path());
+        assert!(s.mining_on);
+        assert!(
+            !s.resume_allowed,
+            "only a Start or the app opened in this version allows it"
+        );
+        assert!(!s.gave_up);
     }
 
     #[test]

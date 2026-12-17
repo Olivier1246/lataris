@@ -23,7 +23,7 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     launch: { last_free_height: 4_320, first_paid_height: 4_321, blocks_left: 3_321 },
     maturity_blocks: 1_000,
     clock_offset_secs: null,
-    settings: { payout_address: "lt1xyz", network: "main", threads: 2, charging_only: true, fast_mode: false, mining_on: true },
+    settings: { payout_address: "lt1xyz", network: "main", threads: 2, charging_only: true, fast_mode: false, mining_on: true, resume_allowed: true, gave_up: false },
     limits: { max_threads: 4, fast_allowed: false, ram_mb: 6_000 },
     network: "main",
     explorer: "https://explorer.lataris.com",
@@ -103,6 +103,23 @@ describe("the main view", () => {
 
   it("keeps the explorer link out of a build that has no explorer", () => {
     expect(main(snapshot({ explorer: null, network: "regtest" }))).not.toContain("/block/");
+  });
+
+  it("says why mining was turned off after repeated crashes, without the notification, until the next Start", () => {
+    const off = { ...snapshot().settings, mining_on: false, gave_up: true };
+    expect(main(snapshot({ phase: "stopped", wanted: false, settings: off }))).toContain("ended unexpectedly several times in a row");
+    expect(main(snapshot({ phase: "stopped", wanted: false, settings: { ...off, gave_up: false } }))).not.toContain("ended unexpectedly");
+  });
+
+  it("with notifications off, says that mining does not continue by itself after a restart", () => {
+    const html = main(snapshot({ notifications: false }));
+    expect(html).toContain("Notifications are off");
+    expect(html).toContain("does not continue by itself after the phone restarts");
+    expect(main(snapshot())).not.toContain("does not continue by itself");
+  });
+
+  it("says when a Stop could not be confirmed", () => {
+    expect(problemText("stop_unconfirmed", snapshot().settings)).toContain("could not confirm that mining stopped");
   });
 
   it("shows a problem of a command as an alert", () => {

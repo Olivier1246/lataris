@@ -26,6 +26,8 @@ export const ptBR = {
   "state.needs_address": "Informe seu endereço de recebimento em Configurações para iniciar a mineração.",
   "state.open_settings": "Abrir Configurações",
   "state.notifications_off": "As notificações estão desativadas para este app. A mineração continua, mas o botão Parar da notificação fica oculto. Você pode ativar as notificações nas configurações do celular.",
+  "state.notifications_resume": "Sem notificações, a mineração não continua sozinha depois que o celular reinicia, depois de uma atualização ou quando o Android a encerra: abra o app para continuar.",
+  "state.gave_up": "A mineração foi desativada porque o minerador foi encerrado inesperadamente várias vezes seguidas. Toque em Iniciar a mineração para tentar de novo.",
   "state.sync_progress": "Cabeçalhos lidos",
 
   "figures.title": "Sua mineração",
@@ -96,6 +98,7 @@ export const ptBR = {
   "problem.address_wrong_network": "Este endereço pertence à outra rede. Nesta rede, os endereços começam com {prefix}.",
   "problem.core": "O minerador não conseguiu iniciar.",
   "problem.service": "O celular não iniciou o serviço de mineração.",
+  "problem.stop_unconfirmed": "O app não conseguiu confirmar que a mineração parou. Toque em Parar na notificação, ou abra o app de novo e toque em Parar a mineração.",
   "problem.details": "Detalhes: {details}",
 
   "notification.channel": "Mineração",
@@ -108,7 +111,7 @@ export const ptBR = {
   "notification.clock_wrong": "Em espera: o relógio do celular está errado",
   "notification.error": "Parado: o minerador não conseguiu funcionar",
   "notification.restarting": "Iniciando de novo após uma interrupção",
-  "notification.crashed": "Parado: o minerador foi encerrado inesperadamente várias vezes. Abra o app para iniciá-lo de novo.",
+  "notification.crashed": "Parado: o minerador foi encerrado inesperadamente várias vezes seguidas, por isso a mineração foi desativada. Abra o app e toque em Iniciar a mineração para minerar de novo.",
   "notification.resume_blocked": "A mineração está ativada, mas o Android não a deixou continuar em segundo plano. Abra o app para continuar.",
   "notification.stop": "Parar",
 } as const;

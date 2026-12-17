@@ -30,6 +30,8 @@ export const en = {
   "state.needs_address": "Enter your payout address in Settings to start mining.",
   "state.open_settings": "Open Settings",
   "state.notifications_off": "Notifications are off for this app. Mining goes on, but the Stop button in the notification is hidden. You can turn notifications on in the phone's settings.",
+  "state.notifications_resume": "Without notifications, mining does not continue by itself after the phone restarts, after an update or when Android ends it: open the app to continue.",
+  "state.gave_up": "Mining was turned off because the miner ended unexpectedly several times in a row. Press Start mining to try again.",
   "state.sync_progress": "Headers read",
 
   "figures.title": "Your mining",
@@ -95,6 +97,7 @@ export const en = {
   "problem.address_wrong_network": "This address belongs to the other network. On this network, addresses start with {prefix}.",
   "problem.core": "The miner could not start.",
   "problem.service": "The phone did not start the mining service.",
+  "problem.stop_unconfirmed": "The app could not confirm that mining stopped. Press Stop in the notification, or open the app again and press Stop mining.",
   "problem.details": "Details: {details}",
 
   "notification.channel": "Mining",
@@ -107,7 +110,7 @@ export const en = {
   "notification.clock_wrong": "Waiting: the phone's clock is wrong",
   "notification.error": "Stopped: the miner could not run",
   "notification.restarting": "Starting again after an interruption",
-  "notification.crashed": "Stopped: the miner ended unexpectedly several times. Open the app to start it again.",
+  "notification.crashed": "Stopped: the miner ended unexpectedly several times in a row, so mining was turned off. Open the app and press Start mining to mine again.",
   "notification.resume_blocked": "Mining is on, but Android did not let it continue in the background. Open the app to continue.",
   "notification.stop": "Stop",
 } as const;

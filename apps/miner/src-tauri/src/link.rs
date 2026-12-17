@@ -14,6 +14,8 @@
 //! | `want` | none | an [`Answer`]: mining is turned on and kept on (the window then starts the service) |
 //! | `unwant` | none | an [`Answer`]: mining is turned off and kept off |
 //! | `stop_core` | none | an [`Answer`]: the core ends (after the window has stopped the service) |
+//! | `attend` | none | an [`Answer`]: the app was opened with mining on, so it may come back unattended from now on |
+//! | `refresh` | none | the [`Snapshot`], after the miner's process has read the phone's facts again (as before every request) |
 //! | `save` | the [`Settings`] | an [`Answer`] |
 //! | `facts` | the phone's [`Facts`] | an [`Answer`] (the miner's process reads them itself) |
 //!
@@ -66,7 +68,11 @@ fn answer(controller: &Controller, problem: Option<&'static str>) -> String {
 /// Carry out the request `op` with `body` on the miner's controller; the answer as JSON.
 pub fn dispatch(controller: &Controller, op: &str, body: &str) -> String {
     match op {
-        "status" => json(&controller.snapshot()),
+        "status" | "refresh" => json(&controller.snapshot()),
+        "attend" => {
+            controller.attend();
+            answer(controller, None)
+        }
         "want" => {
             let problem = match controller.want() {
                 Ok(()) => None,
@@ -101,6 +107,18 @@ pub fn dispatch(controller: &Controller, op: &str, body: &str) -> String {
             Err(e) => error(&format!("not the phone's facts: {e}")),
         },
         _ => error(&format!("no such request: {op}")),
+    }
+}
+
+/// Whether the person's Stop is known to hold: the miner's process says mining is off, or (it cannot be reached) the
+/// settings file says so. The page shows a Stop as done only then.
+pub fn stop_confirmed(answer: Option<&serde_json::Value>, saved: &Snapshot) -> bool {
+    match answer
+        .and_then(|a| a.get("snapshot").or(Some(a)))
+        .and_then(|s| s.get("wanted"))
+    {
+        Some(serde_json::Value::Bool(wanted)) => !wanted,
+        _ => !saved.wanted,
     }
 }
 
@@ -238,6 +256,64 @@ mod tests {
         assert_eq!(a["snapshot"]["background_allowed"], true);
         assert_eq!(a["snapshot"]["notifications"], false);
         assert_eq!(a["snapshot"]["limits"]["max_threads"], 2);
+    }
+
+    #[test]
+    fn a_stop_counts_as_done_only_when_the_miner_or_the_file_says_mining_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let on = Settings {
+            payout_address: MAIN.into(),
+            mining_on: true,
+            ..Settings::default()
+        };
+        settings::save(dir.path(), &on).unwrap();
+        let saved_on = offline_snapshot(dir.path());
+        let off = serde_json::json!({ "snapshot": { "wanted": false }, "problem": null });
+        let still = serde_json::json!({ "snapshot": { "wanted": true }, "problem": null });
+        assert!(stop_confirmed(Some(&off), &saved_on));
+        assert!(!stop_confirmed(Some(&still), &saved_on));
+        // The miner's process cannot be reached: the file decides.
+        assert!(!stop_confirmed(None, &saved_on));
+        settings::save(
+            dir.path(),
+            &Settings {
+                mining_on: false,
+                ..on
+            },
+        )
+        .unwrap();
+        assert!(stop_confirmed(None, &offline_snapshot(dir.path())));
+    }
+
+    #[test]
+    fn the_app_opened_with_mining_on_allows_an_unattended_resume_through_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = controller(dir.path());
+        dispatch(&c, "attend", "");
+        assert!(!c.may_resume_unattended(), "mining off: nothing");
+        c.save_settings(Settings {
+            payout_address: MAIN.into(),
+            ..c.settings()
+        })
+        .unwrap();
+        c.want().unwrap();
+        c.unwant();
+        // As 0.1.1 left it: mining on, never allowed.
+        settings::save(
+            dir.path(),
+            &Settings {
+                mining_on: true,
+                resume_allowed: false,
+                ..c.settings()
+            },
+        )
+        .unwrap();
+        let c = controller(dir.path());
+        assert!(!c.may_resume_unattended());
+        let a = value(&dispatch(&c, "attend", ""));
+        assert_eq!(a["snapshot"]["settings"]["resume_allowed"], true);
+        assert!(c.may_resume_unattended());
+        assert_eq!(value(&dispatch(&c, "refresh", ""))["wanted"], true);
     }
 
     #[test]

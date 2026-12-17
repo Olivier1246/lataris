@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.lataris.miner.MiningRules.CoreAction as G
 
 class MiningRulesTest {
   private fun phone(
@@ -130,5 +131,68 @@ class MiningRulesTest {
       assertFalse(MiningRules.wantsWakeLock(reason, 3))
     }
     assertFalse(MiningRules.wantsWakeLock(MiningRules.UNREPORTED, 3))
+  }
+
+  @Test
+  fun theCoreStartsOnlyWithNoReasonToWait_atOnceAtTheStartOfARun() {
+    val g = MiningRules.CoreGate()
+    assertEquals(G.START, g.step(0, MiningRules.NONE, coreUp = false))
+    val h = MiningRules.CoreGate()
+    // A run that begins off the charger (after a boot too): no core at all while it waits.
+    for (t in 0L..600_000L step 5_000L) assertEquals(G.NOTHING, h.step(t, MiningRules.NOT_CHARGING, coreUp = false))
+    // The charger: the core starts once it has been connected for 15 s.
+    assertEquals(G.NOTHING, h.step(600_000, MiningRules.NONE, false))
+    assertEquals(G.NOTHING, h.step(610_000, MiningRules.NONE, false))
+    assertEquals(G.START, h.step(615_000, MiningRules.NONE, false))
+  }
+
+  @Test
+  fun notChargingOrBatterySaverEndsTheCoreAfterHalfAMinute_heatAfterFiveMinutes() {
+    for ((reason, after) in listOf(MiningRules.NOT_CHARGING to 30_000L, MiningRules.BATTERY_SAVER to 30_000L, MiningRules.HOT to 300_000L)) {
+      val g = MiningRules.CoreGate()
+      assertEquals(G.START, g.step(0, MiningRules.NONE, false))
+      assertEquals(G.NOTHING, g.step(1_000, reason, true))
+      assertEquals(G.NOTHING, g.step(after, reason, true))
+      assertEquals("$reason", G.IDLE, g.step(1_000 + after, reason, true))
+    }
+  }
+
+  @Test
+  fun aLooseChargerNeverEndsNorFlapsTheCore() {
+    val g = MiningRules.CoreGate()
+    assertEquals(G.START, g.step(0, MiningRules.NONE, false))
+    // Out and in every 10 s for ten minutes: the core is paused and resumed (by the reason), never ended.
+    for (t in 10_000L..600_000L step 10_000L) {
+      val reason = if ((t / 10_000L) % 2 == 1L) MiningRules.NOT_CHARGING else MiningRules.NONE
+      assertEquals("at $t", G.NOTHING, g.step(t, reason, coreUp = true))
+    }
+    // With no core (after a long wait), a charger that comes and goes every 10 s never starts one.
+    val h = MiningRules.CoreGate()
+    h.step(0, MiningRules.NOT_CHARGING, false)
+    for (t in 10_000L..300_000L step 10_000L) {
+      val reason = if ((t / 10_000L) % 2 == 1L) MiningRules.NONE else MiningRules.NOT_CHARGING
+      assertEquals("at $t", G.NOTHING, h.step(t, reason, coreUp = false))
+    }
+  }
+
+  @Test
+  fun theWakeLockWhileStartingIsBounded_thenTakenBrieflyNowAndThen() {
+    val starting = MiningRules.STATE_STARTING
+    assertTrue(MiningRules.wakeLock(MiningRules.NONE, starting, 0, false))
+    assertTrue(MiningRules.wakeLock(MiningRules.NONE, starting, 179_999, false))
+    assertFalse(MiningRules.wakeLock(MiningRules.NONE, starting, 180_000 + 60_000, false))
+    assertFalse(MiningRules.wakeLock(MiningRules.NONE, starting, 180_000 + 899_999, false))
+    assertTrue("again for a minute every 15", MiningRules.wakeLock(MiningRules.NONE, starting, 180_000 + 900_000, false))
+    // Mining, however long: held.
+    assertTrue(MiningRules.wakeLock(MiningRules.NONE, 3, 10_000_000, false))
+    // Waiting for the charger: never.
+    assertFalse(MiningRules.wakeLock(MiningRules.NOT_CHARGING, starting, 0, false))
+  }
+
+  @Test
+  fun aCrashPauseHoldsTheWakeLockOnlyWhileThePhoneLetsTheMinerGo() {
+    assertTrue(MiningRules.wakeLock(MiningRules.NONE, 0, 0, crashPause = true))
+    assertFalse(MiningRules.wakeLock(MiningRules.NOT_CHARGING, 0, 0, crashPause = true))
+    assertFalse(MiningRules.wakeLock(MiningRules.HOT, 1, 0, crashPause = true))
   }
 }

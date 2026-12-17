@@ -26,6 +26,8 @@ export const tr = {
   "state.needs_address": "Madenciliği başlatmak için Ayarlar’da ödeme adresinizi girin.",
   "state.open_settings": "Ayarlar’ı aç",
   "state.notifications_off": "Bu uygulama için bildirimler kapalı. Madencilik devam eder, ancak bildirimdeki Durdur düğmesi gizlenir. Bildirimleri telefonun ayarlarından açabilirsiniz.",
+  "state.notifications_resume": "Bildirimler kapalıyken madencilik; telefon yeniden başladıktan sonra, bir güncellemeden sonra veya Android onu kapattığında kendiliğinden devam etmez: devam etmek için uygulamayı açın.",
+  "state.gave_up": "Madenci art arda birkaç kez beklenmedik şekilde kapandığı için madencilik kapatıldı. Yeniden denemek için Madenciliği başlat’a basın.",
   "state.sync_progress": "Okunan başlıklar",
 
   "figures.title": "Madenciliğiniz",
@@ -91,6 +93,7 @@ export const tr = {
   "problem.address_wrong_network": "Bu adres diğer ağa ait. Bu ağda adresler {prefix} ile başlar.",
   "problem.core": "Madenci başlatılamadı.",
   "problem.service": "Telefon madencilik hizmetini başlatmadı.",
+  "problem.stop_unconfirmed": "Uygulama madenciliğin durduğunu doğrulayamadı. Bildirimdeki Durdur’a basın veya uygulamayı yeniden açıp Madenciliği durdur’a basın.",
   "problem.details": "Ayrıntılar: {details}",
 
   "notification.channel": "Madencilik",
@@ -103,7 +106,7 @@ export const tr = {
   "notification.clock_wrong": "Bekliyor: telefonun saati yanlış",
   "notification.error": "Durdu: madenci çalışamadı",
   "notification.restarting": "Bir kesintiden sonra yeniden başlatılıyor",
-  "notification.crashed": "Durdu: madenci birkaç kez beklenmedik şekilde kapandı. Yeniden başlatmak için uygulamayı açın.",
+  "notification.crashed": "Durdu: madenci art arda birkaç kez beklenmedik şekilde kapandı, bu yüzden madencilik kapatıldı. Yeniden madencilik yapmak için uygulamayı açın ve Madenciliği başlat’a basın.",
   "notification.resume_blocked": "Madencilik açık, ancak Android arka planda devam etmesine izin vermedi. Devam etmek için uygulamayı açın.",
   "notification.stop": "Durdur",
 } as const;

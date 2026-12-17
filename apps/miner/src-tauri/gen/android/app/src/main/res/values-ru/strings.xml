@@ -9,7 +9,7 @@
     <string name="notification_clock_wrong">Ожидание: часы телефона показывают неверное время</string>
     <string name="notification_error">Остановлен: майнер не смог работать</string>
     <string name="notification_restarting">Повторный запуск после перерыва</string>
-    <string name="notification_crashed">Остановлен: майнер несколько раз неожиданно завершился. Откройте приложение, чтобы запустить его снова.</string>
+    <string name="notification_crashed">Остановлен: майнер несколько раз подряд неожиданно завершился, поэтому майнинг выключен. Откройте приложение и нажмите «Начать майнинг», чтобы снова майнить.</string>
     <string name="notification_resume_blocked">Майнинг включён, но Android не позволил продолжить его в фоне. Откройте приложение, чтобы продолжить.</string>
     <string name="notification_stop">Остановить</string>
 </resources>

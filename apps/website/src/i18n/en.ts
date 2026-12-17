@@ -854,7 +854,7 @@ export const en = {
   "mining.software.cpu": "**`ltr-miner` on the processor.** It long-polls the node for new work, gives each thread its own extra nonce and its own RandomX virtual machine, and rebuilds the dataset when the key changes. `--mode` chooses fast or light (automatic by default); `--large-pages` uses large memory pages where the system allows them.",
   "mining.software.pool": "**The pool protocol, version 2, and the reference pool** `ltr-pool`. Its jobs carry the 120-byte header and the RandomX key, with PPLNS shares and per-connection difficulty (`ltr-miner --pool`).",
   "mining.software.api": "**The node’s mining API:** `getblocktemplate` with long-poll, and `submitblock`.",
-  "mining.software.desktop": "**The desktop app** mines on Windows, macOS and Linux, on main and on the testnet, in fast mode on a computer with 8 GB of memory or more and 3 GB free, and in light mode otherwise. On Windows it uses the miner from [a download of its own](/mining#windows).",
+  "mining.software.desktop": "**The desktop app** mines on Windows, macOS and Linux, on main and on the testnet, in fast mode on a computer with 8 GB of memory or more and 3 GB free, and in light mode otherwise. On Windows it uses the miner from [a download of its own](/mining#windows). Once you start it, mining goes on after the computer restarts, until you stop it.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<a {hrp}1... address>",
@@ -867,7 +867,7 @@ export const en = {
   "mining.windows.p2": "Antivirus software may still remove or block the file. Before you use it, check the zip’s SHA-256 against its line in the signed `SHA256SUMS`: the [Download page](/download#check) shows how.",
   "mining.phone.title": "On a phone",
   "mining.phone.p1": "**Lataris Miner** is an Android app of its own, separate from the wallet. It mines solo to a payout address you paste, with no wallet and no keys in the app. It is not on Google Play or the App Store, because those stores do not allow mining on the device. The [Download page](/download#android) has the files.",
-  "mining.phone.p2": "A phone finds a block rarely when the network is large. By default Lataris Miner mines only while the phone is charging, and it pauses when the phone is warm or battery saver is on.",
+  "mining.phone.p2": "A phone finds a block rarely when the network is large. By default Lataris Miner mines only while the phone is charging, and it pauses when the phone is warm or battery saver is on. Once you start it, it goes on in the background and after the phone restarts, until you stop it.",
 
   "mining.rates.title": "Measured hash rates",
   // {machine} is the machine's description, {date} the day of the measurement.

@@ -71,6 +71,8 @@ export function problemText(problem: Problem, settings: Pick<Settings, "network"
       return t("problem.core");
     case "service":
       return t("problem.service");
+    case "stop_unconfirmed":
+      return t("problem.stop_unconfirmed");
   }
 }
 
@@ -180,7 +182,12 @@ export function MainView({ snapshot: s, noPeers = false, busy, problem, onStart,
             {problem}
           </p>
         )}
-        {!s.notifications && on && <Notice className="notice-warn">{t("state.notifications_off")}</Notice>}
+        {!s.notifications && on && (
+          <Notice className="notice-warn">
+            {t("state.notifications_off")} {t("state.notifications_resume")}
+          </Notice>
+        )}
+        {s.settings.gave_up && !on && <Notice className="notice-warn">{t("state.gave_up")}</Notice>}
       </Panel>
 
       <Panel label={t("figures.title")} className="miner-figures">

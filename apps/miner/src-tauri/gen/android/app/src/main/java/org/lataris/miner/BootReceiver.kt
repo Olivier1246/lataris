@@ -7,7 +7,8 @@ import android.util.Log
 
 /**
  * After a boot (once the phone has been unlocked: the app's files are in credential-encrypted storage) and after an
- * update of the app, starts the miner again, if and only if mining was on ([ResumeRules.resumeAfter]). It runs in the
+ * update of the app, starts the miner again, if and only if mining was on, the person started it or opened the app in
+ * this version, and notifications are on ([ResumeRules.afterBroadcast]); otherwise it waits for the app to be opened. It runs in the
  * miner's process (`:miner`), so a boot never starts the window or its WebView.
  *
  * `android:exported="false"` is enough: both broadcasts are sent by the system itself (system_server, as SYSTEM_UID),
@@ -31,13 +32,19 @@ class BootReceiver : BroadcastReceiver() {
     val action = intent?.action
     if (action != ResumeRules.BOOT_COMPLETED && action != ResumeRules.MY_PACKAGE_REPLACED) return
     NativeMiner.ensure(context)
-    val wanted = NativeMiner.nativeWanted()
-    if (!ResumeRules.resumeAfter(action, wanted)) {
-      Log.i(TAG, "$action: mining is off, nothing starts")
+    val decision = ResumeRules.afterBroadcast(action, NativeMiner.nativeWanted(), NativeMiner.nativeResumable(), Notices.visible(context))
+    val why = when (decision) {
+      ResumeRules.Unattended.RESUME, null -> null
+      ResumeRules.Unattended.OFF -> "mining is off, nothing starts"
+      ResumeRules.Unattended.NOT_ALLOWED -> "mining was left on before this version's Start: it waits for the app to be opened"
+      ResumeRules.Unattended.NO_NOTIFICATIONS -> "notifications are off, so mining would not be visible: it waits for the app to be opened"
+    }
+    if (decision != ResumeRules.Unattended.RESUME) {
+      if (why != null) Log.i(TAG, "$action: $why")
       return
     }
     try {
-      context.startForegroundService(Intent(context, MiningService::class.java).setAction(ResumeRules.ACTION_RESUME))
+      context.startForegroundService(Intent(context, MiningService::class.java).setAction(ResumeRules.ACTION_CONTINUE))
       Log.i(TAG, "$action: mining was on, the service is started again")
     } catch (e: Exception) {
       Log.w(TAG, "$action: mining was on, and Android refused to start the service: $e")

@@ -113,17 +113,17 @@ async fn miner_status(app: tauri::AppHandle) -> Result<serde_json::Value, String
 /// service, which starts the miner.
 #[tauri::command]
 async fn miner_start(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let wanted = match remote(&app, "want", "").await {
-        Ok(a) => a,
+    let device = app.state::<Device>();
+    let lost = match remote(&app, "want", "").await {
+        Ok(wanted) if wanted.get("problem").is_some_and(|p| !p.is_null()) => return Ok(wanted),
+        Ok(_) => false,
+        // The request may have been carried out and only its answer lost: the service is started all the same, and
+        // it mines only if mining is on (it reads the saved settings), so a start that did not happen starts nothing.
         Err(e) => {
-            log::error!("the miner could not be reached: {e}");
-            return Ok(answer(offline(&app), Some("service")));
+            log::warn!("the miner's answer to Start was lost: {e}");
+            true
         }
     };
-    if wanted.get("problem").is_some_and(|p| !p.is_null()) {
-        return Ok(wanted);
-    }
-    let device = app.state::<Device>();
     if let Err(e) = device.start_service(false).await {
         log::error!("the foreground service did not start: {e}");
         let off = remote(&app, "unwant", "").await;
@@ -133,23 +133,60 @@ async fn miner_start(app: tauri::AppHandle) -> Result<serde_json::Value, String>
             .unwrap_or_else(|| offline(&app));
         return Ok(answer(snap, Some("service")));
     }
-    Ok(answer(snapshot(&app).await, None))
+    // The person may have just answered Android's question about notifications: the miner's process reads the facts
+    // again before it answers.
+    let now = remote(&app, "refresh", "")
+        .await
+        .unwrap_or_else(|_| offline(&app));
+    let on = now.get("wanted") == Some(&serde_json::Value::Bool(true));
+    Ok(answer(now, (lost && !on).then_some("service")))
 }
 
-/// Turn mining off: the choice is kept off, the service ends and the miner stops.
+/// Wait a little, off the async runtime's threads.
+async fn pause_ms(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    })
+    .await;
+}
+
+/// Turn mining off: the choice is kept off, the service ends and the miner stops. If the private connection fails,
+/// the Stop goes to the service itself, which turns mining off in the miner's process. The page shows the Stop as done
+/// only once the miner (or the settings file) says mining is off; otherwise it says it could not be confirmed.
 #[tauri::command]
 async fn miner_stop(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    if let Err(e) = remote(&app, "unwant", "").await {
-        log::warn!("the miner could not be reached to turn it off: {e}");
-    }
-    if let Err(e) = app.state::<Device>().stop_service().await {
-        log::warn!("the foreground service did not stop: {e}");
+    let device = app.state::<Device>();
+    match remote(&app, "unwant", "").await {
+        Ok(_) => {
+            if let Err(e) = device.stop_service().await {
+                log::warn!("the foreground service did not stop: {e}");
+            }
+        }
+        Err(e) => {
+            log::warn!(
+                "the miner could not be reached to turn it off ({e}): the Stop goes to the service"
+            );
+            if let Err(e) = device.send_stop().await {
+                log::error!("the Stop could not be sent to the service: {e}");
+            }
+        }
     }
     // The service stops the miner as it ends; this makes it at once (and does it in a host build, with no service).
-    Ok(match remote(&app, "stop_core", "").await {
-        Ok(a) => a,
-        Err(_) => answer(offline(&app), None),
-    })
+    for attempt in 0..10 {
+        let reply = remote(&app, "stop_core", "").await.ok();
+        let saved = link::offline_snapshot(&app.state::<DataDir>().0);
+        if link::stop_confirmed(reply.as_ref(), &saved) {
+            let snap = reply
+                .and_then(|a| a.get("snapshot").cloned())
+                .unwrap_or_else(|| serde_json::to_value(saved).unwrap_or_default());
+            return Ok(answer(snap, None));
+        }
+        if attempt < 9 {
+            pause_ms(500).await;
+        }
+    }
+    log::error!("the Stop could not be confirmed");
+    Ok(answer(snapshot(&app).await, Some("stop_unconfirmed")))
 }
 
 /// Save the settings (the page sends them whole; whether mining is on is not among them).
@@ -253,11 +290,15 @@ pub fn run() {
             // stop in the phone's settings, which ends everything until the app is opened). It comes back by itself
             // after a reboot, an update or the end of its process; a running service just goes on.
             let handle = app.handle().clone();
+            // Opening the app is the person's own: it allows an unattended resume from now on (attend) and begins afresh.
             tauri::async_runtime::spawn(async move {
-                if snapshot(&handle).await.get("wanted") == Some(&serde_json::Value::Bool(true))
-                    && let Err(e) = handle.state::<Device>().start_service(true).await
-                {
-                    log::warn!("the miner was left on, and the service did not start: {e}");
+                if snapshot(&handle).await.get("wanted") == Some(&serde_json::Value::Bool(true)) {
+                    if let Err(e) = remote(&handle, "attend", "").await {
+                        log::warn!("the miner did not take the app's opening: {e}");
+                    }
+                    if let Err(e) = handle.state::<Device>().start_service(true).await {
+                        log::warn!("the miner was left on, and the service did not start: {e}");
+                    }
                 }
             });
             let window = tauri::WebviewWindowBuilder::new(

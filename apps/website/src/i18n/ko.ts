@@ -820,7 +820,7 @@ export const ko: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**프로세서의 `ltr-miner`.** 노드에 롱 폴링으로 새 작업을 요청하고, 각 스레드에 고유한 엑스트라 논스와 RandomX 가상 머신을 할당하며, 키가 바뀌면 데이터셋을 다시 만듭니다. `--mode`는 빠른 모드 또는 라이트 모드를 선택합니다(기본값은 자동). 시스템이 허용하면 `--large-pages`가 대용량 메모리 페이지를 사용합니다.",
   "mining.software.pool": "**버전 2 풀 프로토콜과 참조 풀** `ltr-pool`. 작업에는 120바이트 헤더와 RandomX 키가 포함되며, PPLNS 셰어와 연결별 난이도를 사용합니다(`ltr-miner --pool`).",
   "mining.software.api": "**노드의 채굴 API:** 롱 폴링이 있는 `getblocktemplate`와 `submitblock`.",
-  "mining.software.desktop": "**데스크톱 앱**은 Windows, macOS, Linux에서 메인 네트워크와 테스트넷을 채굴하며, 메모리가 8 GB 이상이고 여유 메모리가 3 GB인 컴퓨터에서는 빠른 모드로, 그렇지 않으면 라이트 모드로 채굴합니다. Windows에서는 [별도 다운로드](/mining#windows)의 채굴기를 사용합니다.",
+  "mining.software.desktop": "**데스크톱 앱**은 Windows, macOS, Linux에서 메인 네트워크와 테스트넷을 채굴하며, 메모리가 8 GB 이상이고 여유 메모리가 3 GB인 컴퓨터에서는 빠른 모드로, 그렇지 않으면 라이트 모드로 채굴합니다. Windows에서는 [별도 다운로드](/mining#windows)의 채굴기를 사용합니다. 한 번 시작하면 컴퓨터를 다시 시작한 뒤에도 중지할 때까지 채굴이 계속됩니다.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<{hrp}1... 주소>",
@@ -833,7 +833,7 @@ export const ko: Readonly<Record<string, string>> = {
   "mining.windows.p2": "백신 소프트웨어가 그래도 파일을 삭제하거나 차단할 수 있습니다. 사용하기 전에 zip의 SHA-256을 서명된 `SHA256SUMS`의 해당 줄과 대조하세요. 방법은 [다운로드 페이지](/download#check)에 나와 있습니다.",
   "mining.phone.title": "휴대폰에서",
   "mining.phone.p1": "**Lataris Miner**는 지갑과 별개인 독립된 Android 앱입니다. 붙여 넣은 수령 주소로 단독 채굴하며, 앱에는 지갑도 키도 없습니다. 이 스토어들은 기기에서의 채굴을 허용하지 않기 때문에 Google Play와 App Store에는 없습니다. 파일은 [다운로드 페이지](/download#android)에 있습니다.",
-  "mining.phone.p2": "네트워크가 크면 휴대폰이 블록을 찾는 일은 드뭅니다. 기본적으로 Lataris Miner는 휴대폰이 충전 중일 때만 채굴하고, 휴대폰이 뜨겁거나 절전 모드가 켜져 있으면 일시 중지합니다.",
+  "mining.phone.p2": "네트워크가 크면 휴대폰이 블록을 찾는 일은 드뭅니다. 기본적으로 Lataris Miner는 휴대폰이 충전 중일 때만 채굴하고, 휴대폰이 뜨겁거나 절전 모드가 켜져 있으면 일시 중지합니다. 한 번 시작하면 백그라운드에서, 그리고 휴대폰을 다시 시작한 뒤에도 중지할 때까지 계속됩니다.",
 
   "mining.rates.title": "측정한 해시레이트",
   // {machine} is the machine's description, {date} the day of the measurement.

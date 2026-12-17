@@ -26,6 +26,8 @@ export const ja = {
   "state.needs_address": "マイニングを開始するには、「設定」で受け取り用アドレスを入力してください。",
   "state.open_settings": "設定を開く",
   "state.notifications_off": "このアプリの通知はオフです。マイニングは続きますが、通知内の「停止」ボタンは表示されません。通知は、スマートフォンの設定でオンにできます。",
+  "state.notifications_resume": "通知がオフの場合、スマートフォンの再起動後、アップデート後、または Android がマイニングを終了したときに、マイニングは自動では続きません。続けるには、アプリを開いてください。",
+  "state.gave_up": "マイナーが続けて何度も予期せず終了したため、マイニングはオフになりました。もう一度試すには「マイニングを開始」を押してください。",
   "state.sync_progress": "読み取り済みのヘッダー",
 
   "figures.title": "あなたのマイニング",
@@ -86,6 +88,7 @@ export const ja = {
   "problem.address_wrong_network": "このアドレスは別のネットワークのものです。このネットワークでは、アドレスは {prefix} で始まります。",
   "problem.core": "マイナーを開始できませんでした。",
   "problem.service": "スマートフォンがマイニングサービスを開始しませんでした。",
+  "problem.stop_unconfirmed": "マイニングが停止したことをアプリで確認できませんでした。通知の「停止」を押すか、アプリをもう一度開いて「マイニングを停止」を押してください。",
   "problem.details": "詳細：{details}",
 
   "notification.channel": "マイニング",
@@ -98,7 +101,7 @@ export const ja = {
   "notification.clock_wrong": "待機中：スマートフォンの時計が合っていません",
   "notification.error": "停止：マイナーを実行できませんでした",
   "notification.restarting": "中断のあと、もう一度開始しています",
-  "notification.crashed": "停止：マイナーが何度も予期せず終了しました。もう一度開始するには、アプリを開いてください。",
+  "notification.crashed": "停止：マイナーが続けて何度も予期せず終了したため、マイニングはオフになりました。もう一度マイニングするには、アプリを開いて「マイニングを開始」を押してください。",
   "notification.resume_blocked": "マイニングはオンですが、Android がバックグラウンドでの継続を許可しませんでした。続けるには、アプリを開いてください。",
   "notification.stop": "停止",
 } as const;

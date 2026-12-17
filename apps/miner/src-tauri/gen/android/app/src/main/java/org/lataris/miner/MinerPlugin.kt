@@ -17,6 +17,7 @@ import android.os.Messenger
 import android.os.PowerManager
 import android.os.RemoteException
 import android.provider.Settings
+import androidx.appcompat.app.AppCompatActivity
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -140,13 +141,13 @@ class MinerPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
-  override fun onDestroy() {
+  override fun onDestroy(activity: AppCompatActivity) {
     main.post {
       failAll("the window closed")
-      if (bound) runCatching { activity.unbindService(connection) }
+      if (bound) runCatching { this.activity.unbindService(connection) }
       bound = false
     }
-    super.onDestroy()
+    super.onDestroy(activity)
   }
 
   // ------------------------------------------------------------------------------- the service
@@ -177,7 +178,7 @@ class MinerPlugin(private val activity: Activity) : Plugin(activity) {
   private fun begin(invoke: Invoke) {
     val resume = runCatching { invoke.parseArgs(StartArgs::class.java).resume }.getOrDefault(false)
     try {
-      val action = if (resume) ResumeRules.ACTION_RESUME else ResumeRules.ACTION_START
+      val action = if (resume) ResumeRules.ACTION_OPEN else ResumeRules.ACTION_START
       activity.startForegroundService(Intent(activity, MiningService::class.java).setAction(action))
       Notices.clearResumeBlocked(activity)
       invoke.resolve()
@@ -211,11 +212,27 @@ class MinerPlugin(private val activity: Activity) : Plugin(activity) {
     invoke.reject("this phone has no setting for background use")
   }
 
-  /** End the service, in the miner's process (its onDestroy ends the miner). */
+  /** End the service, in the miner's process (its onDestroy ends the miner); the "open the app" notice goes too. */
   @Command
   fun stopService(invoke: Invoke) {
     activity.stopService(Intent(activity, MiningService::class.java))
+    Notices.clearResumeBlocked(activity)
     invoke.resolve()
+  }
+
+  /**
+   * The person's Stop, sent to the service itself when the private connection failed: the service turns mining off in
+   * the miner's process and ends (started if it was not running: the app is in the foreground).
+   */
+  @Command
+  fun sendStop(invoke: Invoke) {
+    try {
+      activity.startService(Intent(activity, MiningService::class.java).setAction(ResumeRules.ACTION_STOP))
+      Notices.clearResumeBlocked(activity)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("the Stop could not be sent: ${e.message}")
+    }
   }
 
   /** A block's page in the browser: nothing but the explorers' block addresses. */

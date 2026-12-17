@@ -72,6 +72,21 @@ pub fn stop(run: Run, by_user: bool) {
     with((), |c| c.stop_for(token(run), by_user));
 }
 
+/// The phone holds the miner of `run` for a while: its core ends, mining stays on ([`Controller::idle_for`]).
+pub fn idle(run: Run) {
+    with((), |c| c.idle_for(token(run)));
+}
+
+/// The miner's process kept ending unexpectedly: mining off, and the page says why ([`Controller::give_up`]).
+pub fn give_up() {
+    with((), Controller::give_up);
+}
+
+/// Whether the miner may come back unattended (a reboot, an update, Android ending its process).
+pub fn resumable() -> bool {
+    with(false, Controller::may_resume_unattended)
+}
+
 /// The phone holds the miner (a [`Pause`] code) or lets it go (0).
 pub fn set_pause(run: Run, code: i32) {
     with((), |c| c.set_pause_for(token(run), Pause::from_code(code)));
@@ -175,6 +190,31 @@ mod exports {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeIdle(
+        _env: *mut c_void,
+        _class: *mut c_void,
+        run: i64,
+    ) {
+        super::idle(run);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeGiveUp(
+        _env: *mut c_void,
+        _class: *mut c_void,
+    ) {
+        super::give_up();
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeResumable(
+        _env: *mut c_void,
+        _class: *mut c_void,
+    ) -> u8 {
+        u8::from(super::resumable())
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeState(
         _env: *mut c_void,
         _class: *mut c_void,
@@ -220,7 +260,10 @@ mod tests {
         assert_eq!(state(), 0);
         assert!(charging_only());
         assert!(!wanted());
+        assert!(!resumable());
         stop(1, true);
         set_pause(1, 2);
+        idle(1);
+        give_up();
     }
 }

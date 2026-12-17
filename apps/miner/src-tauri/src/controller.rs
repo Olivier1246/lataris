@@ -159,6 +159,9 @@ struct Inner {
     error: Option<String>,
     /// The newest service run that has spoken (see [`Controller::start_core_for`]); 0 before any.
     run: u64,
+    /// Whether that run is still on (its service has not ended): a core is started for a live run only, so a settings
+    /// change that restarts the core never leaves one running with no service.
+    run_live: bool,
 }
 
 impl Inner {
@@ -171,6 +174,7 @@ impl Inner {
         if token > self.run {
             self.run = token;
             self.pause = None;
+            self.run_live = false;
         }
         true
     }
@@ -223,6 +227,7 @@ impl Controller {
                 pause: None,
                 error: None,
                 run: 0,
+                run_live: false,
             }),
         }
     }
@@ -331,17 +336,56 @@ impl Controller {
         self.startable(&inner.settings)
             .map_err(StartError::Address)?;
         inner.settings.mining_on = true;
+        inner.settings.resume_allowed = true;
+        inner.settings.gave_up = false;
         inner.error = None;
         self.keep(&inner.settings).map_err(StartError::Core)
     }
 
-    /// The user turns mining off (the page's Stop, or the notification's): the choice is kept off.
+    /// The user turns mining off (the page's Stop, or the notification's): the choice is kept off, and nothing may
+    /// bring it back unattended.
     pub fn unwant(&self) {
         let mut inner = self.lock();
         inner.settings.mining_on = false;
+        inner.settings.resume_allowed = false;
         if let Err(e) = self.keep(&inner.settings) {
             log::error!("{e}");
         }
+    }
+
+    /// The app was opened with mining on, and the window starts the service: the person has seen it mine in this
+    /// version, so it may come back unattended from now on. Nothing changes with mining off.
+    pub fn attend(&self) {
+        let mut inner = self.lock();
+        if inner.settings.mining_on && !inner.settings.resume_allowed {
+            inner.settings.resume_allowed = true;
+            if let Err(e) = self.keep(&inner.settings) {
+                log::error!("{e}");
+            }
+        }
+    }
+
+    /// Whether the miner may come back by itself (a reboot, an update, Android ending its process): mining is on, and
+    /// the person started it or opened the app since (see [`Settings::resume_allowed`]).
+    pub fn may_resume_unattended(&self) -> bool {
+        let s = &self.lock().settings;
+        s.mining_on && s.resume_allowed
+    }
+
+    /// The miner's process kept ending unexpectedly: mining is turned off (kept off), the page says why until the next
+    /// Start, and the core of any run ends.
+    pub fn give_up(&self) {
+        {
+            let mut inner = self.lock();
+            inner.settings.mining_on = false;
+            inner.settings.resume_allowed = false;
+            inner.settings.gave_up = true;
+            inner.run_live = false;
+            if let Err(e) = self.keep(&inner.settings) {
+                log::error!("{e}");
+            }
+        }
+        self.stop_core();
     }
 
     /// Start the core with the settings (the service, on its own thread). Starting a running one is a no-op.
@@ -356,10 +400,26 @@ impl Controller {
     }
 
     fn start_core_as(&self, token: Option<u64>) -> Result<(), StartError> {
+        self.start_core_with(token.map(|t| (t, true)))
+    }
+
+    /// Start a core. `run`: the service run it is for and whether the service itself asks (which makes the run live);
+    /// a restart for new settings names the current run without making it live, and starts nothing for a run that has
+    /// ended or with mining off. A core that finishes starting when it is no longer wanted (a newer run, the run ended,
+    /// mining off, or another core started meanwhile) is stopped again: no core is ever left without its service.
+    fn start_core_with(&self, run: Option<(u64, bool)>) -> Result<(), StartError> {
         let config = {
             let mut inner = self.lock();
-            if token.is_some_and(|t| !inner.admit(t)) {
-                return Ok(());
+            if let Some((t, by_service)) = run {
+                if by_service {
+                    // Mining off (a Stop that came first): the service ends without a core.
+                    if !inner.admit(t) || !inner.settings.mining_on {
+                        return Ok(());
+                    }
+                    inner.run_live = true;
+                } else if t != inner.run || !inner.run_live || !inner.settings.mining_on {
+                    return Ok(());
+                }
             }
             if inner.running.is_some() {
                 return Ok(());
@@ -370,10 +430,20 @@ impl Controller {
             self.config(&inner.settings)
         };
         // Starting takes a while (the core opens its files): not under the lock, so the page still gets its snapshots.
+        // (The line below is how the emulator test sees that no core runs while the phone holds the miner.)
+        log::info!(
+            "the mining core starts ({:?} mode, {} threads, RandomX)",
+            config.mode,
+            config.threads
+        );
         let started = (self.start)(&config);
         let mut inner = self.lock();
-        if token.is_some_and(|t| t != inner.run) {
-            // A newer run took over while this core was starting: it is not wanted.
+        let unwanted = inner.running.is_some()
+            || run.is_some_and(|(t, _)| {
+                t != inner.run || !inner.run_live || !inner.settings.mining_on
+            });
+        if unwanted {
+            // Another core started meanwhile, a newer run took over, the run ended, or mining was turned off.
             drop(inner);
             if let Ok(core) = started {
                 core.stop();
@@ -408,18 +478,29 @@ impl Controller {
     fn drop_core(&self) {
         let running = self.lock().running.take();
         if let Some(r) = running {
+            log::info!("the mining core ends");
             r.core.stop();
         }
     }
 
-    /// End the core of the service run `token` and nothing else: a run that a newer one has replaced (its service
-    /// ends late, after a quick Stop and Start) stops nothing. `by_user`: the person's Stop, which keeps mining off.
+    /// End the core of the service run `token`: a run that a newer one has replaced (its service ends late, after a
+    /// quick Stop and Start) stops nothing. `by_user`: the person's Stop (the notification's, or the page's through
+    /// the service), which wins over the run check: mining is turned off and kept off at once, and whatever core runs
+    /// ends, whichever run it belongs to.
     pub fn stop_for(&self, token: u64, by_user: bool) {
-        if !self.lock().admit(token) {
-            return;
-        }
         if by_user {
             self.unwant();
+            let mut inner = self.lock();
+            let _ = inner.admit(token);
+            inner.run_live = false;
+        } else {
+            let mut inner = self.lock();
+            if !inner.admit(token) {
+                return;
+            }
+            if token == inner.run {
+                inner.run_live = false;
+            }
         }
         // A core that failed for good keeps its reason for the page: ended, it would show "stopped" instead.
         let failure = {
@@ -432,6 +513,15 @@ impl Controller {
         self.stop_core();
         if let Some(message) = failure {
             self.lock().error = Some(message);
+        }
+    }
+
+    /// The phone holds the miner of the service run `token` for a while (not charging, battery saver, or heat for
+    /// minutes): its core ends, to follow the network and hash nothing while it waits, and starts again when the wait is
+    /// over. Mining stays on and the pause is kept, so the page and the notification still say why it waits.
+    pub fn idle_for(&self, token: u64) {
+        if self.lock().admit(token) {
+            self.drop_core();
         }
     }
 
@@ -472,6 +562,8 @@ impl Controller {
             let mut inner = self.lock();
             // Whether mining is on is not the page's to set here (the start and stop commands do).
             new.mining_on = inner.settings.mining_on;
+            new.resume_allowed = inner.settings.resume_allowed;
+            new.gave_up = inner.settings.gave_up;
             inner.settings = new.clone();
             if let Err(e) = self.keep(&inner.settings) {
                 inner.error = Some(e);
@@ -505,11 +597,16 @@ impl Controller {
             }
             return;
         }
-        // A new address, network or mode: the core starts again. An address that does not suit the network leaves
-        // the core stopped, and the page says so.
+        // A new address, network or mode: the core starts again, for the service run that owns it (none with no live
+        // run or with mining off). An address that does not suit the network leaves the core stopped, and the page
+        // says so.
         self.drop_core();
+        let run = {
+            let inner = self.lock();
+            (inner.run != 0).then_some((inner.run, false))
+        };
         if self.lock().settings.mining_on
-            && let Err(e) = self.start_core()
+            && let Err(e) = self.start_core_with(run)
         {
             log::warn!("the miner did not start again with the new settings: {e:?}");
         }
@@ -619,6 +716,8 @@ fn phase_of(
     let Some(status) = status else {
         return match error {
             Some(e) => (Phase::Error, None, Some(e)),
+            // Waiting with no core (the service ends it while the phone holds it): still "waiting", and why.
+            None if wanted && pause.is_some() => (Phase::Paused, None, None),
             None if wanted => (Phase::Starting, None, None),
             None => (Phase::Stopped, None, None),
         };
@@ -872,11 +971,10 @@ mod tests {
         r.c.want().unwrap();
         r.c.set_pause_for(2, None);
         r.c.start_core_for(2).unwrap();
-        // Run 1's service ends now (a normal end, then a user stop of the old notification): neither touches run 2.
+        // Run 1's service ends now (a normal end, and a late word about heat): neither touches run 2.
         r.c.stop_for(1, false);
-        r.c.stop_for(1, true);
         r.c.set_pause_for(1, Some(Pause::Hot));
-        assert!(r.c.wanted(), "a late stop of run 1 keeps run 2 wanted");
+        assert!(r.c.wanted(), "a late end of run 1 keeps run 2 wanted");
         let s = r.c.snapshot();
         assert_eq!(s.phase, Phase::Mining);
         assert_eq!(s.pause, None);
@@ -888,6 +986,228 @@ mod tests {
         r.c.stop_for(2, true);
         assert_eq!(r.c.snapshot().phase, Phase::Stopped);
         assert!(!r.c.wanted());
+    }
+
+    #[test]
+    fn the_persons_stop_wins_over_the_run_check_so_a_newer_run_cannot_survive_it() {
+        let r = rig(false);
+        with_address(&r);
+        r.c.want().unwrap();
+        r.c.start_core_for(2).unwrap();
+        // The person's Stop arrives through a service run older than the one mining (or before its number is known).
+        r.c.stop_for(1, true);
+        assert!(!r.c.wanted());
+        assert!(!settings::load(&r.c.files).mining_on, "kept off at once");
+        assert_eq!(r.c.snapshot().phase, Phase::Stopped);
+        assert_eq!(r.cores.lock().unwrap()[0].1.stops.load(Ordering::SeqCst), 1);
+        // And run 2's service cannot start a core again with mining off.
+        r.c.start_core_for(2).unwrap();
+        assert_eq!(r.cores.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn waiting_with_no_core_keeps_mining_on_and_says_why_and_the_core_comes_back_after() {
+        let r = rig(false);
+        with_address(&r);
+        r.c.want().unwrap();
+        r.c.start_core_for(1).unwrap();
+        r.c.set_pause_for(1, Some(Pause::NotCharging));
+        r.c.idle_for(1);
+        let s = r.c.snapshot();
+        assert_eq!(
+            (s.phase, s.pause, s.wanted),
+            (Phase::Paused, Some(Pause::NotCharging), true)
+        );
+        assert_eq!(r.c.brief().0, 4, "the notification says it waits");
+        assert!(settings::load(&r.c.files).mining_on, "mining_on untouched");
+        assert_eq!(r.cores.lock().unwrap()[0].1.stops.load(Ordering::SeqCst), 1);
+        // A late idle of an older run changes nothing; the charger again: a new core.
+        r.c.set_pause_for(1, None);
+        r.c.start_core_for(1).unwrap();
+        assert_eq!(r.c.snapshot().phase, Phase::Mining);
+        assert_eq!(r.cores.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_unattended_resume_needs_a_start_or_an_open_app_in_this_version_and_a_stop_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(settings::FILE),
+            format!(
+                r#"{{"payout_address":"{MAIN}","network":"main","threads":2,"charging_only":true,"fast_mode":false,"mining_on":true}}"#
+            ),
+        )
+        .unwrap();
+        let c = Controller::new(
+            dir.path(),
+            Facts::default(),
+            Box::new(|_| Err("x".into())),
+            None,
+        );
+        assert!(c.wanted());
+        assert!(!c.may_resume_unattended(), "0.1.1's file: never by itself");
+        c.attend();
+        assert!(c.may_resume_unattended(), "the app opened with mining on");
+        assert!(settings::load(dir.path()).resume_allowed, "kept");
+        c.unwant();
+        assert!(!c.may_resume_unattended());
+        c.attend();
+        assert!(
+            !c.may_resume_unattended(),
+            "opening the app with mining off allows nothing"
+        );
+        c.want().unwrap();
+        assert!(c.may_resume_unattended());
+    }
+
+    #[test]
+    fn giving_up_after_repeated_crashes_turns_mining_off_says_why_and_a_start_clears_it() {
+        let r = rig(false);
+        with_address(&r);
+        r.c.want().unwrap();
+        r.c.start_core_for(1).unwrap();
+        r.c.give_up();
+        let s = r.c.snapshot();
+        assert!(!s.wanted && s.settings.gave_up);
+        assert_eq!(s.phase, Phase::Stopped);
+        let on_disk = settings::load(&r.c.files);
+        assert!(!on_disk.mining_on && on_disk.gave_up && !on_disk.resume_allowed);
+        // A save from the page keeps the controller's own flags.
+        let saved =
+            r.c.save_settings(Settings {
+                gave_up: false,
+                ..r.c.settings()
+            })
+            .unwrap();
+        assert!(saved.settings.gave_up);
+        r.c.want().unwrap();
+        assert!(!r.c.snapshot().settings.gave_up);
+    }
+
+    #[test]
+    fn a_save_never_leaves_a_core_with_no_service_or_with_mining_off() {
+        let r = rig(false);
+        with_address(&r);
+        r.c.want().unwrap();
+        r.c.start_core_for(1).unwrap();
+        // The service ended (its core with it), then a save with a new network arrives: no core starts.
+        r.c.stop_for(1, false);
+        let testnet = Settings {
+            network: settings::NetworkId::Devnet,
+            payout_address: TESTNET.into(),
+            ..r.c.settings()
+        };
+        r.c.save_settings(testnet.clone()).unwrap();
+        assert_eq!(r.cores.lock().unwrap().len(), 1, "no core for an ended run");
+        // With a live run it restarts on the new network; with mining off it does not.
+        r.c.start_core_for(2).unwrap();
+        r.c.save_settings(Settings {
+            network: settings::NetworkId::Main,
+            payout_address: MAIN.into(),
+            ..r.c.settings()
+        })
+        .unwrap();
+        assert_eq!(r.cores.lock().unwrap().len(), 3);
+        r.c.unwant();
+        r.c.save_settings(testnet).unwrap();
+        assert_eq!(
+            r.cores.lock().unwrap().len(),
+            3,
+            "mining off: the core is not started again"
+        );
+    }
+
+    #[test]
+    fn a_save_that_restarts_the_core_while_the_service_ends_leaves_no_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let cores: Started = Arc::default();
+        let log = Arc::clone(&cores);
+        let start: Starter = Box::new(move |config| {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let core = Arc::new(Fake::default());
+            log.lock()
+                .unwrap()
+                .push((config.clone(), Arc::clone(&core)));
+            Ok(core)
+        });
+        let c = Arc::new(Controller::new(dir.path(), Facts::host(), start, None));
+        c.save_settings(Settings {
+            payout_address: MAIN.into(),
+            ..c.settings()
+        })
+        .unwrap();
+        c.want().unwrap();
+        c.start_core_for(1).unwrap();
+        // A new network restarts the core (slowly); meanwhile the service ends.
+        let saver = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || {
+                let s = Settings {
+                    network: settings::NetworkId::Devnet,
+                    payout_address: TESTNET.into(),
+                    ..c.settings()
+                };
+                c.save_settings(s).unwrap();
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        c.stop_for(1, false);
+        saver.join().unwrap();
+        let cores = cores.lock().unwrap();
+        let running = cores
+            .iter()
+            .filter(|(_, k)| k.stops.load(Ordering::SeqCst) == 0)
+            .count();
+        assert_eq!(
+            running,
+            0,
+            "no core runs once its service has ended ({} started)",
+            cores.len()
+        );
+    }
+
+    #[test]
+    fn two_starts_at_once_never_leave_an_orphan_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let cores: Started = Arc::default();
+        let log = Arc::clone(&cores);
+        let start: Starter = Box::new(move |config| {
+            // Slow, so both starts are inside it at once.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let core = Arc::new(Fake::default());
+            log.lock()
+                .unwrap()
+                .push((config.clone(), Arc::clone(&core)));
+            Ok(core)
+        });
+        let c = Arc::new(Controller::new(dir.path(), Facts::host(), start, None));
+        c.save_settings(Settings {
+            payout_address: MAIN.into(),
+            ..c.settings()
+        })
+        .unwrap();
+        c.want().unwrap();
+        let a = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || c.start_core_for(1))
+        };
+        let b = {
+            let c = Arc::clone(&c);
+            std::thread::spawn(move || c.start_core_for(1))
+        };
+        a.join().unwrap().unwrap();
+        b.join().unwrap().unwrap();
+        let cores = cores.lock().unwrap();
+        let running = cores
+            .iter()
+            .filter(|(_, k)| k.stops.load(Ordering::SeqCst) == 0)
+            .count();
+        assert_eq!(
+            running,
+            1,
+            "{} cores started, one runs, the other was stopped",
+            cores.len()
+        );
     }
 
     #[test]

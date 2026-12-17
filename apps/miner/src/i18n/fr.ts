@@ -26,6 +26,8 @@ export const fr = {
   "state.needs_address": "Saisissez votre adresse de versement dans les Paramètres pour démarrer le minage.",
   "state.open_settings": "Ouvrir les Paramètres",
   "state.notifications_off": "Les notifications sont désactivées pour cette application. Le minage continue, mais le bouton Arrêter de la notification est masqué. Vous pouvez activer les notifications dans les réglages du téléphone.",
+  "state.notifications_resume": "Sans notifications, le minage ne reprend pas tout seul après un redémarrage du téléphone, après une mise à jour ou quand Android l’arrête : ouvrez l’application pour continuer.",
+  "state.gave_up": "Le minage a été désactivé, car le mineur s’est arrêté de façon inattendue plusieurs fois de suite. Appuyez sur Démarrer le minage pour réessayer.",
   "state.sync_progress": "En-têtes lus",
 
   "figures.title": "Votre minage",
@@ -96,6 +98,7 @@ export const fr = {
   "problem.address_wrong_network": "Cette adresse appartient à l’autre réseau. Sur ce réseau, les adresses commencent par {prefix}.",
   "problem.core": "Le mineur n’a pas pu démarrer.",
   "problem.service": "Le téléphone n’a pas démarré le service de minage.",
+  "problem.stop_unconfirmed": "L’application n’a pas pu confirmer l’arrêt du minage. Appuyez sur Arrêter dans la notification, ou rouvrez l’application et appuyez sur Arrêter le minage.",
   "problem.details": "Détails : {details}",
 
   "notification.channel": "Minage",
@@ -108,7 +111,7 @@ export const fr = {
   "notification.clock_wrong": "En attente : l’horloge du téléphone est incorrecte",
   "notification.error": "Arrêté : le mineur n’a pas pu fonctionner",
   "notification.restarting": "Redémarrage après une interruption",
-  "notification.crashed": "Arrêté : le mineur s’est arrêté de façon inattendue plusieurs fois. Ouvrez l’application pour le redémarrer.",
+  "notification.crashed": "Arrêté : le mineur s’est arrêté de façon inattendue plusieurs fois de suite, le minage a donc été désactivé. Ouvrez l’application et appuyez sur Démarrer le minage pour miner à nouveau.",
   "notification.resume_blocked": "Le minage est activé, mais Android ne l’a pas laissé continuer en arrière-plan. Ouvrez l’application pour continuer.",
   "notification.stop": "Arrêter",
 } as const;

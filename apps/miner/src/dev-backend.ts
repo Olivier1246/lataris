@@ -22,7 +22,7 @@ export function devBackend(): Backend {
     launch: { last_free_height: 4320, first_paid_height: 4321, blocks_left: 3509 },
     maturity_blocks: 1000,
     clock_offset_secs: null,
-    settings: { payout_address: "", network: "main", threads: 2, charging_only: true, fast_mode: false, mining_on: false },
+    settings: { payout_address: "", network: "main", threads: 2, charging_only: true, fast_mode: false, mining_on: false, resume_allowed: false, gave_up: false },
     limits: { max_threads: 4, fast_allowed: false, ram_mb: 5800 },
     network: "main",
     explorer: "https://explorer.lataris.com",

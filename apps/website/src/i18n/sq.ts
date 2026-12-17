@@ -820,7 +820,7 @@ export const sq: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` me procesorin.** Pyet nyjen me long-polling për punë të re, i jep çdo thread-i extranonce-n e vet dhe makinën e vet virtuale RandomX, dhe rindërton dataset-in kur ndryshon çelësi. `--mode` zgjedh modalitetin e shpejtë ose të lehtë (automatik si parazgjedhje); `--large-pages` përdor faqe të mëdha memorieje kur e lejon sistemi.",
   "mining.software.pool": "**Protokolli i pool-it, versioni 2, dhe pool-i i referencës** `ltr-pool`. Punët e tij mbartin kokën 120-bajtëshe dhe çelësin RandomX, me share-e PPLNS dhe vështirësi për lidhje (`ltr-miner --pool`).",
   "mining.software.api": "**API-ja e minimit të nyjes:** `getblocktemplate` me long-poll, dhe `submitblock`.",
-  "mining.software.desktop": "**Aplikacioni për desktop** minon në Windows, macOS dhe Linux, në rrjetin kryesor dhe në rrjetin provë, në modalitetin e shpejtë në një kompjuter me të paktën 8 GB memorie dhe 3 GB të lira, dhe në modalitetin e lehtë përndryshe. Në Windows përdor minuesin nga [një shkarkim i veçantë](/mining#windows).",
+  "mining.software.desktop": "**Aplikacioni për desktop** minon në Windows, macOS dhe Linux, në rrjetin kryesor dhe në rrjetin provë, në modalitetin e shpejtë në një kompjuter me të paktën 8 GB memorie dhe 3 GB të lira, dhe në modalitetin e lehtë përndryshe. Në Windows përdor minuesin nga [një shkarkim i veçantë](/mining#windows). Pasi ta nisësh, minimi vazhdon edhe pas rinisjes së kompjuterit, derisa ta ndalësh.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<një adresë {hrp}1...>",
@@ -833,7 +833,7 @@ export const sq: Readonly<Record<string, string>> = {
   "mining.windows.p2": "Antivirusi mund ta heqë ose ta bllokojë skedarin prapëseprapë. Para se ta përdorësh, krahaso SHA-256 e zip-it me rreshtin e tij në `SHA256SUMS` të nënshkruar: [faqja e shkarkimit](/download#check) tregon si.",
   "mining.phone.title": "Në telefon",
   "mining.phone.p1": "**Lataris Miner** është një aplikacion Android më vete, i ndarë nga portofoli. Minon vetëm në një adresë pagese që ngjit, pa portofol dhe pa çelësa në aplikacion. Nuk është në Google Play as në App Store, sepse ato dyqane nuk lejojnë minimin në pajisje. [Faqja e shkarkimit](/download#android) ka skedarët.",
-  "mining.phone.p2": "Një telefon gjen rrallë një bllok kur rrjeti është i madh. Si parazgjedhje, Lataris Miner minon vetëm kur telefoni është duke u karikuar dhe ndalon përkohësisht kur telefoni është i nxehtë ose kursimi i baterisë është aktiv.",
+  "mining.phone.p2": "Një telefon gjen rrallë një bllok kur rrjeti është i madh. Si parazgjedhje, Lataris Miner minon vetëm kur telefoni është duke u karikuar dhe ndalon përkohësisht kur telefoni është i nxehtë ose kursimi i baterisë është aktiv. Pasi ta nisësh, vazhdon në sfond dhe pas rinisjes së telefonit, derisa ta ndalësh.",
 
   "mining.rates.title": "Shpejtësitë e matura të hashit",
   // {machine} is the machine's description, {date} the day of the measurement.

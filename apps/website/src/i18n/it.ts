@@ -820,7 +820,7 @@ export const it: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` sul processore.** Interroga il nodo con long-polling per nuovo lavoro, dà a ogni thread il proprio extranonce e la propria macchina virtuale RandomX, e ricostruisce il dataset quando cambia la chiave. `--mode` sceglie la modalità veloce o light (automatica per impostazione predefinita); `--large-pages` usa pagine di memoria grandi quando il sistema lo consente.",
   "mining.software.pool": "**Il protocollo di pool, versione 2, e il pool di riferimento** `ltr-pool`. I suoi job contengono l’header da 120 byte e la chiave RandomX, con share PPLNS e difficoltà per connessione (`ltr-miner --pool`).",
   "mining.software.api": "**L’API di mining del nodo:** `getblocktemplate` con long-poll, e `submitblock`.",
-  "mining.software.desktop": "**L’app desktop** mina su Windows, macOS e Linux, sulla rete principale e sulla rete di test, in modalità veloce su un computer con almeno 8 GB di memoria e 3 GB liberi, altrimenti in modalità light. Su Windows usa il miner di [un download separato](/mining#windows).",
+  "mining.software.desktop": "**L’app desktop** mina su Windows, macOS e Linux, sulla rete principale e sulla rete di test, in modalità veloce su un computer con almeno 8 GB di memoria e 3 GB liberi, altrimenti in modalità light. Su Windows usa il miner di [un download separato](/mining#windows). Una volta avviato, il mining continua dopo il riavvio del computer, finché non lo fermi.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<un indirizzo {hrp}1...>",
@@ -833,7 +833,7 @@ export const it: Readonly<Record<string, string>> = {
   "mining.windows.p2": "L’antivirus può comunque rimuovere o bloccare il file. Prima di usarlo, confronta lo SHA-256 dello zip con la sua riga nel `SHA256SUMS` firmato: la [pagina di download](/download#check) spiega come.",
   "mining.phone.title": "Su un telefono",
   "mining.phone.p1": "**Lataris Miner** è un’app Android a sé, separata dal portafoglio. Mina in solo verso un indirizzo di pagamento che incolli, senza portafoglio e senza chiavi nell’app. Non è su Google Play né sull’App Store, perché quegli store non consentono il mining sul dispositivo. La [pagina di download](/download#android) contiene i file.",
-  "mining.phone.p2": "Un telefono trova raramente un blocco quando la rete è grande. Per impostazione predefinita, Lataris Miner mina solo mentre il telefono è in carica e si mette in pausa quando il telefono è caldo o il risparmio energetico è attivo.",
+  "mining.phone.p2": "Un telefono trova raramente un blocco quando la rete è grande. Per impostazione predefinita, Lataris Miner mina solo mentre il telefono è in carica e si mette in pausa quando il telefono è caldo o il risparmio energetico è attivo. Una volta avviato, continua in background e dopo il riavvio del telefono, finché non lo fermi.",
 
   "mining.rates.title": "Hash rate misurati",
   // {machine} is the machine's description, {date} the day of the measurement.

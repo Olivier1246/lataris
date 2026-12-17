@@ -466,7 +466,7 @@ Lataris Miner (two processes, one app)
       └─ Rust (src-tauri/src, the same library, Tauri never started here)
            ├─ native.rs      the JNI functions: init over the data folder, the connection's requests (JSON),
            │                 start, stop, pause, state, hash rate
-           ├─ link.rs        the requests (status, want, unwant, stop_core, save, facts)
+           ├─ link.rs        the requests (status, refresh, want, unwant, attend, stop_core, save, facts)
            ├─ controller.rs  what the page sees (Snapshot), the settings, the core's life
            ├─ adapter.rs     the one place that knows ltr-light-miner (its Config, Status and Found)
            └─ settings.rs, device.rs   the saved settings and the limits of this phone
@@ -490,7 +490,7 @@ background may be refused the foreground (below), and closing the app would end 
 **The service.** Mining runs in a foreground service (`foregroundServiceType="specialUse"`: `dataSync` has a six-hour
 limit on Android 15, and an APK that is not in a store needs no store justification), with an ongoing notification that
 shows the state and the hash rate and carries a Stop action, so it goes on with the screen off. A partial wake lock is
-held only while the miner is starting, reading headers or hashing, and the phone does not hold it (10 minutes, renewed
+held only while the miner is starting (bounded, below), reading headers or hashing, and the phone does not hold it (10 minutes, renewed
 every 5 seconds; released at once when the phone holds the miner, when it is stopped, and when the core fails). A core
 that fails for good ends the service too: the page keeps the reason, mining is turned off, and one plain notification
 (not ongoing, so it can be swiped away) says so. The notification goes with the service, and each run of the service has a
@@ -507,12 +507,21 @@ with the state, the hash rate and Stop is there. It goes on:
 | After | How it comes back |
 |---|---|
 | the app is closed from the recent apps list | nothing to do: the miner's process is not the window's |
-| Android ends the miner's process | the service is `START_STICKY`: Android starts it again with a null intent, and it mines again only if the saved settings say mining is on (otherwise it ends at once) |
-| a reboot | `BootReceiver` (`BOOT_COMPLETED`, sent once the phone has been unlocked: the app's files are in credential-encrypted storage) starts the service if mining was on |
+| Android ends the miner's process | the service is `START_STICKY`: Android starts it again with a null intent |
+| a reboot | `BootReceiver` (`BOOT_COMPLETED`, sent once the phone has been unlocked: the app's files are in credential-encrypted storage) starts the service |
 | an update of the app | `BootReceiver` (`MY_PACKAGE_REPLACED`), the same |
-| a refusal by Android, or a Force stop in the phone's settings | the app, when opened, starts the service again if mining is on (a Force stop ends everything, the boot receiver too, until the app is opened) |
+| a refusal by Android, a Force stop in the phone's settings, or an unattended return not allowed (below) | the app, when opened, starts the service again if mining is on (a Force stop ends everything, the boot receiver too, until the app is opened) |
 
-Stop is saved (`mining_on` false), so none of these brings it back, after a reboot neither. The receiver is
+The three unattended returns (a null intent, a boot, an update) happen only if mining is on, **and** the person pressed
+Start or opened the app in this version (`resume_allowed` in the settings, default false: 0.1.1 left `mining_on` true
+when the app was swiped away and promised that nothing starts by itself, so an update over its settings starts nothing
+until the app is opened), **and** notifications can be seen (otherwise nothing of the mining would be visible; the
+page then says that mining does not continue by itself after a restart without notifications). Otherwise the service
+ends at once and the app, when opened, starts it (the opening is the person's own). Stop is saved at once
+(`mining_on` and `resume_allowed` false), so none of these brings it back, after a reboot neither. The notification's
+Stop turns mining off in the miner's process before anything else, whichever service run is mining. The page's Stop
+goes over the private connection, and if that fails, to the service itself (`ACTION_STOP`); the page shows it as done
+only once the miner or the settings file says mining is off, and otherwise says it could not be confirmed. The receiver is
 `exported="false"`: both broadcasts come from the system itself, which may deliver to a component that is not
 exported (AOSP `ActivityManager.checkComponentPermission`, "Root, system server get to do everything"). Starting a
 foreground service from these broadcasts is an exemption from Android 12's rule against starting one from the
@@ -529,8 +538,20 @@ have a switch of their own for background activity or automatic start, which no 
 fails for good still ends the service and turns mining off. A process that ends under the miner (a crash, or Android)
 is the case for coming back, without a tight loop: a run whose process ended within two minutes of its miner's start
 is a quick end; quick ends in a row wait 0, 15, 60 and 300 s before the miner starts again (on top of Android's own
-restart delay), and the fifth gives up: mining off, a notification that says so. A run that lasted longer ends the
-streak, and the person's Start begins afresh.
+restart delay; the wake lock is held during the pause while the phone lets the miner go, so deep sleep does not stretch
+it), and the fifth gives up: mining off, and the page (also with notifications off) and a notification say why. Only
+crashes of ours count: from Android 11 the service asks Android why the last process ended
+(`ActivityManager.getHistoricalProcessExitReasons`), and an end by the system or the person (low memory, a kill, a
+maker's task killer, an update, a changed permission) counts for nothing. A run that lasted longer ends the streak, and
+the person's Start or an opening of the app begins afresh.
+
+**Waiting is waiting** (`MiningRules.CoreGate`, unit-tested). The core runs only while nothing holds the phone. A
+reason to wait pauses it at once (no hashing) and ends it after 30 s of not charging or battery saver, 5 minutes of
+heat, so a waiting miner neither follows the network nor checks headers with RandomX, after a boot neither; the
+notification and the page still say why it waits, and mining stays on. When the reason is gone the core starts again
+once nothing has held the phone for 15 s (a loose charger only pauses and resumes it); the first look of a run starts
+it at once. While the core keeps "starting" (no network, or no node answers) the wake lock is held 3 minutes, then one
+minute every 15, and the core goes on trying meanwhile.
 
 **A wrong clock.** The core compares the phone's clock with the peers' median and, from 100 minutes of difference, hashes
 nothing (blocks it found would be refused as too far in the future, or the chain's newest headers refused as too far
@@ -588,7 +609,12 @@ node's accepted blocks must go on with no window; the miner's process killed by 
 start it again as a foreground service that mines; the app updated in place (`install -r`, `MY_PACKAGE_REPLACED`) and
 the emulator rebooted (`BOOT_COMPLETED`), and it must mine again without being opened; the app opened again, and the page
 must show the running miner, with one miner process and one service; the miner's process killed with the window open,
-and it must come back with the page following; Stop, a reboot, and it must stay off. Each run mines two minutes before
+and it must come back with the page following; Stop, a reboot, and it must stay off; 0.1.1's settings file (`mining_on`
+true, without `resume_allowed`) and an update over it, and nothing may start until the app is opened; off the charger
+(the emulator's own battery, `adb emu power`) and a reboot, and the service must wait with no core (no core start in
+the log, under 3 s of CPU in a minute), then mine once the charger is connected; the notification's own Stop (tapped in
+the shade); notifications taken back and a reboot, and nothing may mine until the app is opened, whose page must say
+why. Each run mines two minutes before
 the test ends it, so no quick end is counted. This image restarts its whole framework when an activity's task is
 removed: if the swipe does that, the test reports "not checked" for the miner outliving the swipe itself (every app's
 process ends with such a restart) and requires it to come back by itself. It runs in `rehearsal.yml` (where the earlier

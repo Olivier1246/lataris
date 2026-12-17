@@ -26,6 +26,8 @@ export const es = {
   "state.needs_address": "Ingresa tu dirección de cobro en Configuración para iniciar la minería.",
   "state.open_settings": "Abrir Configuración",
   "state.notifications_off": "Las notificaciones están desactivadas para esta app. La minería continúa, pero el botón Detener de la notificación queda oculto. Puedes activar las notificaciones en la configuración del teléfono.",
+  "state.notifications_resume": "Sin notificaciones, la minería no continúa sola después de reiniciar el teléfono, después de una actualización o cuando Android la detiene: abre la app para continuar.",
+  "state.gave_up": "La minería se desactivó porque el minero terminó de forma inesperada varias veces seguidas. Pulsa Iniciar la minería para volver a intentarlo.",
   "state.sync_progress": "Encabezados leídos",
 
   "figures.title": "Tu minería",
@@ -96,6 +98,7 @@ export const es = {
   "problem.address_wrong_network": "Esta dirección pertenece a la otra red. En esta red, las direcciones empiezan con {prefix}.",
   "problem.core": "El minero no pudo iniciarse.",
   "problem.service": "El teléfono no inició el servicio de minería.",
+  "problem.stop_unconfirmed": "La app no pudo confirmar que la minería se detuvo. Pulsa Detener en la notificación, o vuelve a abrir la app y pulsa Detener la minería.",
   "problem.details": "Detalles: {details}",
 
   "notification.channel": "Minería",
@@ -108,7 +111,7 @@ export const es = {
   "notification.clock_wrong": "En espera: el reloj del teléfono no es correcto",
   "notification.error": "Detenido: el minero no pudo funcionar",
   "notification.restarting": "Iniciando de nuevo tras una interrupción",
-  "notification.crashed": "Detenido: el minero terminó de forma inesperada varias veces. Abre la app para iniciarlo de nuevo.",
+  "notification.crashed": "Detenido: el minero terminó de forma inesperada varias veces seguidas, así que la minería se desactivó. Abre la app y pulsa Iniciar la minería para volver a minar.",
   "notification.resume_blocked": "La minería está activada, pero Android no la dejó continuar en segundo plano. Abre la app para continuar.",
   "notification.stop": "Detener",
 } as const;

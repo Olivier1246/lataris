@@ -25,6 +25,10 @@ export interface Settings {
   charging_only: boolean;
   fast_mode: boolean;
   mining_on: boolean;
+  /** The miner may come back by itself (after a reboot, an update, Android ending it): the app's own flag. */
+  resume_allowed: boolean;
+  /** Mining was turned off because the miner kept ending unexpectedly; until the next Start. */
+  gave_up: boolean;
 }
 
 export interface Limits {
@@ -59,7 +63,7 @@ export interface Snapshot {
 }
 
 /** What went wrong in a command (`Answer.problem`); the page words each itself. */
-export type Problem = "address_empty" | "address_invalid" | "address_wrong_network" | "core" | "service";
+export type Problem = "address_empty" | "address_invalid" | "address_wrong_network" | "core" | "service" | "stop_unconfirmed";
 
 export interface Answer {
   snapshot: Snapshot;

@@ -26,6 +26,8 @@ export const ko = {
   "state.needs_address": "채굴을 시작하려면 설정에서 수령 주소를 입력하세요.",
   "state.open_settings": "설정 열기",
   "state.notifications_off": "이 앱의 알림이 꺼져 있습니다. 채굴은 계속되지만 알림의 중지 버튼은 표시되지 않습니다. 알림은 휴대폰 설정에서 켤 수 있습니다.",
+  "state.notifications_resume": "알림이 꺼져 있으면 휴대폰을 다시 시작한 뒤, 업데이트한 뒤 또는 Android 시스템이 채굴을 종료했을 때 채굴이 저절로 계속되지 않습니다. 계속하려면 앱을 여세요.",
+  "state.gave_up": "마이너가 예기치 않게 연속으로 여러 번 종료되어 채굴이 꺼졌습니다. 다시 시도하려면 채굴 시작을 누르세요.",
   "state.sync_progress": "읽은 헤더",
 
   "figures.title": "내 채굴",
@@ -86,6 +88,7 @@ export const ko = {
   "problem.address_wrong_network": "이 주소는 다른 네트워크의 주소입니다. 이 네트워크에서는 주소가 {prefix}로 시작합니다.",
   "problem.core": "마이너를 시작할 수 없었습니다.",
   "problem.service": "휴대폰이 채굴 서비스를 시작하지 않았습니다.",
+  "problem.stop_unconfirmed": "앱에서 채굴이 멈췄는지 확인할 수 없었습니다. 알림에서 중지를 누르거나, 앱을 다시 열고 채굴 중지를 누르세요.",
   "problem.details": "세부 정보: {details}",
 
   "notification.channel": "채굴",
@@ -98,7 +101,7 @@ export const ko = {
   "notification.clock_wrong": "대기 중: 휴대폰의 시계가 맞지 않습니다",
   "notification.error": "중지됨: 마이너를 실행할 수 없었습니다",
   "notification.restarting": "중단 후 다시 시작하는 중",
-  "notification.crashed": "중지됨: 마이너가 예기치 않게 여러 번 종료되었습니다. 다시 시작하려면 앱을 여세요.",
+  "notification.crashed": "중지됨: 마이너가 예기치 않게 연속으로 여러 번 종료되어 채굴이 꺼졌습니다. 다시 채굴하려면 앱을 열고 채굴 시작을 누르세요.",
   "notification.resume_blocked": "채굴이 켜져 있지만 Android 시스템이 백그라운드에서 계속하도록 허용하지 않았습니다. 계속하려면 앱을 여세요.",
   "notification.stop": "중지",
 } as const;

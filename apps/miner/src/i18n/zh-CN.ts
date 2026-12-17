@@ -26,6 +26,8 @@ export const zhCN = {
   "state.needs_address": "请先在设置中输入你的收款地址，再开始挖矿。",
   "state.open_settings": "打开设置",
   "state.notifications_off": "此应用的通知已关闭。挖矿会继续，但通知中的“停止”按钮不会显示。你可以在手机的设置中开启通知。",
+  "state.notifications_resume": "没有通知时，手机重启后、应用更新后或 Android 结束挖矿时，挖矿不会自行继续：请打开应用以继续。",
+  "state.gave_up": "由于矿工连续多次意外结束，挖矿已关闭。按“开始挖矿”即可重试。",
   "state.sync_progress": "已读取的区块头",
 
   "figures.title": "你的挖矿",
@@ -86,6 +88,7 @@ export const zhCN = {
   "problem.address_wrong_network": "此地址属于另一个网络。在这个网络上，地址以 {prefix} 开头。",
   "problem.core": "矿工无法启动。",
   "problem.service": "手机没有启动挖矿服务。",
+  "problem.stop_unconfirmed": "应用无法确认挖矿已停止。请按通知中的“停止”，或重新打开应用并按“停止挖矿”。",
   "problem.details": "详情：{details}",
 
   "notification.channel": "挖矿",
@@ -98,7 +101,7 @@ export const zhCN = {
   "notification.clock_wrong": "等待中：手机时钟不正确",
   "notification.error": "已停止：矿工无法运行",
   "notification.restarting": "中断后正在重新启动",
-  "notification.crashed": "已停止：矿工多次意外结束。打开应用即可重新启动。",
+  "notification.crashed": "已停止：矿工连续多次意外结束，因此挖矿已关闭。打开应用并按“开始挖矿”即可重新挖矿。",
   "notification.resume_blocked": "挖矿已开启，但 Android 不允许它在后台继续。打开应用即可继续。",
   "notification.stop": "停止",
 } as const;

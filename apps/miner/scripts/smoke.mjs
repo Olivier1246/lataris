@@ -22,7 +22,10 @@
 //   the app updated in place (install -r): it mines again without being opened -> the emulator rebooted: it mines again
 //   without being opened -> the app opened: the page shows the running miner, one miner process, one service -> the
 //   miner's process killed with the window open: it comes back and the page follows -> Stop, reboot: it stays off ->
-//   uninstall.
+//   0.1.1's settings (mining_on true, no resume_allowed) and an update over them: nothing starts until the app is
+//   opened -> off the charger (the emulator's battery), reboot: the service waits with no core (no core start in the
+//   log, under 3 s of CPU in a minute), then mines once the charger is connected -> the notification's own Stop ->
+//   notifications taken back, then a reboot: no mining until the app is opened, and the page says why -> uninstall.
 //
 // This image restarts its whole framework when an activity's task is removed (see settle): if the swipe does that,
 // every app's process ends with it, and the test says so plainly instead of claiming the miner outlived the swipe; the
@@ -306,6 +309,38 @@ async function killMiner() {
   return pid;
 }
 
+/** The CPU time of process `pid` so far, in clock ticks (user + system, /proc/<pid>/stat; needs root). */
+function cpuTicks(pid) {
+  const st = tryShell(`cat /proc/${pid}/stat`) ?? "";
+  const rest = st.slice(st.lastIndexOf(")") + 2).split(" ");
+  return Number(rest[11]) + Number(rest[12]);
+}
+
+/** The app's own data folder (Context.getDataDir(), Tauri's app_data_dir()). */
+const DATA_DIR = `/data/user/0/${PKG}`;
+
+/** Write `settings.json` into the app's data folder as the app would have (owner, mode, SELinux label); needs root. */
+function writeSettings(json) {
+  const owner = (tryShell(`stat -c %u:%g ${DATA_DIR}`) ?? "").trim();
+  if (!/^\d+:\d+$/.test(owner)) throw new Error(`the app's data folder has no owner: "${owner}"`);
+  const file = `${DATA_DIR}/settings.json`;
+  shell(`echo '${JSON.stringify(json)}' > ${file} && chown ${owner} ${file} && chmod 600 ${file} && restorecon ${file}`);
+  return shell(`cat ${file}`).trim();
+}
+
+/** Tap the action whose text matches `re` in the notification shade (expanded for it); false if it is not there. */
+async function tapNotificationAction(re) {
+  tryShell("cmd statusbar expand-notifications");
+  await sleep(3000);
+  const dump = tryShell("uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; cat /sdcard/ui.xml", 60_000) ?? "";
+  const node = (dump.match(/<node [^>]*>/g) ?? []).find((n) => re.test(n.match(/ text="([^"]*)"/)?.[1] ?? ""));
+  const b = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  if (b) shell(`input tap ${Math.floor((Number(b[1]) + Number(b[3])) / 2)} ${Math.floor((Number(b[2]) + Number(b[4])) / 2)}`);
+  await sleep(2000);
+  tryShell("cmd statusbar collapse");
+  return Boolean(b);
+}
+
 /** The app's task in the recent apps, its id or null. */
 function taskId() {
   const stacks = tryShell("am stack list") ?? "";
@@ -315,8 +350,9 @@ function taskId() {
   return recents.match(new RegExp(`#(\\d+) [^\\n]*A=\\d+:${PKG.replace(/\./g, "\\.")}\\b`))?.[1] ?? null;
 }
 
-/** Reboot the emulator and wait until its framework has booted and settled (the setup of startEmulator persists in /data). */
-async function reboot() {
+/** Reboot the emulator and wait until its framework has booted and settled (the setup of startEmulator persists in /data).
+ * `keepBattery`: leave the battery as the emulator's hardware says (the test set it with `adb emu power`). */
+async function reboot({ keepBattery = false } = {}) {
   log("rebooting the emulator");
   if (ws) ws.onclose = null;
   try {
@@ -330,7 +366,7 @@ async function reboot() {
   await until("the emulator to boot again", booted, { timeout: 420_000, every: 3000 });
   const fw = await settle();
   // Back on the charger at 25 C: a reboot forgets the test's battery values.
-  tryShell("dumpsys battery set ac 1; dumpsys battery set temp 250");
+  if (!keepBattery) tryShell("dumpsys battery set ac 1; dumpsys battery set temp 250");
   log("rebooted, framework", fw);
 }
 
@@ -864,6 +900,113 @@ async function main() {
   check("opened after the reboot, the page shows it off and nothing started", stillOff.phase === "stopped" && stillOff.wanted === false && !serviceRuns(),
     JSON.stringify({ phase: stillOff.phase, wanted: stillOff.wanted }));
   screenshot("08-stopped-after-reboot");
+
+  // ------------------------------------------------------------- the review's additions
+  // An update over the settings of 0.1.1 (one process: swiping the app away stopped mining but left mining_on true,
+  // and its text promised that nothing starts by itself): nothing may start until the app is opened.
+  await killApp();
+  adb("root");
+  execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+  for (const pid of minerPid().split(" ").filter(Boolean)) shell(`kill -9 ${pid}`);
+  await until("no process of the app", () => minerPid() === "" && windowPid() === "", { timeout: 30_000, every: 1000 });
+  const published = { payout_address: address, network: "main", threads: 2, charging_only: true, fast_mode: false, mining_on: true };
+  log("0.1.1's settings written:", writeSettings(published));
+  tryShell("logcat -c");
+  const beforeUpdate = (await blocksPaying(address)).paying.length;
+  adb("install", "-r", APK);
+  await until("the boot receiver to have read 0.1.1's settings", () => /MY_PACKAGE_REPLACED: mining was left on before/.test(minerLog()), { timeout: 120_000, every: 2000 });
+  await sleep(60_000);
+  check("updated over 0.1.1's settings (mining_on true, never allowed): nothing starts by itself",
+    !serviceRuns() && miningNotice() === "" && (await blocksPaying(address)).paying.length === beforeUpdate, minerLog().slice(-300));
+  await startApp();
+  await sleep(4000);
+  await attach();
+  const opened = await untilStatus("the opened app to mine", (s) => s.phase === "mining", 300_000);
+  runSince = Date.now();
+  check("opened, it mines (the person sees it), and may now come back by itself", opened.wanted && opened.settings.resume_allowed === true,
+    JSON.stringify(opened.settings));
+
+  // Off the charger after a reboot: the service waits with no core at all, then mines once the charger is connected.
+  await letItRun();
+  tryShell("dumpsys battery reset");
+  adb("emu", "power", "ac", "off");
+  adb("emu", "power", "status", "discharging");
+  await reboot({ keepBattery: true });
+  if (/AC powered: true/.test(tryShell("dumpsys battery") ?? "")) {
+    notChecked("no core while waiting for the charger after a reboot", "the emulator's battery could not be set off the charger (adb emu power)");
+    tryShell("dumpsys battery set ac 1");
+  } else {
+    await until("the service to start after the reboot (it waits for the charger)", () => serviceRuns() && minerPid() !== "", { timeout: 300_000, every: 2000 });
+    adb("root");
+    execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+    await sleep(20_000);
+    const pid = minerPid();
+    const cpu0 = cpuTicks(pid);
+    await sleep(60_000);
+    const cpu1 = cpuTicks(pid);
+    const tick = Number((tryShell("getconf CLK_TCK") ?? "100").trim()) || 100;
+    const cpuSeconds = (cpu1 - cpu0) / tick;
+    const waitLog = minerLog();
+    check("off the charger after a reboot: no core (no core start in the log, under 3 s of CPU in a minute), and the notification says why",
+      minerPid() === pid && !/the mining core starts/.test(waitLog) && cpuSeconds < 3 && /not charging/i.test(miningNotice()),
+      `cpu ${cpuSeconds.toFixed(2)} s in 60 s, notification ${miningNotice().slice(0, 200).replace(/\s+/g, " ")}`);
+    adb("emu", "power", "ac", "on");
+    adb("emu", "power", "status", "charging");
+    await morePaying(address, "the node to accept a block once the charger is connected");
+    check("on the charger, the core starts and it mines", /the mining core starts/.test(minerLog()));
+    runSince = Date.now();
+    tryShell("dumpsys battery set ac 1; dumpsys battery set temp 250");
+  }
+
+  // The notification's own Stop: mining off at once, kept off.
+  await until("the miner's notification", () => miningNotice() !== "", { timeout: 120_000, every: 2000 });
+  const fwBeforeShade = framework();
+  const tapped = await tapNotificationAction(/^stop$/i);
+  if (framework() !== fwBeforeShade) {
+    notChecked("the notification's own Stop", "this image restarted its framework when the notification shade was drawn");
+    await settle();
+  } else {
+    check("the notification's Stop button is there and was tapped", tapped);
+    await until("the service to end after the notification's Stop", () => !serviceRuns(), { timeout: 60_000, every: 1000 });
+    await startApp();
+    await sleep(4000);
+    await attach();
+    const afterNotice = await untilStatus("the page's state", () => true, 60_000);
+    check("the notification's Stop turned mining off and kept it off", afterNotice.wanted === false && afterNotice.settings.mining_on === false && !serviceRuns(),
+      JSON.stringify({ phase: afterNotice.phase, wanted: afterNotice.wanted }));
+  }
+
+  // Notifications denied, then a reboot: no mining until the app is opened (nothing of it would be visible).
+  if (windowPid() === "") {
+    await startApp();
+    await sleep(4000);
+    await attach();
+  }
+  await waitText(/Start mining/i, 60_000);
+  await click(/Start mining/i);
+  await untilStatus("the app to mine", (s) => s.phase === "mining", 240_000);
+  runSince = Date.now();
+  await letItRun();
+  if (ws) ws.onclose = null;
+  tryShell("logcat -c");
+  // Taking a permission back ends the app's processes; the sticky restart must not mine without notifications.
+  tryShell(`pm revoke ${PKG} android.permission.POST_NOTIFICATIONS`);
+  await sleep(30_000);
+  check("notifications taken back: the miner does not come back by itself", !serviceRuns(), minerLog().slice(-300));
+  await reboot();
+  await until("the boot receiver to have seen notifications off", () => /notifications are off/.test(minerLog()), { timeout: 240_000, every: 3000 });
+  const deniedAt = (await blocksPaying(address)).paying.length;
+  await sleep(60_000);
+  check("notifications off, then a reboot: no service and no block until the app is opened", !serviceRuns() && (await blocksPaying(address)).paying.length === deniedAt);
+  await startApp();
+  await sleep(4000);
+  await attach();
+  const visible = await untilStatus("the opened app to mine", (s) => s.phase === "mining", 300_000);
+  check("opened with notifications off, it mines, and the page says that a restart needs notifications",
+    visible.notifications === false && /does not continue by itself after the phone restarts/.test(await pageText()), `notifications ${visible.notifications}`);
+  await click(/Stop mining/i);
+  await untilStatus("the app to stop", (s) => s.phase === "stopped", 60_000);
+  tryShell(`pm grant ${PKG} android.permission.POST_NOTIFICATIONS`);
 
   // Uninstall.
   await killApp().catch(() => {});

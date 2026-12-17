@@ -1,7 +1,6 @@
 package org.lataris.miner
 
 import android.content.Context
-import android.os.SystemClock
 
 /**
  * The miner in the app's native library (src/native.rs), as the miner's process (`:miner`) calls it: the foreground
@@ -16,11 +15,7 @@ object NativeMiner {
     System.loadLibrary("lataris_miner_lib")
   }
 
-  /** How often at most the phone's facts are read again for the page's status requests. */
-  private const val FACTS_EVERY_MS = 5_000L
-
   @Volatile private var ready = false
-  @Volatile private var factsAt = 0L
 
   /**
    * Create the controller in this process, once, over the app's data folder: `Context.getDataDir()`, the folder Tauri's
@@ -32,14 +27,15 @@ object NativeMiner {
     if (ready) return
     nativeInit(context.applicationContext.dataDir.absolutePath)
     ready = true
-    refreshFacts(context, force = true)
+    refreshFacts(context)
   }
 
-  /** Tell the controller what the phone is now (at most every few seconds unless [force]). */
-  fun refreshFacts(context: Context, force: Boolean = false) {
-    val now = SystemClock.elapsedRealtime()
-    if (!force && now - factsAt < FACTS_EVERY_MS) return
-    factsAt = now
+  /**
+   * Tell the controller what the phone is now. Before every request of the window: whether notifications are allowed
+   * changes when the person answers Android's question at the first Start, or later in the phone's settings, and the
+   * page must say so at its next look (a few cheap reads: no cache).
+   */
+  fun refreshFacts(context: Context) {
     nativeCall("facts", PhoneFacts.read(context.applicationContext).toString())
   }
 
@@ -60,6 +56,15 @@ object NativeMiner {
 
   /** End the miner of [run]. [byUser]: the person's Stop, which also keeps mining off, after a reboot too. */
   @JvmStatic external fun nativeStop(run: Long, byUser: Boolean)
+
+  /** The phone holds the miner of [run] for a while: its core ends, mining stays on and the reason is kept. */
+  @JvmStatic external fun nativeIdle(run: Long)
+
+  /** The miner kept ending unexpectedly: mining off, and the page says why until the next Start. */
+  @JvmStatic external fun nativeGiveUp()
+
+  /** Whether the miner may come back unattended: mining on, and allowed by the person's Start or an opening of the app. */
+  @JvmStatic external fun nativeResumable(): Boolean
 
   /** The phone holds the miner ([MiningRules] reason, 0 none) or lets it go (0). */
   @JvmStatic external fun nativeSetPause(run: Long, reason: Int)

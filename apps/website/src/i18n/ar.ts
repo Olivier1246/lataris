@@ -820,7 +820,7 @@ export const ar: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` على المعالج.** يستعلم من العقدة بالاستطلاع الطويل عن عمل جديد، ويمنح كل خيط extranonce خاصًا به وآلة RandomX افتراضية خاصة به، ويعيد بناء مجموعة البيانات عند تغير المفتاح. يختار `--mode` الوضع السريع أو الخفيف (تلقائيًا افتراضيًا)؛ ويستخدم `--large-pages` صفحات ذاكرة كبيرة حيث يسمح النظام بذلك.",
   "mining.software.pool": "**بروتوكول المجمّع، الإصدار 2، والمجمّع المرجعي** `ltr-pool`. تحمل مهامه ترويسة من 120 بايت ومفتاح RandomX، مع حصص PPLNS وصعوبة لكل اتصال (`ltr-miner --pool`).",
   "mining.software.api": "**واجهة تعدين العقدة:** `getblocktemplate` مع الاستطلاع الطويل، و`submitblock`.",
-  "mining.software.desktop": "**تطبيق سطح المكتب** يعدّن على Windows وmacOS وLinux، على الشبكة الرئيسية والشبكة التجريبية، في الوضع السريع على حاسوب بذاكرة 8 GB أو أكثر و3 GB متاحة، وفي الوضع الخفيف خلاف ذلك. وعلى Windows يستخدم المعدِّن من [تنزيل منفصل](/mining#windows).",
+  "mining.software.desktop": "**تطبيق سطح المكتب** يعدّن على Windows وmacOS وLinux، على الشبكة الرئيسية والشبكة التجريبية، في الوضع السريع على حاسوب بذاكرة 8 GB أو أكثر و3 GB متاحة، وفي الوضع الخفيف خلاف ذلك. وعلى Windows يستخدم المعدِّن من [تنزيل منفصل](/mining#windows). بعد أن تبدأه، يستمر التعدين بعد إعادة تشغيل الحاسوب إلى أن توقفه.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<عنوان {hrp}1...>",
@@ -833,7 +833,7 @@ export const ar: Readonly<Record<string, string>> = {
   "mining.windows.p2": "قد تحذف برامج مكافحة الفيروسات الملف أو تحظره رغم ذلك. قبل استخدامه، قارن SHA-256 للملف المضغوط بسطره في `SHA256SUMS` الموقَّع: توضح [صفحة التنزيل](/download#check) الطريقة.",
   "mining.phone.title": "على الهاتف",
   "mining.phone.p1": "**Lataris Miner** تطبيق Android مستقل بذاته، منفصل عن المحفظة. وهو يعدّن منفردًا إلى عنوان استلام المكافآت الذي تلصقه، دون محفظة ودون مفاتيح في التطبيق. وهو غير موجود في Google Play ولا في App Store، لأن هذين المتجرين لا يسمحان بالتعدين على الجهاز. وتجد الملفات في [صفحة التنزيل](/download#android).",
-  "mining.phone.p2": "نادرًا ما يجد الهاتف كتلة عندما تكون الشبكة كبيرة. وافتراضيًا يعدّن Lataris Miner فقط أثناء شحن الهاتف، ويتوقف مؤقتًا عندما يكون الهاتف ساخنًا أو وضع توفير الطاقة مفعّلًا.",
+  "mining.phone.p2": "نادرًا ما يجد الهاتف كتلة عندما تكون الشبكة كبيرة. وافتراضيًا يعدّن Lataris Miner فقط أثناء شحن الهاتف، ويتوقف مؤقتًا عندما يكون الهاتف ساخنًا أو وضع توفير الطاقة مفعّلًا. بعد أن تبدأه، يستمر في الخلفية وبعد إعادة تشغيل الهاتف إلى أن توقفه.",
 
   "mining.rates.title": "معدلات التجزئة المقيسة",
   // {machine} is the machine's description, {date} the day of the measurement.

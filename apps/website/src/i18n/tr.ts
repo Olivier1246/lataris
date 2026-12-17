@@ -820,7 +820,7 @@ export const tr: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**İşlemcide `ltr-miner`.** Yeni iş için düğüme long-poll yapar, her iş parçacığına kendi extranonce’unu ve kendi RandomX sanal makinesini verir, anahtar değiştiğinde veri kümesini yeniden oluşturur. `--mode` fast veya light modunu seçer (varsayılan olarak otomatik); `--large-pages` sistem izin verdiğinde büyük bellek sayfalarını kullanır.",
   "mining.software.pool": "**Havuz protokolü, sürüm 2, ve başvuru havuzu** `ltr-pool`. İşleri 120 baytlık başlığı ve RandomX anahtarını taşır; PPLNS payları ve bağlantı başına zorluk kullanır (`ltr-miner --pool`).",
   "mining.software.api": "**Düğümün madencilik API’si:** uzun yoklamalı `getblocktemplate` ve `submitblock`.",
-  "mining.software.desktop": "**Masaüstü uygulaması** Windows’ta, macOS’ta ve Linux’ta ana ağda ve test ağında madencilik yapar: en az 8 GB belleği ve 3 GB boş belleği olan bilgisayarlarda hızlı modda, diğer durumlarda hafif modda. Windows’ta [ayrı bir indirmedeki](/mining#windows) madenciyi kullanır.",
+  "mining.software.desktop": "**Masaüstü uygulaması** Windows’ta, macOS’ta ve Linux’ta ana ağda ve test ağında madencilik yapar: en az 8 GB belleği ve 3 GB boş belleği olan bilgisayarlarda hızlı modda, diğer durumlarda hafif modda. Windows’ta [ayrı bir indirmedeki](/mining#windows) madenciyi kullanır. Başlattıktan sonra madencilik, bilgisayar yeniden başladığında da siz durdurana kadar devam eder.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<bir {hrp}1... adresi>",
@@ -833,7 +833,7 @@ export const tr: Readonly<Record<string, string>> = {
   "mining.windows.p2": "Virüsten koruma yazılımı dosyayı yine de silebilir ya da engelleyebilir. Kullanmadan önce zip’in SHA-256 değerini, imzalı `SHA256SUMS` içindeki satırıyla karşılaştırın: [İndirme sayfası](/download#check) nasıl yapılacağını gösterir.",
   "mining.phone.title": "Telefonda",
   "mining.phone.p1": "**Lataris Miner**, cüzdandan ayrı, kendi başına bir Android uygulamasıdır. Yapıştırdığınız bir ödeme adresine tek başına madencilik yapar; uygulamada cüzdan da anahtar da yoktur. Google Play’de ya da App Store’da yoktur, çünkü bu mağazalar cihazda madenciliğe izin vermez. Dosyalar [İndirme sayfasında](/download#android) bulunur.",
-  "mining.phone.p2": "Ağ büyükken bir telefon nadiren blok bulur. Varsayılan olarak Lataris Miner yalnızca telefon şarj olurken madencilik yapar; telefon ısındığında ya da pil tasarrufu açıkken duraklar.",
+  "mining.phone.p2": "Ağ büyükken bir telefon nadiren blok bulur. Varsayılan olarak Lataris Miner yalnızca telefon şarj olurken madencilik yapar; telefon ısındığında ya da pil tasarrufu açıkken duraklar. Başlattıktan sonra arka planda ve telefon yeniden başladıktan sonra da siz durdurana kadar devam eder.",
 
   "mining.rates.title": "Ölçülen hash hızları",
   // {machine} is the machine's description, {date} the day of the measurement.

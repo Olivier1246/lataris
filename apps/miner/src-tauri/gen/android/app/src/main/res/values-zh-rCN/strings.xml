@@ -9,7 +9,7 @@
     <string name="notification_clock_wrong">等待中：手机时钟不正确</string>
     <string name="notification_error">已停止：矿工无法运行</string>
     <string name="notification_restarting">中断后正在重新启动</string>
-    <string name="notification_crashed">已停止：矿工多次意外结束。打开应用即可重新启动。</string>
+    <string name="notification_crashed">已停止：矿工连续多次意外结束，因此挖矿已关闭。打开应用并按“开始挖矿”即可重新挖矿。</string>
     <string name="notification_resume_blocked">挖矿已开启，但 Android 不允许它在后台继续。打开应用即可继续。</string>
     <string name="notification_stop">停止</string>
 </resources>

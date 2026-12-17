@@ -32,6 +32,13 @@ object Notices {
     }
   }
 
+  /** Whether the app's notifications can be seen: allowed (Android 13 and newer ask), and the channel not turned off. */
+  fun visible(context: Context): Boolean {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    if (!manager.areNotificationsEnabled()) return false
+    return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+  }
+
   /** Opens the app's page. */
   fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
     context,

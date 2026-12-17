@@ -26,6 +26,8 @@ export const sq = {
   "state.needs_address": "Shkruani adresën tuaj të pagesës te Cilësimet për të nisur minimin.",
   "state.open_settings": "Hap Cilësimet",
   "state.notifications_off": "Njoftimet janë të çaktivizuara për këtë aplikacion. Minimi vazhdon, por butoni Ndal i njoftimit është i fshehur. Njoftimet mund t’i aktivizoni te cilësimet e telefonit.",
+  "state.notifications_resume": "Pa njoftime, minimi nuk vazhdon vetë pas rinisjes së telefonit, pas një përditësimi ose kur Android e mbyll: hapni aplikacionin për të vazhduar.",
+  "state.gave_up": "Minimi u çaktivizua sepse minatori u mbyll papritur disa herë radhazi. Shtypni Nis minimin për të provuar përsëri.",
   "state.sync_progress": "Titujt e lexuar",
 
   "figures.title": "Minimi juaj",
@@ -91,6 +93,7 @@ export const sq = {
   "problem.address_wrong_network": "Kjo adresë i përket rrjetit tjetër. Në këtë rrjet, adresat nisin me {prefix}.",
   "problem.core": "Minatori nuk mundi të niset.",
   "problem.service": "Telefoni nuk e nisi shërbimin e minimit.",
+  "problem.stop_unconfirmed": "Aplikacioni nuk mundi të konfirmojë që minimi u ndal. Shtypni Ndal në njoftim, ose hapeni përsëri aplikacionin dhe shtypni Ndal minimin.",
   "problem.details": "Hollësi: {details}",
 
   "notification.channel": "Minimi",
@@ -103,7 +106,7 @@ export const sq = {
   "notification.clock_wrong": "Në pritje: ora e telefonit është e gabuar",
   "notification.error": "Ndalur: minatori nuk mundi të funksionojë",
   "notification.restarting": "Po niset përsëri pas një ndërprerjeje",
-  "notification.crashed": "Ndalur: minatori u mbyll papritur disa herë. Hapni aplikacionin për ta nisur përsëri.",
+  "notification.crashed": "Ndalur: minatori u mbyll papritur disa herë radhazi, prandaj minimi u çaktivizua. Hapni aplikacionin dhe shtypni Nis minimin për të minuar përsëri.",
   "notification.resume_blocked": "Minimi është aktiv, por Android nuk e la të vazhdojë në sfond. Hapni aplikacionin për të vazhduar.",
   "notification.stop": "Ndal",
 } as const;

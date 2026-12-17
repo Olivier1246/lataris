@@ -116,11 +116,11 @@ impl Device {
     }
 
     /// Ask for the notification permission (Android 13 and newer, once), then start the foreground service: it starts
-    /// the core and keeps the phone awake while it mines. Without the permission it still runs. `resume`: the app was
-    /// opened with mining left on (the service goes on where it was; a Start of the person begins afresh).
+    /// the core and keeps the phone awake while it mines. Without the permission it still runs. `open`: the app was
+    /// opened with mining left on; otherwise the person pressed Start. Both are the person's own: they begin afresh.
     #[cfg(target_os = "android")]
-    pub async fn start_service(&self, resume: bool) -> Result<(), String> {
-        self.run::<serde_json::Value>("startService", serde_json::json!({ "resume": resume }))
+    pub async fn start_service(&self, open: bool) -> Result<(), String> {
+        self.run::<serde_json::Value>("startService", serde_json::json!({ "resume": open }))
             .await
             .map(|_| ())
     }
@@ -128,8 +128,24 @@ impl Device {
     /// No service in this build.
     #[cfg(not(target_os = "android"))]
     #[allow(clippy::unused_self)]
-    pub fn start_service(&self, resume: bool) -> std::future::Ready<Result<(), String>> {
-        let _ = resume;
+    pub fn start_service(&self, open: bool) -> std::future::Ready<Result<(), String>> {
+        let _ = open;
+        std::future::ready(Ok(()))
+    }
+
+    /// The person's Stop, sent to the service itself (when the private connection failed): the service turns mining
+    /// off in the miner's process and ends.
+    #[cfg(target_os = "android")]
+    pub async fn send_stop(&self) -> Result<(), String> {
+        self.run::<serde_json::Value>("sendStop", serde_json::json!({}))
+            .await
+            .map(|_| ())
+    }
+
+    /// No service in this build.
+    #[cfg(not(target_os = "android"))]
+    #[allow(clippy::unused_self)]
+    pub fn send_stop(&self) -> std::future::Ready<Result<(), String>> {
         std::future::ready(Ok(()))
     }
 

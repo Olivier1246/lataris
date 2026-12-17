@@ -820,7 +820,7 @@ export const ja: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**プロセッサ上の `ltr-miner`。** ロングポーリングでノードに新しい仕事を問い合わせ、各スレッドに専用のエクストラナンスと RandomX 仮想マシンを割り当て、キーが変わるとデータセットを再構築します。`--mode` は高速またはライトを選びます（デフォルトは自動）。システムが対応していれば、`--large-pages` はラージページを使用します。",
   "mining.software.pool": "**バージョン 2 のプールプロトコルとリファレンスプール** `ltr-pool`。ジョブには 120 バイトのヘッダーと RandomX キーが含まれ、PPLNS シェアと接続ごとの難易度を使用します（`ltr-miner --pool`）。",
   "mining.software.api": "**ノードのマイニング API：** ロングポーリング付きの `getblocktemplate` と `submitblock`。",
-  "mining.software.desktop": "**デスクトップアプリ**は Windows、macOS、Linux で、メモリが 8 GB 以上あり、3 GB の空きがあるコンピューターでは高速モードでメインネットとテストネットのコインをマイニングし、それ以外ではライトモードでマイニングします。Windows では、[別のダウンロード](/mining#windows)のマイナーを使います。",
+  "mining.software.desktop": "**デスクトップアプリ**は Windows、macOS、Linux で、メモリが 8 GB 以上あり、3 GB の空きがあるコンピューターでは高速モードでメインネットとテストネットのコインをマイニングし、それ以外ではライトモードでマイニングします。Windows では、[別のダウンロード](/mining#windows)のマイナーを使います。一度開始すると、コンピューターの再起動後も、停止するまでマイニングが続きます。",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<{hrp}1... のアドレス>",
@@ -833,7 +833,7 @@ export const ja: Readonly<Record<string, string>> = {
   "mining.windows.p2": "ウイルス対策ソフトがそれでもファイルを削除またはブロックすることがあります。使う前に、zip の SHA-256 を、署名済みの `SHA256SUMS` にある同じ行と照合してください。方法は[ダウンロードページ](/download#check)に載っています。",
   "mining.phone.title": "スマートフォンの場合",
   "mining.phone.p1": "**Lataris Miner** は、ウォレットとは別の Android 専用アプリです。貼り付けた受け取り用アドレスに向けてソロでマイニングし、アプリにはウォレットも鍵もありません。Google Play や App Store にはありません。これらのストアは、端末上でのマイニングを認めていないためです。ファイルは[ダウンロードページ](/download#android)にあります。",
-  "mining.phone.p2": "ネットワークが大きいと、スマートフォンがブロックを見つけることはまれです。既定では、Lataris Miner は充電中のみマイニングし、スマートフォンが熱くなっているときやバッテリーセーバーがオンのときは一時停止します。",
+  "mining.phone.p2": "ネットワークが大きいと、スマートフォンがブロックを見つけることはまれです。既定では、Lataris Miner は充電中のみマイニングし、スマートフォンが熱くなっているときやバッテリーセーバーがオンのときは一時停止します。一度開始すると、バックグラウンドでも、スマートフォンの再起動後も、停止するまで続きます。",
 
   "mining.rates.title": "実測したハッシュレート",
   // {machine} is the machine's description, {date} the day of the measurement.

@@ -26,6 +26,8 @@ export const it = {
   "state.needs_address": "Inserisci il tuo indirizzo di pagamento nelle Impostazioni per avviare il mining.",
   "state.open_settings": "Apri le Impostazioni",
   "state.notifications_off": "Le notifiche sono disattivate per questa app. Il mining continua, ma il pulsante Ferma nella notifica è nascosto. Puoi attivare le notifiche nelle impostazioni del telefono.",
+  "state.notifications_resume": "Senza notifiche, il mining non riprende da solo dopo un riavvio del telefono, dopo un aggiornamento o quando Android lo chiude: apri l’app per continuare.",
+  "state.gave_up": "Il mining è stato disattivato perché il miner si è chiuso in modo imprevisto più volte di seguito. Premi Avvia il mining per riprovare.",
   "state.sync_progress": "Intestazioni lette",
 
   "figures.title": "Il tuo mining",
@@ -96,6 +98,7 @@ export const it = {
   "problem.address_wrong_network": "Questo indirizzo appartiene all’altra rete. Su questa rete, gli indirizzi iniziano con {prefix}.",
   "problem.core": "Non è stato possibile avviare il miner.",
   "problem.service": "Il telefono non ha avviato il servizio di mining.",
+  "problem.stop_unconfirmed": "L’app non ha potuto confermare che il mining si è fermato. Premi Ferma nella notifica, oppure riapri l’app e premi Ferma il mining.",
   "problem.details": "Dettagli: {details}",
 
   "notification.channel": "Servizio di mining",
@@ -108,7 +111,7 @@ export const it = {
   "notification.clock_wrong": "In attesa: l’orologio del telefono non è corretto",
   "notification.error": "Fermato: il miner non ha potuto funzionare",
   "notification.restarting": "Nuovo avvio dopo un’interruzione",
-  "notification.crashed": "Fermato: il miner si è chiuso in modo imprevisto più volte. Apri l’app per avviarlo di nuovo.",
+  "notification.crashed": "Fermato: il miner si è chiuso in modo imprevisto più volte di seguito, quindi il mining è stato disattivato. Apri l’app e premi Avvia il mining per riprendere.",
   "notification.resume_blocked": "Il mining è attivo, ma Android non gli ha permesso di continuare in background. Apri l’app per continuare.",
   "notification.stop": "Ferma",
 } as const;

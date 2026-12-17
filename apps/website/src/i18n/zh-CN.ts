@@ -820,7 +820,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**处理器上的 `ltr-miner`。** 它通过长轮询向节点请求新任务，为每个线程分配各自的额外随机数和 RandomX 虚拟机，并在密钥变化时重建数据集。`--mode` 选择快速或轻量模式（默认自动选择）；系统允许时，`--large-pages` 使用大内存页。",
   "mining.software.pool": "**第 2 版矿池协议和参考矿池** `ltr-pool`。它的任务包含 120 字节的区块头和 RandomX 密钥，使用 PPLNS 份额和按连接设定的难度（`ltr-miner --pool`）。",
   "mining.software.api": "**节点的挖矿 API：** 带长轮询的 `getblocktemplate`，以及 `submitblock`。",
-  "mining.software.desktop": "**桌面应用**在 Windows、macOS 和 Linux 上，于主网和测试网挖矿：在内存为 8 GB 或以上且有 3 GB 可用内存的计算机上以快速模式，否则以轻量模式。在 Windows 上，它使用[单独下载](/mining#windows)的矿工程序。",
+  "mining.software.desktop": "**桌面应用**在 Windows、macOS 和 Linux 上，于主网和测试网挖矿：在内存为 8 GB 或以上且有 3 GB 可用内存的计算机上以快速模式，否则以轻量模式。在 Windows 上，它使用[单独下载](/mining#windows)的矿工程序。开始之后，计算机重启后挖矿会继续，直到您停止。",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<一个 {hrp}1... 地址>",
@@ -833,7 +833,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "mining.windows.p2": "杀毒软件仍可能删除或拦截该文件。使用之前，请把 zip 的 SHA-256 与已签名的 `SHA256SUMS` 中它那一行核对：[下载页面](/download#check)说明了方法。",
   "mining.phone.title": "在手机上",
   "mining.phone.p1": "**Lataris Miner** 是一个独立的 Android 应用，与钱包分开。它单独挖矿，奖励付到你粘贴的收款地址，应用中没有钱包，也没有密钥。它不在 Google Play 或 App Store 上，因为这些应用商店不允许在设备上挖矿。[下载页面](/download#android)提供这些文件。",
-  "mining.phone.p2": "网络很大时，手机很少能找到区块。默认情况下，Lataris Miner 只在手机充电时挖矿，并在手机温度偏高或省电模式开启时暂停。",
+  "mining.phone.p2": "网络很大时，手机很少能找到区块。默认情况下，Lataris Miner 只在手机充电时挖矿，并在手机温度偏高或省电模式开启时暂停。开始之后，它会在后台继续运行，手机重启后也会继续，直到您停止。",
 
   "mining.rates.title": "实测哈希率",
   // {machine} is the machine's description, {date} the day of the measurement.

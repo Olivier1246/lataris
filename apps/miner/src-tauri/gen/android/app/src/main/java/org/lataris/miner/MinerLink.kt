@@ -12,6 +12,7 @@ import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * The private connection to the miner (src/link.rs): a bound service in the miner's process (`:miner`,
@@ -34,6 +35,9 @@ class MinerLink : Service() {
   private val pool = Executors.newCachedThreadPool()
   private lateinit var messenger: Messenger
 
+  /** Set in onDestroy: a request that arrives after it (a message already queued) is dropped, never a crash. */
+  @Volatile private var destroyed = false
+
   override fun onCreate() {
     super.onCreate()
     NativeMiner.ensure(this)
@@ -42,26 +46,32 @@ class MinerLink : Service() {
 
   private fun handle(msg: Message) {
     // Only this app's own processes (the service is not exported; this says so again).
-    if (msg.what != CALL || msg.sendingUid != Process.myUid()) return
+    if (destroyed || msg.what != CALL || msg.sendingUid != Process.myUid()) return
     val op = msg.data.getString(OP) ?: ""
     val body = msg.data.getString(BODY) ?: ""
     val replyTo = msg.replyTo ?: return
     val id = msg.arg1
-    pool.execute {
-      // The phone's facts can change while the app is open (notifications allowed, background use allowed).
-      NativeMiner.refreshFacts(this, force = op != "status")
-      val answer = NativeMiner.nativeCall(op, body) ?: """{"error":"no answer"}"""
-      try {
-        replyTo.send(Message.obtain(null, REPLY, id, 0).apply { data = Bundle().apply { putString(BODY, answer) } })
-      } catch (e: RemoteException) {
-        Log.i(TAG, "the window went away before its answer: $e")
+    try {
+      pool.execute {
+        // The phone's facts can change while the app is open (notifications allowed, background use allowed).
+        NativeMiner.refreshFacts(this)
+        val answer = NativeMiner.nativeCall(op, body) ?: """{"error":"no answer"}"""
+        try {
+          replyTo.send(Message.obtain(null, REPLY, id, 0).apply { data = Bundle().apply { putString(BODY, answer) } })
+        } catch (e: RemoteException) {
+          Log.i(TAG, "the window went away before its answer: $e")
+        }
       }
+    } catch (e: RejectedExecutionException) {
+      // The link is ending: the window's request is left unanswered (it times out there, and the page reads the file).
+      Log.i(TAG, "a request after the link ended: $e")
     }
   }
 
   override fun onBind(intent: Intent?): IBinder = messenger.binder
 
   override fun onDestroy() {
+    destroyed = true
     pool.shutdown()
     super.onDestroy()
   }

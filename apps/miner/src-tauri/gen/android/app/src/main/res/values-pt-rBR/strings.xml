@@ -9,7 +9,7 @@
     <string name="notification_clock_wrong">Em espera: o relógio do celular está errado</string>
     <string name="notification_error">Parado: o minerador não conseguiu funcionar</string>
     <string name="notification_restarting">Iniciando de novo após uma interrupção</string>
-    <string name="notification_crashed">Parado: o minerador foi encerrado inesperadamente várias vezes. Abra o app para iniciá-lo de novo.</string>
+    <string name="notification_crashed">Parado: o minerador foi encerrado inesperadamente várias vezes seguidas, por isso a mineração foi desativada. Abra o app e toque em Iniciar a mineração para minerar de novo.</string>
     <string name="notification_resume_blocked">A mineração está ativada, mas o Android não a deixou continuar em segundo plano. Abra o app para continuar.</string>
     <string name="notification_stop">Parar</string>
 </resources>

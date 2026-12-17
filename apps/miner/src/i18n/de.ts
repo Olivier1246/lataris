@@ -26,6 +26,8 @@ export const de = {
   "state.needs_address": "Geben Sie in den Einstellungen Ihre Auszahlungsadresse ein, um das Mining zu starten.",
   "state.open_settings": "Einstellungen öffnen",
   "state.notifications_off": "Benachrichtigungen sind für diese App ausgeschaltet. Das Mining läuft weiter, aber die Schaltfläche „Beenden“ in der Benachrichtigung ist verborgen. Sie können Benachrichtigungen in den Einstellungen des Telefons einschalten.",
+  "state.notifications_resume": "Ohne Benachrichtigungen läuft das Mining nach einem Neustart des Telefons, nach einem Update oder wenn Android es beendet nicht von selbst weiter: Öffnen Sie die App, um fortzufahren.",
+  "state.gave_up": "Das Mining wurde ausgeschaltet, weil der Miner mehrmals hintereinander unerwartet beendet wurde. Drücken Sie „Mining starten“, um es erneut zu versuchen.",
   "state.sync_progress": "Gelesene Header",
 
   "figures.title": "Ihr Mining",
@@ -91,6 +93,7 @@ export const de = {
   "problem.address_wrong_network": "Diese Adresse gehört zum anderen Netzwerk. In diesem Netzwerk beginnen Adressen mit {prefix}.",
   "problem.core": "Der Miner konnte nicht gestartet werden.",
   "problem.service": "Das Telefon hat den Mining-Dienst nicht gestartet.",
+  "problem.stop_unconfirmed": "Die App konnte nicht bestätigen, dass das Mining beendet wurde. Drücken Sie „Beenden“ in der Benachrichtigung, oder öffnen Sie die App erneut und drücken Sie „Mining beenden“.",
   "problem.details": "Einzelheiten: {details}",
 
   "notification.channel": "Mining-Dienst",
@@ -103,7 +106,7 @@ export const de = {
   "notification.clock_wrong": "Wartet: Die Uhr des Telefons geht falsch",
   "notification.error": "Beendet: Der Miner konnte nicht laufen",
   "notification.restarting": "Wird nach einer Unterbrechung erneut gestartet",
-  "notification.crashed": "Beendet: Der Miner wurde mehrmals unerwartet beendet. Öffnen Sie die App, um ihn erneut zu starten.",
+  "notification.crashed": "Beendet: Der Miner wurde mehrmals hintereinander unerwartet beendet, deshalb wurde das Mining ausgeschaltet. Öffnen Sie die App und drücken Sie „Mining starten“, um wieder zu minen.",
   "notification.resume_blocked": "Das Mining ist eingeschaltet, aber Android hat es im Hintergrund nicht weiterlaufen lassen. Öffnen Sie die App, um fortzufahren.",
   "notification.stop": "Beenden",
 } as const;

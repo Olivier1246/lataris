@@ -1,5 +1,6 @@
 package org.lataris.miner
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,6 +17,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 
 /**
@@ -24,12 +26,18 @@ import android.util.Log
  * and the hash rate with a Stop action whenever it runs, so mining goes on with the screen off and is never hidden.
  *
  * Once the person has pressed Start, mining goes on until they press Stop ([ResumeRules]): the service is sticky (when
- * Android ends its process, Android starts it again with a null intent, and it mines again only if the saved settings
- * say mining is on), [BootReceiver] starts it after a reboot or an update, and the app starts it when opened with mining
- * on. A Stop (the page's or the notification's) is saved, so nothing brings it back. If Android refuses a restart from
- * the background the foreground state (Android 12 and newer can), nothing crashes: a plain notification opens the app.
- * A process that keeps ending quickly is started again after growing pauses, and given up after
- * [ResumeRules.GIVE_UP_AFTER] quick ends in a row (mining off, a notification that says so).
+ * Android ends its process, Android starts it again with a null intent), [BootReceiver] starts it after a reboot or an
+ * update, and the app starts it when opened with mining on. The unattended returns need mining on, the person's Start
+ * or an opening of the app in this version, and notifications on; otherwise the miner waits for the app to be opened.
+ * A Stop (the page's or the notification's) is saved at once, so nothing brings it back. If Android refuses a restart
+ * from the background the foreground state (Android 12 and newer can), nothing crashes: a plain notification opens the
+ * app. A process that keeps ending quickly by a crash of ours (Android's record of why it ended, from Android 11) is
+ * started again after growing pauses, and given up after [ResumeRules.GIVE_UP_AFTER] quick ends in a row (mining off,
+ * the page and a notification say so).
+ *
+ * The core runs only while nothing holds the phone ([MiningRules.CoreGate]): a reason to wait pauses it at once and
+ * ends it after a while, so a waiting miner neither follows the network nor checks headers with RandomX; it starts
+ * again when the wait is over.
  *
  * Everything that touches the native library runs on this service's own thread: starting the miner takes a while.
  * [MiningRules] says when the phone holds the miner; this class reads the phone (charger, battery temperature, the
@@ -66,6 +74,16 @@ class MiningService : Service() {
   /** Waiting before the miner starts again after quick ends of earlier runs. */
   @Volatile private var waiting = false
 
+  /** A core of this run is up (started, and not ended while the phone holds the miner). */
+  private var coreUp = false
+  private var gate = MiningRules.CoreGate()
+
+  /** Since when the library says "starting" (elapsedRealtime), 0 while it does not. */
+  private var startingSince = 0L
+
+  /** The newest start of this service: a stop names it, so a start that arrived meanwhile is never cut off. */
+  @Volatile private var lastStartId = 0
+
   /** What this run has told the library: nothing yet, so the first check reports even "no reason". */
   private var reason = MiningRules.UNREPORTED
   private var failed = false
@@ -79,6 +97,10 @@ class MiningService : Service() {
   private val tick = object : Runnable {
     override fun run() {
       if (gone || failed) return
+      if (!NativeMiner.nativeWanted()) {
+        endQuietly()
+        return
+      }
       evaluate()
       if (NativeMiner.nativeState() == MiningRules.STATE_FAILED) {
         endWithFailure(getString(R.string.notification_error))
@@ -89,8 +111,11 @@ class MiningService : Service() {
     }
   }
 
-  /** The miner's start after a pause. */
-  private val delayedStart = Runnable { startMiner() }
+  /** The end of a pause after quick ends. */
+  private val delayedStart = Runnable {
+    waiting = false
+    evaluate()
+  }
 
   /** The charger, the battery's temperature and battery saver change: look again at once. */
   private val changes = object : BroadcastReceiver() {
@@ -109,41 +134,62 @@ class MiningService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    lastStartId = startId
     val action = intent?.action
     if (action == ResumeRules.ACTION_STOP) {
-      stopByPerson()
+      stopByPerson(startId)
       return START_NOT_STICKY
     }
     NativeMiner.ensure(this)
-    if (ResumeRules.onStart(action, NativeMiner.nativeWanted()) == ResumeRules.Start.END) {
-      Log.i(TAG, "service start (${action ?: "restart by Android"}): mining is off, the service ends")
+    val wanted = NativeMiner.nativeWanted()
+    val allowed = NativeMiner.nativeResumable()
+    val visible = Notices.visible(this)
+    val how = action ?: "restart by Android"
+    if (ResumeRules.onStart(action, wanted, allowed, visible) == ResumeRules.Start.END) {
+      Log.i(TAG, "service start ($how): ${ResumeRules.unattended(wanted, allowed, visible)}, the service ends")
       // A start through startForegroundService must be answered with startForeground, even one that ends at once.
       if (intent != null) enterForeground(getString(R.string.notification_starting))
-      if (!started) {
+      if (!started || gone) {
         gone = true
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelf(startId)
       }
       return START_NOT_STICKY
     }
     // Within seconds of startForegroundService: the notification first, the miner after.
-    if (!enterForeground(if (started) statusText() else getString(R.string.notification_starting))) {
+    if (!enterForeground(if (started && !gone) statusText() else getString(R.string.notification_starting))) {
       // Android 12 and newer may refuse a start from the background (a restart after the process ended, without an
       // exemption): no crash; mining stays on, and the notification opens the app, which starts it again.
-      Log.w(TAG, "service start (${action ?: "restart by Android"}): Android refused the foreground service")
+      Log.w(TAG, "service start ($how): Android refused the foreground service")
       Notices.resumeBlocked(this)
-      if (!started) {
+      if (!started || gone) {
         gone = true
-        stopSelf()
+        stopSelf(startId)
       }
       return START_NOT_STICKY
     }
-    Log.i(TAG, "service start (${action ?: "restart by Android"}): mining is on, run $run")
+    Log.i(TAG, "service start ($how): mining is on, run $run")
     Notices.clearResumeBlocked(this)
-    if (action == ResumeRules.ACTION_START) byPerson = true
-    handler.post { begin() }
+    if (ResumeRules.attended(action)) byPerson = true
+    if (gone) {
+      // A Stop came first, and this newer start kept the service (stopSelf(startId) leaves it for the newer start):
+      // mining was turned on again, so this run goes on.
+      gone = false
+      failed = false
+      handler.post {
+        if (started) {
+          handler.removeCallbacks(tick)
+          gate = MiningRules.CoreGate()
+          tick.run()
+        } else {
+          begin()
+        }
+      }
+    } else {
+      handler.post { begin() }
+    }
     // Sticky: if Android ends this process, it starts the service again (a null intent), which mines again only if
-    // mining is still on.
+    // the unattended rule allows it.
     return START_STICKY
   }
 
@@ -180,50 +226,80 @@ class MiningService : Service() {
       thermalListener = listener
       power.addThermalStatusListener({ handler.post(it) }, listener)
     }
-    val plan = ResumeRules.plan(record.read(), System.currentTimeMillis(), byPerson)
+    val plan = ResumeRules.plan(record.read(), System.currentTimeMillis(), byPerson, lastEndWasOurCrash())
     record.waiting(owner, plan.streak)
     if (plan.giveUp) {
       Log.w(TAG, "the miner ended quickly ${plan.streak} times in a row: mining is turned off")
-      endWithFailure(getString(R.string.notification_crashed))
+      failed = true
+      NativeMiner.nativeGiveUp()
+      record.ended(owner)
+      releaseWakeLock()
+      if (!gone) showFailure(getString(R.string.notification_crashed))
+      stopForeground(STOP_FOREGROUND_DETACH)
+      stopSelf(lastStartId)
       return
     }
     if (plan.delayMs > 0) {
       Log.w(TAG, "the miner ended quickly ${plan.streak} times in a row: starting again in ${plan.delayMs / 1000} s")
       waiting = true
-      show()
       handler.postDelayed(delayedStart, plan.delayMs)
-      return
-    }
-    startMiner()
-  }
-
-  /** On the service's thread: the phone's word first (a miner that starts on a hot or uncharged phone starts held), then the miner. */
-  private fun startMiner() {
-    waiting = false
-    if (gone || failed) return
-    evaluate()
-    record.began(owner, System.currentTimeMillis())
-    val code = NativeMiner.nativeStart(run)
-    if (code != 0) {
-      endWithFailure(getString(R.string.notification_error))
-      return
     }
     tick.run()
   }
 
   /**
-   * The core failed for good, would not start, or kept ending quickly: the library keeps why for the page, the person's
-   * choice is turned off so nothing retries by itself (after a reboot neither), one notification (not ongoing) says
-   * [why], and the service ends and lets everything go.
+   * Whether the miner's last process ended by a crash of ours, as Android recorded it (Android 11 and newer). Where it
+   * cannot tell (an older Android, no record, no process noted) the timing alone decides.
+   */
+  private fun lastEndWasOurCrash(): Boolean {
+    if (Build.VERSION.SDK_INT < 30) return true
+    val pid = record.pid()
+    if (pid == 0) return true
+    val info = runCatching {
+      getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(packageName, pid, 1).firstOrNull()
+    }.getOrNull()
+    if (info != null) Log.i(TAG, "the miner's last process ($pid) ended: reason ${info.reason}, ${info.description ?: ""}")
+    return ResumeRules.isOurCrash(info?.reason)
+  }
+
+  /** On the service's thread: start the core (the phone lets it go). */
+  private fun startCore() {
+    if (gone || failed) return
+    record.began(owner, System.currentTimeMillis(), android.os.Process.myPid())
+    val code = NativeMiner.nativeStart(run)
+    if (code != 0) {
+      endWithFailure(getString(R.string.notification_error))
+      return
+    }
+    coreUp = true
+  }
+
+  /**
+   * The core failed for good or would not start: the library keeps why for the page, the person's choice is turned off
+   * so nothing retries by itself (after a reboot neither), one notification (not ongoing) says [why], and the service
+   * ends and lets everything go.
    */
   private fun endWithFailure(why: String) {
     failed = true
     NativeMiner.nativeStop(run, true)
+    coreUp = false
     record.ended(owner)
     releaseWakeLock()
     if (!gone) showFailure(why)
     stopForeground(STOP_FOREGROUND_DETACH)
-    stopSelf()
+    stopSelf(lastStartId)
+  }
+
+  /** Mining was turned off elsewhere (the page's Stop reached the miner first): the service ends quietly. */
+  private fun endQuietly() {
+    gone = true
+    NativeMiner.nativeStop(run, false)
+    coreUp = false
+    record.ended(owner)
+    releaseWakeLock()
+    getSystemService(NotificationManager::class.java).cancel(Notices.MINING_ID)
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf(lastStartId)
   }
 
   /** Read the phone, tell the library when the reason to wait changes, hold the wake lock while the miner works. */
@@ -239,13 +315,29 @@ class MiningService : Service() {
       batterySaver = power.isPowerSaveMode,
       heldForHeat = reason == MiningRules.HOT,
     )
-    val now = MiningRules.pauseReason(inputs)
-    if (MiningRules.report(reason, now)) {
-      reason = now
-      NativeMiner.nativeSetPause(run, now)
+    val held = MiningRules.pauseReason(inputs)
+    if (MiningRules.report(reason, held)) {
+      reason = held
+      NativeMiner.nativeSetPause(run, held)
     }
-    // No wake lock while waiting after quick ends: nothing works then.
-    if (!waiting && MiningRules.wantsWakeLock(reason, NativeMiner.nativeState())) holdWakeLock() else releaseWakeLock()
+    // The core runs only while nothing holds the phone (not during a pause after quick ends either).
+    val now = SystemClock.elapsedRealtime()
+    if (!waiting) {
+      when (gate.step(now, reason, coreUp)) {
+        MiningRules.CoreAction.START -> startCore()
+        MiningRules.CoreAction.IDLE -> {
+          Log.i(TAG, "the phone holds the miner (reason $reason): its core ends until the wait is over")
+          NativeMiner.nativeIdle(run)
+          coreUp = false
+        }
+        MiningRules.CoreAction.NOTHING -> Unit
+      }
+    }
+    if (gone || failed) return
+    val state = NativeMiner.nativeState()
+    startingSince = if (state == MiningRules.STATE_STARTING) (if (startingSince == 0L) now else startingSince) else 0L
+    val startingFor = if (startingSince == 0L) 0L else now - startingSince
+    if (MiningRules.wakeLock(reason, state, startingFor, waiting)) holdWakeLock() else releaseWakeLock()
   }
 
   private fun holdWakeLock() {
@@ -315,17 +407,24 @@ class MiningService : Service() {
       .build()
   }
 
-  /** The notification's Stop: the miner ends, mining stays off (after a reboot too), and the service goes. */
-  private fun stopByPerson() {
+  /**
+   * The notification's Stop (or the page's, when its connection to the miner failed): mining is turned off at once,
+   * whatever run is mining (the library's Stop wins over the run check), it stays off after a reboot too, the "open the
+   * app" notice goes, and the service ends. [startId]: a start that arrived after this Stop keeps the service.
+   */
+  private fun stopByPerson(startId: Int) {
     gone = true
     NativeMiner.ensure(this)
+    NativeMiner.nativeCall("unwant", "")
+    Notices.clearResumeBlocked(this)
     handler.post {
       NativeMiner.nativeStop(run, true)
+      coreUp = false
       record.ended(owner)
       releaseWakeLock()
     }
     stopForeground(STOP_FOREGROUND_REMOVE)
-    stopSelf()
+    stopSelf(startId)
   }
 
   override fun onDestroy() {
@@ -368,10 +467,13 @@ class RunRecord(context: Context) {
     prefs.edit().putString("owner", owner).putLong("began_at", 0L).putInt("streak", streak).commit()
   }
 
-  /** The run's miner starts at [at]. */
-  fun began(owner: String, at: Long) {
-    if (prefs.getString("owner", "") == owner) prefs.edit().putLong("began_at", at).commit()
+  /** The run's miner starts at [at], in the process [pid] (whose end Android records). */
+  fun began(owner: String, at: Long, pid: Int) {
+    if (prefs.getString("owner", "") == owner) prefs.edit().putLong("began_at", at).putInt("pid", pid).commit()
   }
+
+  /** The process of the last run whose miner started, 0 if none. */
+  fun pid(): Int = prefs.getInt("pid", 0)
 
   /** The run ended cleanly: nothing is left to count. A run that is no longer the newest changes nothing. */
   fun ended(owner: String) {

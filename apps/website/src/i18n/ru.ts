@@ -820,7 +820,7 @@ export const ru: Readonly<Record<string, string>> = {
   "mining.software.cpu": "**`ltr-miner` на процессоре.** Он long-poll-запросом получает у узла новую работу, даёт каждому потоку свой extranonce и свою виртуальную машину RandomX, а при смене ключа пересоздаёт набор данных. `--mode` выбирает fast или light (по умолчанию автоматически); `--large-pages` использует большие страницы памяти, если это позволяет система.",
   "mining.software.pool": "**Протокол пула версии 2 и эталонный пул** `ltr-pool`. Его задания содержат 120-байтовый заголовок и ключ RandomX, шары PPLNS и сложность для каждого соединения (`ltr-miner --pool`).",
   "mining.software.api": "**Майнинговый API узла:** `getblocktemplate` с long-poll и `submitblock`.",
-  "mining.software.desktop": "**Приложение для компьютера** майнит на Windows, macOS и Linux в основной сети и тестовой сети в fast mode на компьютере с 8 GB памяти или больше и 3 GB свободной памяти, а в остальных случаях — в light mode. В Windows оно использует майнер из [отдельной загрузки](/mining#windows).",
+  "mining.software.desktop": "**Приложение для компьютера** майнит на Windows, macOS и Linux в основной сети и тестовой сети в fast mode на компьютере с 8 GB памяти или больше и 3 GB свободной памяти, а в остальных случаях — в light mode. В Windows оно использует майнер из [отдельной загрузки](/mining#windows). После запуска майнинг продолжается и после перезагрузки компьютера, пока вы его не остановите.",
   // In the example commands: the placeholders a reader replaces with an address ({hrp}1... is how a testnet
   // address begins), and the shell comments after the commands.
   "mining.cli.address": "<адрес {hrp}1...>",
@@ -833,7 +833,7 @@ export const ru: Readonly<Record<string, string>> = {
   "mining.windows.p2": "Антивирус всё равно может удалить или заблокировать файл. Перед использованием сверьте SHA-256 архива с его строкой в подписанном `SHA256SUMS`: как это сделать, показано на [странице загрузки](/download#check).",
   "mining.phone.title": "На телефоне",
   "mining.phone.p1": "**Lataris Miner** — отдельное приложение для Android, не связанное с кошельком. Оно майнит в одиночку на адрес для выплат, который вы вставляете, без кошелька и без ключей в приложении. Его нет ни в Google Play, ни в App Store, потому что эти магазины не разрешают майнинг на устройстве. Файлы есть на [странице загрузки](/download#android).",
-  "mining.phone.p2": "Когда сеть велика, телефон находит блок редко. По умолчанию Lataris Miner майнит только пока телефон заряжается и приостанавливается, когда телефон горячий или включён режим энергосбережения.",
+  "mining.phone.p2": "Когда сеть велика, телефон находит блок редко. По умолчанию Lataris Miner майнит только пока телефон заряжается и приостанавливается, когда телефон горячий или включён режим энергосбережения. После запуска он продолжает работать в фоне и после перезагрузки телефона, пока вы его не остановите.",
 
   "mining.rates.title": "Измеренные хешрейты",
   // {machine} is the machine's description, {date} the day of the measurement.

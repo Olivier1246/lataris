@@ -24,7 +24,8 @@ export const REGION_URL = new URL("api/region", MAIN_EXPLORER_URL).href;
 export function addressIn(locale: Locale, base: string, pathname: string, search: string, hash: string): string {
   const b = base.replace(/\/+$/, "");
   const rest = pathname.startsWith(b) ? pathname.slice(b.length) || "/" : pathname;
-  const { path } = splitLocale(rest);
+  // One leading slash only: "//host" and "/\\host" name another site, and /es//host would become one.
+  const path = splitLocale(rest).path.replace(/^[/\\]+/, "/");
   const target = `${b}${localePath(locale, path)}`;
   return `${target === "" ? "/" : target}${search}${hash}`;
 }

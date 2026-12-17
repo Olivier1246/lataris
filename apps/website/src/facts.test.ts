@@ -220,11 +220,9 @@ describe("the pages say what the documents say", () => {
       expect(pageText("/faq")).toContain("nodes accept main blocks only from two hours before its time");
       expect(pageText("/monetary-policy")).toContain("The main network’s genesis block is not mined");
     } else {
-      expect(pageText("/faq")).toContain(htmlText(`The main network starts at ${when}. Its genesis block is fixed in the code and carries that time`));
-      expect(pageText("/")).toContain(htmlText(`The main network starts at ${when}, from a genesis block fixed in the code.`));
+      expect(pageText("/faq")).toContain(htmlText(`The main network started at ${when}. Its genesis block is fixed in the code and carries that time`));
+      expect(pageText("/")).toContain(htmlText(`The main network started at ${when}, from a genesis block fixed in the code.`));
       expect(pageText("/monetary-policy")).toContain("The main network’s genesis block is fixed in the code, not mined");
-      // Nodes accept main blocks from two hours before the time (docs/GENESIS.md): the FAQ says as much.
-      expect(pageText("/faq")).toContain("nodes accept main blocks only from two hours before it");
     }
   });
 

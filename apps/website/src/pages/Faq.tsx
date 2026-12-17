@@ -13,7 +13,7 @@ interface Qa {
 }
 
 /** The questions and their answers, in the reader's language. */
-const qas = (x: I18n): Qa[] => [
+export const qas = (x: I18n): Qa[] => [
   { id: "what", q: x.t("faq.what.q"), a: <p>{x.rich("faq.what.a")}</p> },
   { id: "get", q: x.t("faq.get.q"), a: <p>{x.rich("faq.get.a")}</p> },
   { id: "ltr", q: x.t("faq.ltr.q"), a: <p>{x.rich("faq.ltr.a")}</p> },

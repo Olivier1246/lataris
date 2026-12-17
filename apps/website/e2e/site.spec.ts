@@ -45,12 +45,19 @@ async function fitsWidth(page: Page) {
   expect(spilled).toEqual([]);
 }
 
+/** `title` is the whole document title. A page the build wrote is taken over as it stands: no error in the console. */
 async function shows(page: Page, path: string, h1: string, title: string) {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error" && /React|hydrat/i.test(m.text())) errors.push(m.text());
+  });
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(h1);
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await noBanner(page);
-  await expect(page).toHaveTitle(documentTitle(title));
+  await expect(page).toHaveTitle(title);
+  expect(errors).toEqual([]);
 }
 
 /** No page carries a banner or pre-launch wording (owner, 2026-12-09). */
@@ -65,9 +72,16 @@ for (const r of ROUTES) {
     // The static file for the route exists: a fresh load of the address, not a client-side navigation.
     const res = await page.request.get(r.path);
     expect(res.status()).toBe(200);
-    expect(await res.text()).toContain(`<title>${documentTitle(r.title).replace(/&/g, "&amp;")}</title>`);
+    const html = await res.text();
+    expect(html).toContain(`<title>${r.seoTitle.replace(/&/g, "&amp;")}</title>`);
+    // The page's text is in its file, for readers and crawlers that run no JavaScript.
+    expect(html.match(/<h1[ >]/g)).toHaveLength(1);
+    expect(html).toMatch(/<main[ >]/);
+    // The live site's policy (style-src 'self') refuses style attributes in a file: they are in a stylesheet.
+    expect(html).not.toMatch(/<[a-z][^<>]* style="/);
+    if (html.includes("data-style=")) expect(html).toMatch(/<link rel="stylesheet" href="[^"]*\/pages-[0-9a-f]{8}\.css"/);
 
-    await shows(page, r.path, r.h1, r.title);
+    await shows(page, r.path, r.h1, r.seoTitle);
     await expect(page.getByRole("main")).toBeVisible();
     await expect(page.getByRole("banner")).toBeVisible();
     await expect(page.getByRole("contentinfo")).toBeVisible();
@@ -84,7 +98,8 @@ for (const r of ROUTES) {
 }
 
 test("every internal link leads to a page of the site, and every fragment to an element", async ({ page }) => {
-  const known = new Set(ROUTES.map((r) => r.path));
+  // The sitemap is a file beside the pages.
+  const known = new Set([...ROUTES.map((r) => r.path), "/sitemap.xml"]);
   const targets = new Map<string, string>();
   for (const r of ROUTES) {
     await page.goto(r.path);
@@ -128,7 +143,8 @@ test("the footer: the page groups, then the project's links", async ({ page }) =
   const pages = footer.getByRole("navigation", { name: "Pages" });
   for (const g of ["Learn", "Use", "Build"]) await expect(pages.getByRole("heading", { name: g })).toBeVisible();
   const project = footer.getByRole("navigation", { name: "Project" });
-  await expect(project.getByRole("link")).toHaveText(["GitHub", "Releases", "Documentation", "Community", "Report a vulnerability", "Testnet", "Status", "FAQ"]);
+  await expect(project.getByRole("link")).toHaveText(["GitHub", "Releases", "Documentation", "Community", "Report a vulnerability", "Testnet", "Status", "FAQ", "Sitemap"]);
+  await expect(project.getByRole("link", { name: "Sitemap" })).toHaveAttribute("href", "/sitemap.xml");
   await expect(project.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/lataris-network/lataris");
   await expect(project.getByRole("link", { name: "Releases" })).toHaveAttribute("href", "https://github.com/lataris-network/lataris/releases");
   await expect(project.getByRole("link", { name: "Documentation" })).toHaveAttribute(
@@ -194,7 +210,7 @@ test("client-side navigation moves focus to the new page and updates the title",
   else await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Learn" }).click();
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Monetary policy" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Monetary policy");
-  await expect(page).toHaveTitle(documentTitle("Monetary policy"));
+  await expect(page).toHaveTitle(ROUTES.find((r) => r.path === "/monetary-policy")?.seoTitle ?? "?");
   await expect(page.getByRole("main")).toBeFocused();
   // The menu closed itself (its button is hidden on wide screens, so found by class).
   await expect(page.locator(".menu-button")).toHaveAttribute("aria-expanded", "false");
@@ -235,9 +251,15 @@ test("robots.txt and sitemap.xml list every page; each page names its canonical 
   const robots = await page.request.get("/robots.txt");
   expect(robots.status()).toBe(200);
   expect(await robots.text()).toContain("Sitemap: https://lataris.com/sitemap.xml");
-  const sitemap = await page.request.get("/sitemap.xml");
-  expect(sitemap.status()).toBe(200);
-  const locs = [...(await sitemap.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  // sitemap.xml is the index: the site's pages, and the pages of the apps on its subdomains.
+  const listed = async (path: string) => {
+    const res = await page.request.get(path);
+    expect(res.status(), path).toBe(200);
+    return [...(await res.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  };
+  expect(await listed("/sitemap.xml")).toEqual(["https://lataris.com/sitemap-pages.xml", "https://lataris.com/sitemap-apps.xml"]);
+  expect(await listed("/sitemap-apps.xml")).toContain("https://explorer.lataris.com/");
+  const locs = await listed("/sitemap-pages.xml");
   const address = (path: string) => (path === "/" ? "https://lataris.com/" : `https://lataris.com${path}`);
   // Every page in every language (the English first of each page), the English ones as the site always listed them.
   expect(locs.filter((l) => !/^https:\/\/lataris\.com\/(es|pt-BR|fr|de|zh-CN|ja|it|tr|ko|ru|ar|sq)(\/|$)/.test(l ?? ""))).toEqual(ROUTES.map((r) => address(r.path)));
@@ -398,7 +420,7 @@ test("the home page leads with the main network: its wallet, its explorer, the a
     await expect(close).toContainText("The main network starts at its genesis, published at launch.");
     await expect(close).not.toContainText(starts);
   } else {
-    await expect(close).toContainText(`The main network starts at ${starts}, from a genesis block fixed in the code.`);
+    await expect(close).toContainText(`The main network started at ${starts}, from a genesis block fixed in the code.`);
   }
   await expect(close.getByRole("link", { name: "Download the app" })).toHaveAttribute("href", "/download");
   await expect(close.getByRole("link", { name: "Testnet", exact: true })).toHaveAttribute("href", "/testnet");
@@ -412,11 +434,11 @@ test("the FAQ answers the troubleshooting questions, what the services keep, and
   // The genesis block's time, message and hash are the launch ceremony's: the FAQ has that answer only once it
   // has run (facts.ts MAIN_GENESIS.provisional).
   const genesis = "What is the main network’s genesis block?";
-  await expect(main.locator(".faq-q").getByText("When does the main network start?", { exact: true })).toBeVisible();
+  await expect(main.locator(".faq-q").getByText("When did the main network start?", { exact: true })).toBeVisible();
   await expect(main.locator(".faq-q").getByText(genesis, { exact: true })).toHaveCount(MAIN_GENESIS.provisional ? 0 : 1);
   for (const q of [
     "Where do I get LTR?",
-    "When does the main network start?",
+    "When did the main network start?",
     ...(MAIN_GENESIS.provisional ? [] : [genesis]),
     "What is the difference between the main network and Testnet?",
     "The app shows no peers. What now?",

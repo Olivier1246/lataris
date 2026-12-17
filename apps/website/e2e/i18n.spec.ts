@@ -61,13 +61,13 @@ test.describe("every page in every language", () => {
         await expect(page.locator("html")).toHaveAttribute("dir", LOCALE_INFO[locale].dir);
         await expect(page.getByRole("heading", { level: 1 })).toHaveText(words.h1);
         await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-        await expect(page).toHaveTitle(`${words.title} · Lataris`);
+        await expect(page).toHaveTitle(words.seoTitle);
         const text = await page.locator("body").innerText();
         expect(shownKeys(text), "a catalogue key is shown").toEqual([]);
         expect(text, "a placeholder is shown").not.toMatch(/\{[a-zA-Z]+\}/);
-        // Links stay in the language of the page.
+        // Links stay in the language of the page; the sitemap is one file for all of them.
         const hrefs = await page.$$eval("header a[href], footer a[href], main a[href]", (as) => as.map((a) => (a as HTMLAnchorElement).getAttribute("href") ?? ""));
-        for (const h of hrefs.filter((h) => h.startsWith("/"))) {
+        for (const h of hrefs.filter((h) => h.startsWith("/") && h !== "/sitemap.xml")) {
           if (locale === "en") expect(h, h).not.toMatch(/^\/(es|pt-BR|fr|de|zh-CN|ja|it|tr|ko|ru|ar|sq)(\/|$)/);
           else expect(h, h).toMatch(new RegExp(`^/${locale}(/|#|$)`));
         }
@@ -85,7 +85,7 @@ test.describe("every page in every language", () => {
 
 test("the sitemap lists every page in every language, each with its alternates", async ({ page }, testInfo) => {
   test.skip(matrix(testInfo));
-  const xml = await (await page.request.get("/sitemap.xml")).text();
+  const xml = await (await page.request.get("/sitemap-pages.xml")).text();
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   expect(locs).toHaveLength(ROUTES.length * LOCALES.length);
   for (const l of LOCALES) for (const r of ROUTES) expect(locs).toContain(`https://lataris.com${localePath(l, r.path)}`.replace(/\/$/, r.path === "/" && l === "en" ? "/" : ""));

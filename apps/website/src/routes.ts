@@ -16,8 +16,12 @@ export interface Route {
   title: string;
   /** The link text in the navigation and the footer. */
   label: string;
-  /** One sentence for the meta description. */
+  /** One sentence for the navigation. */
   description: string;
+  /** The document title as search results and browser tabs show it, the site's name included. */
+  seoTitle: string;
+  /** The description search results and link previews show. */
+  seoDescription: string;
   /** Its group in the main navigation; null for the home page and the pages only the footer lists. */
   group: Group | null;
 }
@@ -49,9 +53,16 @@ export function routeSlug(path: string): string {
 }
 
 /** A page's words in a language: `catalogue` is that language's catalogue, English fills any gap. */
-export function routeText(path: string, catalogue: Readonly<Record<string, string>> = en): Pick<Route, "h1" | "title" | "label" | "description"> {
+export function routeText(path: string, catalogue: Readonly<Record<string, string>> = en): Pick<Route, "h1" | "title" | "label" | "description" | "seoTitle" | "seoDescription"> {
   const get = (k: string): string => catalogue[`route.${routeSlug(path)}.${k}`] ?? (en as Readonly<Record<string, string>>)[`route.${routeSlug(path)}.${k}`] ?? "";
-  return { h1: get("h1"), title: get("title"), label: get("label"), description: get("description") };
+  return {
+    h1: get("h1"),
+    title: get("title"),
+    label: get("label"),
+    description: get("description"),
+    seoTitle: get("seo.title"),
+    seoDescription: get("seo.description"),
+  };
 }
 
 /** The pages with their English words (the language the tests and the sources are written in). */

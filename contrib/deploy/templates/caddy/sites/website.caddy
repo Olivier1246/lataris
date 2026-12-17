@@ -19,6 +19,13 @@ ${WEBSITE_HOST} {
 	header @update_notice_json Content-Type "application/json; charset=utf-8"
 	@update_notice_sig path /latest.json.*.sig
 	header @update_notice_sig Content-Type "text/plain; charset=utf-8"
+	# One address for each page: the one its links and its canonical address have, without a closing slash.
+	# Only this site's own names match, so the redirect never leads to another host.
+	@closing_slash path_regexp page ^/([A-Za-z][A-Za-z0-9-]*(?:/[a-z0-9-]+)*)/+$
+	redir @closing_slash /{re.page.1} 308
+	# The sitemaps and llms.txt, for search engines and assistants.
+	@llms path /llms.txt
+	header @llms Content-Type "text/plain; charset=utf-8"
 	root * ${WEBSITE_ROOT}
 	# A page's address has no closing slash (/why, its canonical address) and its file is why/index.html:
 	# serve that file at once, rather than file_server's redirect to /why/.

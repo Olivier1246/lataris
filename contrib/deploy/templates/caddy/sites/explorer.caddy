@@ -7,6 +7,7 @@
 # sender never holds one of the explorer's connections.
 ${EXPLORER_HOST} {
 	import security_headers
+	import seo_app
 	request_body {
 		max_size 16KB
 	}

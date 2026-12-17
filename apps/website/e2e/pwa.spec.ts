@@ -9,7 +9,7 @@ import { type BrowserContext, chromium, expect, type Page, test } from "@playwri
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { documentTitle, route } from "../src/routes";
+import { route } from "../src/routes";
 
 let profile = "";
 let context: BrowserContext;
@@ -79,7 +79,7 @@ test("offline, a page read before opens as itself; any other gets the offline pa
   // Its own HTML, its own title (no page stands in for another).
   await page.goto("/why");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(why.h1);
-  await expect(page).toHaveTitle(documentTitle(why.title));
+  await expect(page).toHaveTitle(why.seoTitle);
 
   await page.goto("/faq");
   // "You are offline" when the browser says so; "The site is not answering" when only the site is gone.

@@ -51,6 +51,13 @@ describe("addresses", () => {
     expect(addressIn("fr", "/", "/ja", "", "")).toBe("/fr");
     expect(addressIn("pt-BR", "/site/", "/site/de/faq", "", "")).toBe("/site/pt-BR/faq");
     expect(addressIn("en", "/site/", "/site/de", "", "")).toBe("/site/");
+    // No address can lead the language menu to another host: "//host" would be one.
+    for (const at of ["/es//evil.example", "/es///evil.example/x", "//evil.example", "/es/\\evil.example", "/es//\\evil.example"]) {
+      for (const to of ["en", "de"] as const) {
+        const url = new URL(addressIn(to, "/", at, "", ""), "https://lataris.com/");
+        expect(url.origin, `${at} in ${to}`).toBe("https://lataris.com");
+      }
+    }
   });
 
   it("lists the same page in every language as its alternates", () => {
@@ -147,7 +154,7 @@ describe("the catalogues", () => {
       .map((s) => s.text)
       .join("\n");
     const prefixes = [...text.matchAll(/`([A-Za-z0-9_.-]+)\$\{/g)].map((m) => m[1] ?? "");
-    const usedByTheBuild = ["card.alt", "shell.noscript1", "shell.noscript2"]; // vite.config.ts writes them into each page
+    const usedByTheBuild = ["card.alt"]; // vite.config.ts writes it into each page
     const unused = Object.keys(ENGLISH).filter((k) => {
       if (usedByTheBuild.includes(k)) return false;
       const base = k.replace(/\.(zero|one|two|few|many|other)$/, "");

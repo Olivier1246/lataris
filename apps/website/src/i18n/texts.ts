@@ -4,6 +4,7 @@
 import { createTranslator, formatCoinsL, formatCountL, formatDate, formatDateL, formatNumber, formatNumberL, type Locale, type Translate } from "@ltr/ui-kit";
 import { en, type SiteKey } from "./en";
 import { dirOf, localePath } from "./paths";
+import { say } from "./said";
 
 export type Catalogue = Readonly<Record<string, string>>;
 
@@ -37,10 +38,11 @@ export function textsFor(locale: Locale, catalogue: Catalogue = en): Texts {
     locale,
     dir: dirOf(locale),
     t,
-    n: (value) => (english ? formatNumber(value) : formatCountL(locale, value)),
-    dec: (value, digits) => formatNumberL(locale, value, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }),
-    coins: (units, minDecimals = 0) => formatCoinsL(locale, units, minDecimals),
-    date: (unixSeconds) => (english ? formatDate(unixSeconds) : formatDateL(locale, unixSeconds)),
+    n: (value) => (english ? formatNumber(value) : say(`n:${value}`, () => formatCountL(locale, value))),
+    dec: (value, digits) =>
+      say(`d:${value}:${digits}`, () => formatNumberL(locale, value, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false })),
+    coins: (units, minDecimals = 0) => say(`c:${units}:${minDecimals}`, () => formatCoinsL(locale, units, minDecimals)),
+    date: (unixSeconds) => (english ? formatDate(unixSeconds) : say(`t:${unixSeconds}`, () => formatDateL(locale, unixSeconds))),
     to: (path) => localePath(locale, path),
   };
   cache.set(locale, { source: catalogue, texts });

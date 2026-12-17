@@ -112,7 +112,7 @@ const BELOW_PLATES = {
 export function HomePage() {
   const x = useI18n();
   const r = x.route("/");
-  usePageTitle(r.title);
+  usePageTitle(r.seoTitle);
   return (
     <article className="home">
       <HomeWall h1={r.h1} />

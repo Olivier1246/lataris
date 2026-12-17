@@ -6,6 +6,7 @@
 # the faucet's.
 ${FAUCET_HOST}${FAUCET_ALIASES} {
 	import security_headers
+	import seo_app
 	request_body {
 		max_size 16KB
 	}

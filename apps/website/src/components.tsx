@@ -9,6 +9,8 @@
 
 import { BoxNumber, Icon, NodeGlyph, Table } from "@ltr/ui-kit";
 import {
+  useContext,
+  createContext,
   Children,
   type CSSProperties,
   Fragment,
@@ -22,22 +24,26 @@ import {
   useState,
 } from "react";
 import { useI18n } from "./i18n/use";
-import { documentTitle } from "./routes";
 import { DESKTOP_MIN } from "./facts";
 import { type Detected, useVisitorOs } from "./os";
 import { downloadUrl, type FileId, MACOS_MINIMUM, type Os, VERSION } from "./release";
 import { type DocKey, docUrl } from "./sources";
 
-/** Sets the document title. */
+/** Sets the document title, whole. */
 export function usePageTitle(title: string) {
   useEffect(() => {
-    document.title = documentTitle(title);
+    document.title = title;
   }, [title]);
 }
 
+/** The sections of the page that is being written into its file, or taken over from it (prerender.tsx,
+ * main.tsx): its contents list is there from the start, and nothing moves when the page comes to life. */
+export const KnownSections = createContext<{ path: string; sections: readonly { id: string; title: string }[] } | null>(null);
+
 /** The sections of the page, as the contents list names them: read from the page once it is drawn. */
 function useSections(article: RefObject<HTMLElement | null>, path: string) {
-  const [sections, setSections] = useState<{ id: string; title: string }[]>([]);
+  const known = useContext(KnownSections);
+  const [sections, setSections] = useState<{ id: string; title: string }[]>(() => (known?.path === path ? [...known.sections] : []));
   useLayoutEffect(() => {
     const el = article.current;
     if (!el) return;
@@ -140,7 +146,7 @@ export function Page({
 }) {
   const x = useI18n();
   const r = x.route(path);
-  usePageTitle(r.title);
+  usePageTitle(r.seoTitle);
   const article = useRef<HTMLElement>(null);
   const sections = useSections(article, path);
   const toc = contents && sections.length >= 3;

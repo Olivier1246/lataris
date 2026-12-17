@@ -8,24 +8,9 @@ import { type Locale, localePath } from "./i18n/paths";
 import { I18nProvider } from "./i18n/use";
 import { Layout } from "./layout";
 import { NotFoundPage } from "./pages/NotFound";
+import { htmlText } from "./text";
 
-/** Elements that break the text, as a reader sees it; the others (links, code, emphasis) run on inline. */
-const BLOCK = /<\/?(p|li|ul|ol|h[1-6]|div|section|article|header|footer|nav|main|table|caption|thead|tbody|tr|th|td|dl|dt|dd|pre|details|summary|br|img|figure|figcaption)\b[^>]*>/gi;
-
-/** HTML to text: tags dropped, entities decoded, whitespace collapsed. */
-export function htmlText(html: string): string {
-  return html
-    .replace(BLOCK, " ")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+export { htmlText };
 
 /** A page rendered in `locale` (English by default): the language's provider around the page, at the
  * address the site serves it from. */

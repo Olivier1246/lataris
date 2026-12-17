@@ -280,6 +280,9 @@ export function Layout({ children }: { children: ReactNode }) {
               <li>
                 <LLink to="/faq">{x.route("/faq").label}</LLink>
               </li>
+              <li>
+                <a href={`${import.meta.env.BASE_URL}sitemap.xml`}>{x.t("footer.sitemap")}</a>
+              </li>
               <li className="footer-language">
                 <SiteLanguageMenu />
               </li>

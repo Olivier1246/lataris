@@ -9,6 +9,7 @@
 # page whether the build it runs is a signed release (provision.sh puts the signatures there).
 ${WALLET_HOST} {
 	import security_headers
+	import seo_app
 	# The snippet's Permissions-Policy only fills a header that is not there yet ("?"); this plain one is
 	# set after it and wins, so this site is the one place that allows the camera.
 	header {

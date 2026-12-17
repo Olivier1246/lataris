@@ -96,4 +96,28 @@ ${CADDY_GLOBAL}
 	}
 }
 
+# What search engines read on every host but the website, which has files of its own: the same sitemap
+# everywhere, the website's (its index lists the pages of every host: apps/website/src/seo.ts), and a
+# robots.txt that names it, which is what lets one sitemap speak for this host too (sitemaps.org, "Cross
+# Submits"). The pages may be read; the JSON routes and search results are not pages.
+(seo_app) {
+	@seo_robots path /robots.txt
+	handle @seo_robots {
+		header Content-Type "text/plain; charset=utf-8"
+		header Cache-Control "public, max-age=3600"
+		respond <<ROBOTS
+			User-agent: *
+			Disallow: /api/
+			Disallow: /search
+			Allow: /
+
+			Sitemap: https://${WEBSITE_HOST}/sitemap.xml
+			ROBOTS 200
+	}
+	@seo_sitemap path /sitemap.xml /sitemap-pages.xml /sitemap-apps.xml
+	handle @seo_sitemap {
+		redir https://${WEBSITE_HOST}{uri} 301
+	}
+}
+
 # The sites of this machine's roles follow (contrib/deploy/templates/caddy/sites/<role>.caddy).

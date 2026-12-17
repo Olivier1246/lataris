@@ -151,7 +151,7 @@ describe("honest words", () => {
   });
 
   it("states the main network's start plainly, on the home page and in the FAQ only", () => {
-    const sentence = "The main network starts at";
+    const sentence = "The main network started at";
     const rendered = allPageTexts();
     expect(rendered.filter((p) => p.text.includes(sentence)).map((p) => p.path).sort()).toEqual(["/", "/faq"]);
   });

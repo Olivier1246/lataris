@@ -26,6 +26,7 @@ import {
   standingText,
   testnetServices,
   explorerOffered,
+  availableText,
   updateLine,
 } from "./model";
 
@@ -152,7 +153,7 @@ function UpdateText({ update }: { update: UpdateView }) {
   const line = updateLine(update);
   switch (line.kind) {
     case "available":
-      return <>{tr("panels.version_available", { version: line.version })}</>;
+      return <>{availableText(line.version, line.corrected)}</>;
     case "no_keys":
       return <>{tr("panels.update_no_keys")}</>;
     case "off":
@@ -226,7 +227,7 @@ export function AboutDialog({ status, open, onClose }: { status: AppStatus; open
 
 // ---- Notices on the dashboard ----
 
-/** "Version X is available", with the fixed download page. */
+/** "Version X is available" (or "A corrected build of your version"), with the fixed download page. */
 export function UpdateBanner({ update }: { update: UpdateView }) {
   const { error, act } = useAct();
   if (!update.available) return null;
@@ -234,7 +235,7 @@ export function UpdateBanner({ update }: { update: UpdateView }) {
     <section className="notice notice-info update-banner" aria-labelledby="update-title">
       <p className="notice-head">
         <Icon name="arrow-right" size={18} />
-        <strong id="update-title">{tr("panels.version_available", { version: update.available })}</strong>
+        <strong id="update-title">{availableText(update.available, update.corrected)}</strong>
       </p>
       <p>{tr("panels.update_detail", { url: "lataris.com/download" })}</p>
       <div className="actions">

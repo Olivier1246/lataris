@@ -359,6 +359,7 @@ export const sq: Readonly<Record<string, string>> = {
   "panels.checking": "Po kontrollohet…",
   "panels.close": "Mbyll",
   "panels.version_available": "Versioni {version} është i disponueshëm",
+  "panels.corrected_build_available": "Është i disponueshëm një ndërtim i korrigjuar i versionit tuaj, {version}",
   "panels.update_detail": "Shkarkojeni nga {url}. Aplikacioni nuk instalon kurrë asgjë vetë.",
   "panels.download": "Hap faqen e shkarkimit",
   "panels.preferences": "Preferencat",

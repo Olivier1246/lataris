@@ -4297,3 +4297,110 @@ fn everyday_send_everything_cancel_search_and_recipients() {
         x.stop();
     }
 }
+
+/// The reason of a refused call.
+fn refused_reason(r: Result<Value, ClientError>) -> String {
+    match r {
+        Err(ClientError::Rpc { message, .. }) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_payment_repeated_under_its_request_id_pays_once() {
+    // covers: finding X-1 (a payout repeated after a timeout paid twice): `send`, `sendmany` and
+    // `sendall` with a request_id pay once, also for two calls at once, after a restart and a
+    // rescan; the same id with other parameters is refused.
+    let tmp = tempfile::tempdir().unwrap();
+    let node = TestNode::start(&tmp.path().join("node"));
+    let mut a = Walletd::start(&node, &tmp.path().join("a"));
+    a.ok("createwallet", &json!({ "password": PW }));
+    let a_addr = a
+        .ok("getnewaddress", &json!([]))
+        .as_str()
+        .unwrap()
+        .to_owned();
+    node.mine(110, &a_addr);
+    a.wait_synced(110);
+    let b = Walletd::start(&node, &tmp.path().join("b"));
+    b.ok("createwallet", &json!({ "password": PW }));
+    let b_addr = b
+        .ok("getnewaddress", &json!([]))
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.ok("unlock", &json!([PW, 600]));
+    let paid_to_b = |a: &Walletd| {
+        a.ok(
+            "listtransactions",
+            &json!({ "count": 1000, "direction": "out" }),
+        )
+        .as_array()
+        .unwrap()
+        .len()
+    };
+
+    // send: the repeat answers the first transaction and sends nothing new.
+    let pay =
+        json!({ "address": b_addr, "amount": "1.5", "fee_rate": 2, "request_id": "payout-1" });
+    let first = a.ok("send", &pay);
+    let txid = first["txid"].as_str().unwrap().to_owned();
+    let again = a.ok("send", &pay);
+    assert_eq!(again["txid"], json!(txid), "{again}");
+    assert_eq!(again["repeated"], json!(true));
+    assert_eq!(paid_to_b(&a), 1);
+    // The same id with another amount is refused, naming the first transaction.
+    let other =
+        json!({ "address": b_addr, "amount": "2", "fee_rate": 2, "request_id": "payout-1" });
+    let e = a.call("send", &other).unwrap_err();
+    assert!(
+        matches!(&e, ClientError::Rpc { code: -8, message } if message.contains(&txid)),
+        "{e:?}"
+    );
+    assert!(
+        refused_reason(a.call(
+            "send",
+            &json!({ "address": b_addr, "amount": "1", "request_id": "no spaces" })
+        ))
+        .contains("request_id")
+    );
+    assert_eq!(paid_to_b(&a), 1);
+
+    // sendmany: two calls at once with one id make one payment.
+    let many = json!({ "outputs": { b_addr.clone(): "0.7" }, "request_id": "batch-7" });
+    let answers: Vec<Value> = std::thread::scope(|s| {
+        let hs: Vec<_> = (0..2)
+            .map(|_| s.spawn(|| a.ok("sendmany", &many)))
+            .collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(answers[0]["txid"], answers[1]["txid"], "{answers:?}");
+    assert_eq!(paid_to_b(&a), 2);
+
+    // After a restart (killed, not stopped) and after a rescan: the same answer, nothing new.
+    a.kill9();
+    a.spawn();
+    a.wait_synced(110);
+    a.ok("unlock", &json!([PW, 600]));
+    assert_eq!(a.ok("send", &pay)["txid"], json!(txid));
+    a.ok("rescan", &json!([]));
+    a.wait_synced(110);
+    assert_eq!(a.ok("send", &pay)["txid"], json!(txid));
+    assert_eq!(a.ok("sendmany", &many)["txid"], answers[0]["txid"]);
+    assert_eq!(paid_to_b(&a), 2);
+
+    // sendall, positionally (request_id at position 9): once.
+    let all = json!([
+        b_addr, 2, null, null, null, null, null, null, null, "sweep-1"
+    ]);
+    let swept = a.ok("sendall", &all);
+    let again = a.ok("sendall", &all);
+    assert_eq!(again["txid"], swept["txid"]);
+    assert_eq!(again["amount"], swept["amount"]);
+    assert_eq!(paid_to_b(&a), 3);
+    node.mine(1, &a_addr);
+    a.wait_synced(111);
+    // Confirmed: still the same answer.
+    assert_eq!(a.ok("sendall", &all)["txid"], swept["txid"]);
+    assert_eq!(paid_to_b(&a), 3);
+}

@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { expectGuarded, guardContext } from "./aria-guard";
-import { ANDROID_RELEASED, ANDROID_SUMS_URL, FILES, downloadUrl, SHA256SUMS_URL, VERSION } from "../src/release";
+import { ANDROID_RELEASED, ANDROID_SUMS_URL, FILES, downloadUrl, MACOS_SUMS_URL, SHA256SUMS_URL, VERSION } from "../src/release";
 import { WEB_WALLET_URL } from "../src/links";
 import { VISITORS, type Visitor, visitAs } from "./visitor";
 
@@ -68,7 +68,7 @@ test("Download: every link is a direct file of the release, SHA256SUMS included"
   await visitAs(page, VISITORS.linux);
   await page.goto("/download");
   const hrefs = await page.getByRole("main").locator("a[href*='/releases/download/']").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
-  expect(new Set(hrefs)).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, ...(ANDROID_RELEASED ? [ANDROID_SUMS_URL] : [])]));
+  expect(new Set(hrefs)).toEqual(new Set([...FILES.map((f) => downloadUrl(f.id)), SHA256SUMS_URL, MACOS_SUMS_URL, ...(ANDROID_RELEASED ? [ANDROID_SUMS_URL] : [])]));
   for (const h of hrefs) {
     expect(h).toMatch(
       new RegExp(`^https://github\\.com/lataris-network/lataris/releases/download/v${VERSION.replaceAll(".", "\\.")}/(Lataris_|lataris-|SHA256SUMS)`),

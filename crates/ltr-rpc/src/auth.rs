@@ -283,7 +283,9 @@ pub struct Auth {
 pub enum Login {
     /// Accepted credentials, and whose they are.
     User(RpcUser),
-    /// Missing or wrong credentials.
+    /// No `Basic` credentials at all: nothing to check, and nothing taken from the limit.
+    Missing,
+    /// Wrong credentials.
     Refused,
     /// Too many failed logins: refused without looking at the credentials; try again after this.
     Wait(std::time::Duration),
@@ -297,6 +299,16 @@ impl std::fmt::Debug for Auth {
             .field("users", &self.users)
             .finish_non_exhaustive()
     }
+}
+
+/// Whether `password` has the form of a generated one: [`RPCAUTH_PASSWORD_LEN`] bytes in lowercase
+/// hex, as [`RpcAuthEntry::generate`], `lataris-cli rpcauth`, `contrib/deploy/rpc-credentials.sh`
+/// and the cookie make. Only the form: a person could choose such a string too.
+pub fn is_generated_password(password: &str) -> bool {
+    password.len() == 2 * RPCAUTH_PASSWORD_LEN
+        && password
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Compare without an early exit, so timing does not reveal how much of a guess was right.
@@ -463,8 +475,13 @@ impl Auth {
             .ok()
             .and_then(|s| s.split_once(':'))
             .unwrap_or_default();
-        // Every user's name is compared, and a password checked, whether the name is known or
-        // not.
+        self.identify_user(name, password)
+    }
+
+    /// The `--rpcauth` user `name`, if `password` is theirs. Every user's name is compared (one
+    /// constant-time comparison per user, with the MACs of the names computed once, at start), and
+    /// one password checked, whether the name is known or not: about four HMACs per request.
+    fn identify_user(&self, name: &str, password: &str) -> Option<RpcUser> {
         let name_mac = self.mac(name.as_bytes());
         let mut found: Option<&RpcAuthEntry> = None;
         for (user, m) in self.users.iter().zip(&self.user_name_macs) {
@@ -480,11 +497,48 @@ impl Auth {
     }
 
     /// Check an `Authorization` header value from the peer `ip` (when the server passes it on),
-    /// within the limit on failed logins ([`crate::login_limit`]): a credential that worked before
-    /// is checked at once; any other takes a token, given back if it works, and with none left the
-    /// request is refused without its credentials being looked at.
+    /// within the limit on failed logins ([`crate::login_limit`]). No `Basic` credentials at all
+    /// is [`Login::Missing`], and takes nothing from the limit.
+    ///
+    /// Two right credentials pass before the limit, so no number of failed logins keeps out the
+    /// services that hold them: the node's random cookie, and an `--rpcauth` password of the form
+    /// `lataris-cli rpcauth` and `contrib/deploy/rpc-credentials.sh` generate
+    /// ([`is_generated_password`]: [`RPCAUTH_PASSWORD_LEN`] random bytes in hex, 256 bits). Nobody
+    /// guesses those. A wrong one of either form passes on to the limit like any other, so a guess
+    /// is never free; and the check before the limit costs one HMAC per `--rpcauth` user and two
+    /// more, done at most once per request the server accepts.
+    ///
+    /// Everything else (`--rpcpassword`, an `--rpcauth` password a person chose) stays limited: a
+    /// credential that worked before is checked at once; any other takes a token, given back if it
+    /// works, and with none left the request is refused without its credentials being looked at.
     pub fn login(&self, header: Option<&str>, ip: Option<std::net::IpAddr>) -> Login {
+        let Some(encoded) = header.and_then(|h| h.strip_prefix("Basic ")) else {
+            return Login::Missing;
+        };
         let mac = self.mac(header.unwrap_or_default().as_bytes());
+        let given = STANDARD.decode(encoded.trim()).unwrap_or_default();
+        if self.cookie_path.is_some() {
+            let given_mac = self.mac(&given);
+            if self
+                .admin_mac
+                .is_some_and(|m| constant_time_eq(&given_mac, &m))
+            {
+                self.logins.succeeded(&mac, &Gate::KnownGood);
+                return Login::User(RpcUser {
+                    name: self.admin_name().to_owned(),
+                    role: Role::Admin,
+                });
+            }
+        }
+        if let Some((name, password)) = std::str::from_utf8(&given)
+            .ok()
+            .and_then(|s| s.split_once(':'))
+            && is_generated_password(password)
+            && let Some(user) = self.identify_user(name, password)
+        {
+            self.logins.succeeded(&mac, &Gate::KnownGood);
+            return Login::User(user);
+        }
         let gate = self.logins.gate(&mac, ip, std::time::Instant::now());
         if let Gate::Wait(wait) = gate {
             return Login::Wait(wait);

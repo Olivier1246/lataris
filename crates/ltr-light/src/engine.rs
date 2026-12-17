@@ -367,6 +367,10 @@ struct Peer {
     filters: bool,
     /// The highest block of the active chain it is known to have.
     best: u32,
+    /// The newest block it has shown, when that was a block of the active chain (`None` after it
+    /// showed another branch, or nothing after our locator). A found block goes only to peers
+    /// whose newest block is the tip ([`Engine::submit_block`]).
+    best_hash: Option<BlockHash>,
     /// Its clock minus ours when its `version` came, in seconds.
     clock: i64,
     /// It has sent all the headers it had at some point (an empty answer, or a batch short of a
@@ -539,6 +543,9 @@ pub struct Engine {
     reorgs: u64,
     /// The last block [`Input::SubmitBlock`] was given, and how many peers it went to.
     submitted: Option<(BlockHash, usize)>,
+    /// That block, while it builds on the tip and no peer has shown the tip yet: it goes to the
+    /// first peer that does, so a found block is not lost.
+    waiting_block: Option<Box<Block>>,
     rotate: usize,
     without_peers_since: Option<u64>,
     now: Clock,
@@ -596,6 +603,7 @@ impl Engine {
             conflict: None,
             reorgs: 0,
             submitted: None,
+            waiting_block: None,
             rotate: 0,
             without_peers_since: None,
             now: Clock::default(),
@@ -796,6 +804,7 @@ impl Engine {
                 version,
                 filters,
                 best: 0,
+                best_hash: None,
                 clock,
                 shown_all: false,
                 branch: Branch::default(),
@@ -949,7 +958,7 @@ impl Engine {
             // Nothing after our locator, which starts below our tip: its chain ends on ours,
             // short of our tip.
             let best = p.version.start_height.min(tip.saturating_sub(1));
-            self.set_best(id, best);
+            self.set_best(id, best, None);
             return;
         }
         let mut branch = std::mem::take(&mut p.branch);
@@ -967,7 +976,7 @@ impl Engine {
         }
         match result {
             Ok(Connected::Extended { to, .. }) => {
-                self.set_best(id, to);
+                self.set_best(id, to, Some(self.chain.tip().hash));
                 if full {
                     self.ask_headers(id, None);
                 }
@@ -975,19 +984,25 @@ impl Engine {
             Ok(Connected::Reorged { fork, to }) => {
                 tracing::info!(fork, tip = to, "the header chain reorganised");
                 self.on_reorg(fork, id);
-                self.set_best(id, to);
+                self.set_best(id, to, Some(self.chain.tip().hash));
                 if full {
                     self.ask_headers(id, None);
                 }
             }
             Ok(Connected::Weaker { more }) => {
+                // Its newest block is on another branch.
+                if let Some(p) = self.peers.get_mut(&id) {
+                    p.best_hash = None;
+                }
                 if more {
                     self.ask_headers(id, branch_tip);
                 }
             }
             Ok(Connected::Known) => {
-                if let Some(h) = hs.last().and_then(|l| self.chain.height_of(&l.hash())) {
-                    self.set_best(id, h);
+                if let Some(last) = hs.last().map(BlockHeader::hash)
+                    && let Some(h) = self.chain.height_of(&last)
+                {
+                    self.set_best(id, h, Some(last));
                 }
                 if full {
                     self.ask_headers(id, None);
@@ -1030,14 +1045,31 @@ impl Engine {
         }
     }
 
-    /// `id` has the active chain's block at `height`. A peer that may now take part in a
-    /// filter-header step ends the wait for one.
-    fn set_best(&mut self, id: PeerId, height: u32) {
-        if let Some(p) = self.peers.get_mut(&id)
-            && height > p.best
-        {
+    /// `id` has the active chain's block at `height`, whose hash `hash` is its newest block
+    /// (`None`: not known to be). A peer that may now take part in a filter-header step ends the
+    /// wait for one; a peer that shows the tip gets a found block waiting for one.
+    fn set_best(&mut self, id: PeerId, height: u32, hash: Option<BlockHash>) {
+        let Some(p) = self.peers.get_mut(&id) else {
+            return;
+        };
+        p.best_hash = hash;
+        if height > p.best {
             p.best = height;
             self.round_wait_until = 0;
+        }
+        let tip = self.chain.tip().hash;
+        if hash == Some(tip)
+            && let Some(block) = self.waiting_block.take_if(|b| b.header.prev_hash == tip)
+        {
+            let block_hash = block.hash();
+            tracing::info!(block = %block_hash, peer = id, "sending a block that waited for a peer on the tip");
+            self.send(id, Message::Block(block));
+            self.ask_headers(id, None);
+            if let Some((h, n)) = &mut self.submitted
+                && *h == block_hash
+            {
+                *n += 1;
+            }
         }
     }
 
@@ -2100,16 +2132,19 @@ impl Engine {
     }
 
     /// [`Input::SubmitBlock`]: `block`, if it builds on the header tip at this moment, to every
-    /// connected peer that has shown that tip, and `getheaders` after it. A peer behind the tip or
-    /// on another branch is not sent it: to such a node it would be a block that adds no work, or
-    /// one without its parent, held against the sender ([P2P-5]).
+    /// connected peer whose newest shown block is that tip (its hash, not only its height), and
+    /// `getheaders` after it. A peer behind the tip or on another branch is not sent it: to such a
+    /// node it would be a block that adds no work, or one without its parent, held against the
+    /// sender ([P2P-5]). With no such peer yet, the block waits for the first one that shows the
+    /// tip, while it still builds on it.
     fn submit_block(&mut self, block: &Block) {
         let hash = block.hash();
         let tip = self.chain.tip();
+        self.waiting_block = None;
         let ids: Vec<PeerId> = if block.header.prev_hash == tip.hash {
             self.peers
                 .iter()
-                .filter(|(_, p)| p.best == tip.height)
+                .filter(|(_, p)| p.best_hash == Some(tip.hash))
                 .map(|(id, _)| *id)
                 .collect()
         } else {
@@ -2117,6 +2152,10 @@ impl Engine {
             Vec::new()
         };
         tracing::info!(block = %hash, peers = ids.len(), "sending a block");
+        if ids.is_empty() && block.header.prev_hash == tip.hash {
+            tracing::info!(block = %hash, "no peer has shown the tip yet: the block waits for one");
+            self.waiting_block = Some(Box::new(block.clone()));
+        }
         for id in &ids {
             self.send(*id, Message::Block(Box::new(block.clone())));
             self.ask_headers(*id, None);

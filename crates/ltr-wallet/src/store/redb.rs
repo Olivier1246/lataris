@@ -42,7 +42,14 @@ impl RedbStore {
     pub(crate) fn create(path: &Path, crypt: Option<(DbHeader, Sealer)>) -> Result<Self> {
         // redb makes the file with the default mode (readable by others under a usual umask):
         // make it first, empty and private, and let redb fill it in.
-        crate::perms::create_private_file(path)?;
+        // A new file: never one that is there already, another wallet's (finding W-2).
+        crate::perms::create_new_private_file(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                WalletError::AlreadyExists(path.display().to_string())
+            } else {
+                e.into()
+            }
+        })?;
         let db = Database::create(path)?;
         let txn = db.begin_write()?;
         {

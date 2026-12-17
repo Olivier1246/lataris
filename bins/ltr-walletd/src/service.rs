@@ -38,10 +38,10 @@ fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub use ltr_wallet_api::UnlockOrigin;
 
-/// The current unlock, as the service tracks it: who made it, and when it ends.
+/// The current unlock, as the service's unlock timer tracks it: when it ends. Who made it the
+/// wallet keeps with its secrets ([`Wallet::unlock_origin`]).
 #[derive(Clone, Debug, Default)]
 struct UnlockState {
-    origin: Option<UnlockOrigin>,
     deadline: Option<Instant>,
 }
 
@@ -78,10 +78,12 @@ pub struct Service {
     resets: AtomicU64,
     /// Wrong wallet passwords in a row, and the wait they impose ([`crate::attempts`]).
     passwords: PasswordGuard,
-    /// The current unlock's origin and deadline; the unlock timer waits on it.
+    /// The current unlock's deadline; the unlock timer waits on it.
     unlock: (Mutex<UnlockState>, Condvar),
     /// Swaps (docs/SWAPS.md), when attached ([`Service::attach_swaps`]).
     swaps: OnceLock<Arc<SwapRuntime>>,
+    /// Held from the check that no wallet is loaded to a new wallet's install (finding W-2).
+    create_lock: Mutex<()>,
     _lock: File,
 }
 
@@ -134,6 +136,7 @@ impl Service {
             passwords: PasswordGuard::default(),
             unlock: (Mutex::new(UnlockState::default()), Condvar::new()),
             swaps: OnceLock::new(),
+            create_lock: Mutex::new(()),
             _lock: lock,
         })
     }
@@ -143,13 +146,10 @@ impl Service {
         &self.passwords
     }
 
-    /// Record an unlock by `origin` ending at `deadline` (`None`: until locked), and wake the
-    /// unlock timer. Called with the wallet's lock held, right after the unlock.
-    pub fn note_unlock(&self, origin: UnlockOrigin, deadline: Option<Instant>) {
-        *guard(&self.unlock.0) = UnlockState {
-            origin: Some(origin),
-            deadline,
-        };
+    /// Record an unlock ending at `deadline` (`None`: until locked), and wake the unlock timer.
+    /// Called with the wallet's lock held, right after the unlock.
+    pub fn note_unlock(&self, deadline: Option<Instant>) {
+        *guard(&self.unlock.0) = UnlockState { deadline };
         self.unlock.1.notify_all();
     }
 
@@ -165,12 +165,12 @@ impl Service {
     }
 
     /// Who made the current unlock, if the wallet is unlocked. A browser session may sign and
-    /// spend only with an unlock it made itself ([`UnlockOrigin::Web`] with its id).
+    /// spend only with an unlock it made itself ([`UnlockOrigin::Web`] with its id); the methods
+    /// that use the keys check it themselves, under the wallet lock of that use.
     pub fn unlock_origin(&self) -> Option<UnlockOrigin> {
         let w = self.wallet()?;
-        let unlocked = !guard(&w).is_locked();
-        let origin = guard(&self.unlock.0).origin.clone();
-        unlocked.then_some(origin).flatten()
+        let mut g = guard(&w);
+        g.unlock_origin().cloned()
     }
 
     /// The unlock timer: locks the wallet, wiping its keys (and with an encrypted database
@@ -255,9 +255,21 @@ impl Service {
     /// Forget the loaded wallet's synced blocks so the chain is scanned again, and start
     /// syncing; with `gap`, first widen the address window to it ([WAL-5],
     /// [`Wallet::rescan_with_gap`]). Returns the window kept. Until that sync ends,
-    /// [`Service::with_synced_wallet`] does not run.
-    pub fn rescan(&self, w: &Mutex<Wallet>, gap: Option<u32>) -> Result<u32, WalletError> {
+    /// [`Service::with_synced_wallet`] does not run. With `own` (a browser session), only while
+    /// the wallet is unlocked by `own`, checked under the same lock as the rescan.
+    pub fn rescan(
+        &self,
+        w: &Mutex<Wallet>,
+        gap: Option<u32>,
+        own: Option<&UnlockOrigin>,
+    ) -> Result<u32, WalletError> {
         let mut g = guard(w);
+        if let Some(o) = own {
+            if g.is_locked() {
+                return Err(WalletError::Locked);
+            }
+            g.refuse_unlocked_elsewhere(o)?;
+        }
         // Counted under the wallet lock, before the rollback: a reader holding the lock sees
         // either neither or both.
         self.resets.fetch_add(1, Ordering::SeqCst);
@@ -476,14 +488,19 @@ impl Host for Service {
     fn unlock_origin(&self) -> Option<UnlockOrigin> {
         self.unlock_origin()
     }
-    fn note_unlock(&self, origin: UnlockOrigin, deadline: Option<Instant>) {
-        self.note_unlock(origin, deadline);
+    fn note_unlock(&self, deadline: Option<Instant>) {
+        self.note_unlock(deadline);
     }
     fn note_lock(&self) {
         self.note_lock();
     }
-    fn rescan(&self, w: &Mutex<Wallet>, gap: Option<u32>) -> Result<u32, WalletError> {
-        self.rescan(w, gap)
+    fn rescan(
+        &self,
+        w: &Mutex<Wallet>,
+        gap: Option<u32>,
+        own: Option<&UnlockOrigin>,
+    ) -> Result<u32, WalletError> {
+        self.rescan(w, gap, own)
     }
     fn webhook_info(&self) -> Option<serde_json::Value> {
         Some(crate::webhook::info(self))
@@ -515,6 +532,9 @@ impl Host for Service {
     fn install(&self, w: Wallet) {
         self.install(w);
     }
+    fn create_lock(&self) -> &Mutex<()> {
+        &self.create_lock
+    }
     fn swaps(&self) -> Option<&SwapRuntime> {
         self.swaps.get().map(|s| &**s)
     }
@@ -527,7 +547,7 @@ pub(crate) mod tests {
     use ltr_wallet::ChainSource;
     use ltr_wallet::Mnemonic;
     use ltr_wallet::file::KdfParams;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::methods;
@@ -654,7 +674,7 @@ pub(crate) mod tests {
         assert_eq!(e.code, methods::WALLET_UNLOCK_NEEDED);
         assert!(e.message.contains("command line"), "{}", e.message);
         for (method, params) in [
-            ("signpslt", json!(["x"])),
+            ("signpslt", json!([own_pslt(&svc)])),
             ("migrate", json!({ "dry_run": false })),
             ("rescan", json!({ "gap": 100 })),
         ] {
@@ -711,6 +731,226 @@ pub(crate) mod tests {
             methods::WALLET_PASSPHRASE_INCORRECT
         );
         assert_eq!(svc.unlock_origin(), Some(UnlockOrigin::Cli));
+    }
+
+    /// A PSLT spending a made-up coin paid to the wallet's next receive address: the wallet
+    /// signs its one input whenever it is unlocked.
+    fn own_pslt(svc: &Service) -> String {
+        use ltr_primitives::{Amount, COIN, OutPoint, TxOut, Txid};
+        let lock = guard(&svc.wallet().unwrap())
+            .new_address(ltr_wallet::KeyChain::Receive)
+            .unwrap()
+            .lock();
+        let spent = vec![TxOut {
+            value: Amount::from_units(COIN),
+            lock: lock.clone(),
+        }];
+        let tx = ltr_consensus::testkit::spend(
+            &[OutPoint::new(Txid::ZERO, 0)],
+            vec![TxOut {
+                value: Amount::from_units(COIN - 100_000),
+                lock,
+            }],
+        );
+        let genesis = ltr_consensus::params(Network::Regtest).genesis_hash;
+        ltr_wallet::Pslt::new(
+            genesis,
+            tx,
+            spent,
+            vec![None],
+            vec![ltr_wallet::OutputRole::Payment],
+        )
+        .unwrap()
+        .to_base64()
+    }
+
+    /// Run `f` with [`methods::BEFORE_METHOD`] set to `hook` on this thread.
+    fn with_hook<T>(hook: impl Fn() + 'static, f: impl FnOnce() -> T) -> T {
+        methods::BEFORE_METHOD.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+        let out = f();
+        methods::BEFORE_METHOD.with(|h| *h.borrow_mut() = None);
+        out
+    }
+
+    /// An unlock made in a test.
+    type Unlock = fn(&Service);
+
+    #[test]
+    fn w1_an_unlock_made_between_a_browsers_check_and_its_signature_is_never_used() {
+        // covers: finding W-1 (the origin was checked under one lock and the keys used under
+        // another): an unlock made in between, by the command line or by another browser
+        // session, must not sign for this browser session.
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service(&tmp.path().join("w"));
+        let pslt = own_pslt(&svc);
+        let address = guard(&svc.wallet().unwrap())
+            .new_address(ltr_wallet::KeyChain::Receive)
+            .unwrap()
+            .to_string();
+        let signs: [(&str, Value); 3] = [
+            ("signpslt", json!([pslt, true])),
+            ("signmessage", json!([address, "hello"])),
+            ("migrate", json!({ "dry_run": false })),
+        ];
+        let unlocks: [(&str, Unlock); 2] = [
+            ("command line", |s| {
+                methods::call(s, "unlock", &json!([PW, 600])).unwrap();
+            }),
+            ("browser session a", |s| {
+                methods::web_unlock(s, "session-a", &json!([PW]), 300).unwrap();
+            }),
+        ];
+        for (by, unlock) in unlocks {
+            for (method, params) in &signs {
+                methods::call(&svc, "lock", &json!([])).unwrap();
+                let s = Arc::clone(&svc);
+                let answer = with_hook(
+                    move || unlock(&s),
+                    || methods::web_call(&svc, "session-b", method, params),
+                );
+                match answer {
+                    Ok(v) => panic!("{method} answered session b with {by}'s unlock: {v}"),
+                    Err(e) => {
+                        assert_eq!(e.code, methods::WALLET_UNLOCK_NEEDED, "{method}: {e:?}");
+                        assert_eq!(e.reason(), Some("unlocked_elsewhere"), "{method}: {e:?}");
+                    }
+                }
+            }
+        }
+        // A browser's rescan: made with its own unlock, run under the command line's.
+        methods::web_unlock(&svc, "session-b", &json!([PW]), 300).unwrap();
+        let s = Arc::clone(&svc);
+        let answer = with_hook(
+            move || {
+                methods::call(&s, "unlock", &json!([PW, 600])).unwrap();
+            },
+            || methods::web_rescan(&svc, "session-b", &json!({ "gap": 100 })),
+        );
+        let e = answer.expect_err("the rescan ran with the command line's unlock");
+        assert_eq!(e.reason(), Some("unlocked_elsewhere"), "{e:?}");
+        // Sequentially nothing changed: session b's own unlock signs.
+        methods::web_unlock(&svc, "session-b", &json!([PW]), 300).unwrap();
+        let v = methods::web_call(&svc, "session-b", "signpslt", &json!([pslt, true])).unwrap();
+        assert_eq!(v["signed"], json!(1));
+    }
+
+    #[test]
+    fn w1_a_swap_restore_never_runs_with_an_unlock_made_after_its_check() {
+        // covers: finding W-1 for the swaps' way to the keys: `restoreswaps` from a browser
+        // session on a locked wallet must not run with an unlock made by the command line
+        // between the check and the use.
+        let tmp = tempfile::tempdir().unwrap();
+        let (svc, counts) = swap_service_over_counting_esplora(&tmp.path().join("w"), false);
+        // The new wallet starts unlocked: locked first, as a browser finds it.
+        methods::call(&svc, "lock", &json!([])).unwrap();
+        let s = Arc::clone(&svc);
+        let answer = with_hook(
+            move || {
+                methods::call(&s, "unlock", &json!([PW, 600])).unwrap();
+            },
+            || methods::web_call(&svc, "session-b", "restoreswaps", &json!([])),
+        );
+        assert_eq!(
+            hits(&counts),
+            0,
+            "the seed-derived scripts left the service"
+        );
+        let e = answer.expect_err("restoreswaps ran with the command line's unlock");
+        assert_eq!(e.reason(), Some("unlocked_elsewhere"), "{e:?}");
+        // The owner's own call still runs.
+        let _ = methods::call(&svc, "restoreswaps", &json!([]));
+        assert!(hits(&counts) > 0);
+    }
+
+    #[test]
+    fn w1_many_browser_requests_never_sign_with_an_unlock_of_someone_else() {
+        // covers: finding W-1 under load: session b never unlocks, and loops signpslt while the
+        // command line and session a unlock and lock; not one answer may be signed.
+        const THREADS: usize = 64;
+        const CYCLES: usize = 60;
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = service(&tmp.path().join("w"));
+        let pslt = own_pslt(&svc);
+        let stop = Arc::new(AtomicBool::new(false));
+        let signed = Arc::new(AtomicU64::new(0));
+        let tries = Arc::new(AtomicU64::new(0));
+        let workers: Vec<_> = (0..THREADS)
+            .map(|_| {
+                let (svc, pslt, stop) = (Arc::clone(&svc), pslt.clone(), Arc::clone(&stop));
+                let (signed, tries) = (Arc::clone(&signed), Arc::clone(&tries));
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::SeqCst) {
+                        tries.fetch_add(1, Ordering::Relaxed);
+                        if let Ok(v) =
+                            methods::web_call(&svc, "session-b", "signpslt", &json!([pslt, true]))
+                            && v["signed"] != json!(0)
+                        {
+                            signed.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for i in 0..CYCLES {
+            if i % 2 == 0 {
+                methods::call(&svc, "unlock", &json!([PW, 600])).unwrap();
+            } else {
+                methods::web_unlock(&svc, "session-a", &json!([PW]), 300).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            methods::call(&svc, "lock", &json!([])).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::SeqCst);
+        for w in workers {
+            w.join().unwrap();
+        }
+        let (signed, tries) = (signed.load(Ordering::SeqCst), tries.load(Ordering::SeqCst));
+        eprintln!("w1 load: {signed} signed answers to session b in {tries} requests");
+        assert_eq!(
+            signed, 0,
+            "session b got {signed} signed answers in {tries} requests"
+        );
+    }
+
+    #[test]
+    fn w2_two_createwallet_calls_at_once_install_one_wallet_whose_words_were_shown() {
+        // covers: finding W-2: two `createwallet` calls at once with different passwords; exactly
+        // one succeeds, and the words it showed are the words its password reveals.
+        let runs = std::env::var("LTR_W2_RUNS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(10usize);
+        let tmp = tempfile::tempdir().unwrap();
+        for run in 0..runs {
+            let svc = service_without_wallet(&tmp.path().join(format!("w{run}")));
+            let barrier = std::sync::Barrier::new(2);
+            let answers: Vec<(String, methods::R)> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..2)
+                    .map(|i| {
+                        let (svc, barrier) = (&svc, &barrier);
+                        s.spawn(move || {
+                            let pw = format!("password number {i}");
+                            barrier.wait();
+                            let r = methods::call(svc, "createwallet", &json!([pw]));
+                            (pw, r)
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let won: Vec<_> = answers.iter().filter(|(_, r)| r.is_ok()).collect();
+            assert_eq!(won.len(), 1, "run {run}: {answers:?}");
+            let (pw, shown) = won[0];
+            let shown = shown.as_ref().unwrap()["mnemonic"].clone();
+            let revealed = methods::call(&svc, "revealmnemonic", &json!([pw]))
+                .unwrap_or_else(|e| panic!("run {run}: the winner's password: {e:?}"));
+            assert_eq!(
+                revealed["mnemonic"], shown,
+                "run {run}: other words than shown"
+            );
+            svc.stop();
+        }
     }
 
     /// The words of the service's wallet ([`service`]) at 0-based `positions`.
@@ -886,6 +1126,167 @@ pub(crate) mod tests {
         }
     }
 
+    /// An in-process node, with a fee estimate a test sets and a broadcast it can cut off.
+    #[derive(Clone)]
+    struct LiveNode {
+        node: Arc<ltr_node::Node>,
+        fee: Arc<AtomicU64>,
+        down: Arc<AtomicBool>,
+    }
+
+    impl ChainSource for LiveNode {
+        fn tip_height(&self) -> Result<u32, String> {
+            Ok(self.node.state().chain.height())
+        }
+        fn block_hash(&self, height: u32) -> Result<Option<ltr_primitives::BlockHash>, String> {
+            Ok(self.node.state().chain.block_hash(height))
+        }
+        fn block(&self, hash: &ltr_primitives::BlockHash) -> Result<ltr_primitives::Block, String> {
+            self.node
+                .state()
+                .chain
+                .read_block(hash)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "missing".into())
+        }
+        fn mempool_txids(&self) -> Result<Vec<ltr_primitives::Txid>, String> {
+            Ok(self
+                .node
+                .state()
+                .mempool
+                .entries()
+                .iter()
+                .map(|e| e.txid)
+                .collect())
+        }
+        fn mempool_tx(
+            &self,
+            txid: &ltr_primitives::Txid,
+        ) -> Result<Option<ltr_primitives::Transaction>, String> {
+            Ok(self.node.state().mempool.get(txid).map(|e| (*e.tx).clone()))
+        }
+    }
+
+    impl NodeApi for LiveNode {
+        fn url(&self) -> &'static str {
+            "in-process"
+        }
+        fn network(&self) -> Result<Network, String> {
+            Ok(Network::Regtest)
+        }
+        fn broadcast(
+            &self,
+            tx: &ltr_primitives::Transaction,
+        ) -> Result<ltr_primitives::Txid, ltr_rpc::client::ClientError> {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(ltr_rpc::client::ClientError::Connection("down".into()));
+            }
+            match self.node.submit_tx(tx.clone()) {
+                Ok(_) => Ok(tx.txid()),
+                // As latarisd answers a transaction it has: with its txid.
+                Err(e) if e.to_string().contains("already in the mempool") => Ok(tx.txid()),
+                Err(e) => Err(ltr_rpc::client::ClientError::Rpc {
+                    code: -26,
+                    message: e.to_string(),
+                }),
+            }
+        }
+        fn mempool_entry(&self, _: &ltr_primitives::Txid) -> Option<(u64, u64, bool)> {
+            None
+        }
+        fn fee_rate(&self, _: u32) -> Option<u64> {
+            Some(self.fee.load(Ordering::SeqCst))
+        }
+        fn best_block_hash(&self) -> Result<ltr_primitives::BlockHash, String> {
+            self.node
+                .state()
+                .chain
+                .block_hash(self.node.state().chain.height())
+                .ok_or_else(|| "no tip".into())
+        }
+        fn header(&self, _: &ltr_primitives::BlockHash) -> Result<crate::node::HeaderInfo, String> {
+            Err("no headers here".into())
+        }
+        fn follow_events(&self, _: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+            Err("no event stream".into())
+        }
+    }
+
+    #[test]
+    fn x1_a_repeat_answers_the_first_payment_whatever_changed_since() {
+        // covers: finding X-1, review: a repeat looked at fees (the dust check) and at the node
+        // before the request id, so a payout repeated after fees rose, or while the node was
+        // unreachable, was refused without its txid, and the caller paid again under a new id.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("w");
+        let node = LiveNode {
+            node: Arc::new(
+                ltr_node::Node::open(ltr_node::NodeConfig::new(
+                    tmp.path().join("node"),
+                    Network::Regtest,
+                ))
+                .unwrap(),
+            ),
+            fee: Arc::new(AtomicU64::new(1)),
+            down: Arc::new(AtomicBool::new(false)),
+        };
+        let config = ServiceConfig {
+            network: Network::Regtest,
+            dir: dir.clone(),
+            options: options(),
+            poll: Duration::from_secs(60),
+        };
+        let svc = Service::open(config, node.clone()).unwrap();
+        svc.install(
+            Wallet::create(
+                &dir,
+                Network::Regtest,
+                PW,
+                &Mnemonic::from_entropy(&[3; 32]),
+                "",
+                0,
+                options(),
+            )
+            .unwrap(),
+        );
+        let mine = guard(&svc.wallet().unwrap())
+            .new_address(ltr_wallet::KeyChain::Receive)
+            .unwrap();
+        node.node.generate(110, &mine.lock(), 10_000_000).unwrap();
+        svc.sync_once().unwrap().unwrap();
+        // Worth spending at 2 units/vB, not at 500.
+        let pay = json!({ "address": mine.to_string(), "amount": "0.0001", "fee_rate": 2,
+                          "request_id": "payout-1" });
+        let first = methods::call(&svc, "send", &pay).unwrap();
+        let txid = first["txid"].clone();
+        // Fees rose, the wallet locked, the node went away: the repeat still answers.
+        node.fee.store(500, Ordering::SeqCst);
+        methods::call(&svc, "lock", &json!([])).unwrap();
+        node.down.store(true, Ordering::SeqCst);
+        let again = methods::call(&svc, "send", &pay)
+            .unwrap_or_else(|e| panic!("the repeat was refused: {e:?}"));
+        assert_eq!(again["txid"], txid, "{again}");
+        assert_eq!(again["repeated"], json!(true));
+        assert_eq!(first["request_id"], json!("payout-1"), "echoed: {first}");
+        assert_eq!(again["request_id"], json!("payout-1"));
+        // A new payment under these conditions is refused, and the refusal names its id.
+        let new = json!({ "address": mine.to_string(), "amount": "0.0001", "fee_rate": 2,
+                          "request_id": "payout-2" });
+        let e = methods::call(&svc, "send", &new).unwrap_err();
+        assert_eq!(
+            e.data.as_ref().unwrap()["request_id"],
+            json!("payout-2"),
+            "{e:?}"
+        );
+        let info = methods::call(&svc, "getwalletinfo", &json!([])).unwrap();
+        assert_eq!(
+            info["request_ids"],
+            json!(true),
+            "the service says it keeps request ids"
+        );
+        svc.stop();
+    }
+
     #[test]
     fn the_service_follows_any_node_api() {
         let tmp = tempfile::tempdir().unwrap();
@@ -992,6 +1393,7 @@ pub(crate) mod tests {
             log: vec![],
             version: 0,
             ltr_fees: ltr_swap::lataris::bump::LtrFees::default(),
+            sweeps: Vec::new(),
         }
     }
 

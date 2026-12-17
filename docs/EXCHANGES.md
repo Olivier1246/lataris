@@ -188,6 +188,32 @@ standard limit, while every input you avoid saves about 1,357 vB of fee.
 - Transactions the wallet builds are version 2, with `lock_time` set to the synced height and inputs and
   outputs in random order.
 
+### Paying once: `request_id`
+Give every payout call (`send`, `sendmany`, `sendall`) a `request_id`: your own id of that withdrawal or batch,
+1 to 64 characters of `A-Z a-z 0-9 . _ : -`, stored in your database before you call. The wallet records it
+with the transaction, in one commit, before broadcasting. A repeat with the same id and parameters returns the
+first `txid` (`repeated: true`, with its `status`) and pays nothing new, also for two calls at once, after a
+restart and after a rescan, and even when fees, the balance or the node changed since; the same id with other
+parameters is refused (-8, `request_id_reused`). Every answer and every error echoes the id. See
+docs/WALLET.md, "Paying once".
+
+**Check the service first.** An older `ltr-walletd` (release 0.1.1 before this change, same version number)
+ignores `request_id` and pays at every repeat. Before the first payout with an id, call `getwalletinfo` and
+stop unless it has `request_ids: true`; the SDKs do this and refuse, sending nothing.
+
+**After a restore from the recovery words** the wallet knows no ids: find each open payout in
+`listtransactions` before repeating it. **A dropped payout** (`status: dropped`) is not paid again under its
+id; spend one of its coins to yourself first (`send` to an own address with that coin in `inputs`) so the old
+transaction can never confirm, then pay under a new id.
+
+**The rule for an ambiguous result** (a timeout, a broken connection, a crash of your payout worker before it
+stored the answer): repeat the call with the **same** `request_id` and the **same** parameters, as often as
+needed, until it answers. Never retry a payout with a new id, and never mark it failed, until a repeat has
+answered: only an answer tells you whether it paid. An error that carries a `txid` means the payment is
+recorded under the id and its broadcast failed; the repeat hands the same transaction to the node again. Give
+your client a timeout longer than the wallet service's 60-second wait for its node (the SDKs wait 90 s for a
+payment), so that a slow node is answered rather than retried.
+
 ## Fee estimation
 - **The node:** `estimatesmartfee <conf_target>` (1 to 1,008 blocks) answers `feerate` in units/vB and
   `source`: `history` when it comes from how fast transactions at each rate confirmed ([POL-12]), `mempool`
@@ -283,7 +309,8 @@ order (`exportmultisigkeys` with `start`, `importmultisigkeys`).
    on `disconnect`.
 5. Every deposit address confirmed before it is handed out: offline on the signer (`check-address --index`), or on a
    second, independent watch-only service (`validateaddress`).
-6. Payouts batched with `sendmany`, one address once per transaction, `max_fee` set for large batches.
+6. Payouts batched with `sendmany`, one address once per transaction, `max_fee` set for large batches; every
+   payout with a `request_id`, repeated with the same id after a timeout.
 7. Most funds in a watch-only or 2-of-3 setup with offline signers (`docs/CUSTODY.md`).
 8. `--txindex` on, no pruning.
 9. Monitoring of `gethealth`, `getwallethealth`, reorganisations; an incident plan

@@ -369,7 +369,10 @@ systemd-sysusers
 
 if [ "$skip_release" != 1 ]; then
   say "release: verifying $release"
-  "$repo/scripts/release.sh" --verify "$release" --signers "$signers" --min-signers "$min_signers"
+  # Never with --legacy: a release is installed only when SHA256SUMS names its macOS and Android lists and
+  # RELEASE.txt (docs/RELEASE.md, "Assembling").
+  "$repo/scripts/release.sh" --verify "$release" --signers "$signers" --min-signers "$min_signers" ||
+    die "$release did not verify (the reason is above), so nothing is installed. If it says that SHA256SUMS does not name a list or that there is no RELEASE.txt, the release was assembled before those were named: assemble it (scripts/release.sh --assemble DIR COMMIT), sign SHA256SUMS again with both keys, and run this again (docs/RELEASE.md, \"Assembling\"). If a signature or a file does not match, download the release again and check where it came from."
   if [ -z "$tarball" ]; then
     arch="$(uname -m)"
     mapfile -t found < <(cd "$release" && ls -1 lataris-*-"$arch"-unknown-linux-gnu.tar.gz 2>/dev/null)

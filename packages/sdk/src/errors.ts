@@ -128,6 +128,14 @@ export class ResponseError extends LtrError {
   override name = "ResponseError";
 }
 
+/**
+ * The wallet service does not keep `requestId` (its `getwalletinfo` has no `request_ids`: an older
+ * release, which would ignore the id and pay at every repeat). Nothing was sent.
+ */
+export class RequestIdUnsupportedError extends LtrError {
+  override name = "RequestIdUnsupportedError";
+}
+
 /** Credentials could not be read (a missing or malformed cookie file). */
 export class CredentialsError extends LtrError {
   override name = "CredentialsError";

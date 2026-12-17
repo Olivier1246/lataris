@@ -303,6 +303,8 @@ fn world() -> World {
     config.data_dir = dir.path().join("maker");
     config.behind_proxy = false;
     config.risk.per_ip_per_min = 1_000;
+    // Every swap of the test comes from this one machine: more than one may be unpaid at once.
+    config.risk.max_reserved_per_client = 10;
     config.risk.btc_fee_reserve = 10_000;
     std::fs::create_dir_all(&config.data_dir).unwrap();
     let maker = Arc::new(
@@ -327,6 +329,7 @@ fn world() -> World {
         config,
         limiter: Mutex::new(RateLimiter::default()),
         clock: Arc::new(SystemClock),
+        clients: Arc::new(ltr_maker::store::MemClients::default()),
     });
     let listener = rt
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))

@@ -352,6 +352,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "panels.checking": "正在检查…",
   "panels.close": "关闭",
   "panels.version_available": "版本 {version} 可用",
+  "panels.corrected_build_available": "您所用版本 {version} 的修正构建可用",
   "panels.update_detail": "请从 {url} 下载。应用绝不会自行安装任何东西。",
   "panels.download": "打开下载页面",
   "panels.preferences": "偏好设置",

@@ -270,9 +270,10 @@ pub fn refuse_browser_post(headers: &HeaderMap) -> Option<Response> {
 
 /// Let `req` through if it carries valid credentials, with the [`crate::auth::RpcUser`] they
 /// name in its extensions; otherwise wait [`AUTH_FAILURE_DELAY`] and answer a plain 401
-/// ([`unauthorized`]). Past the limit on failed logins ([`crate::login_limit`], per peer address
-/// when the server passes it on as `ConnectInfo`) the answer is 429 at once, with `Retry-After`,
-/// and the credentials are not looked at.
+/// ([`unauthorized`]), at once when it carries no `Basic` credentials at all. Past the limit on
+/// failed logins ([`crate::login_limit`], per peer address when the server passes it on as
+/// `ConnectInfo`) the answer is 429 at once, with `Retry-After`, and the credentials are not
+/// looked at.
 pub async fn authorize(auth: &Auth, mut req: Request, next: Next) -> Response {
     let ip = req
         .extensions()
@@ -302,6 +303,10 @@ pub async fn authorize(auth: &Auth, mut req: Request, next: Next) -> Response {
                 format!("too many failed logins: try again in {secs} s\n"),
             )
                 .into_response()
+        }
+        Login::Missing => {
+            tracing::warn!(path = %req.uri().path(), "rejected request without credentials");
+            unauthorized()
         }
         Login::Refused => {
             tracing::warn!(path = %req.uri().path(), "rejected request with bad or missing credentials");

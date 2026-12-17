@@ -1219,3 +1219,184 @@ fn share_address(i: u8) -> String {
     };
     Address::from_lock(&lock, NET).unwrap().to_string()
 }
+
+// Finding Fa-1: a claim refused by a limit used up one of the faucet's used-challenge slots, and
+// only paid claims raised the difficulty, so one fast solver could keep everybody at "busy".
+
+/// A faucet whose visitors name themselves (`X-Forwarded-For` from loopback, as from a proxy).
+fn forwarded_faucet(store: &Arc<Store>, stamps: Stamps, limits: Limits) -> TestFaucet {
+    TestFaucet::start_configured(store, Arc::default(), stamps, limits, |f| {
+        f.client_ip = api::ClientIp {
+            header: Some("x-forwarded-for".into()),
+            trusted: vec![std::net::Ipv4Addr::LOCALHOST.into()],
+        };
+    })
+}
+
+impl TestFaucet {
+    /// Claim for `address` as the visitor `ip`, with a freshly solved stamp.
+    fn claim_as(&self, address: &str, ip: &str) -> (u16, Value) {
+        let (challenge, nonce) = self.stamp(address);
+        self.claim_stamped(address, ip, &challenge, nonce)
+    }
+
+    fn claim_stamped(&self, address: &str, ip: &str, challenge: &str, nonce: u64) -> (u16, Value) {
+        let mut r = Self::agent()
+            .post(&format!("{}/api/claim", self.base))
+            .header("x-forwarded-for", ip)
+            .send_json(
+                json!({ "address": address, "challenge": challenge, "nonce": nonce.to_string() }),
+            )
+            .unwrap();
+        let status = r.status().as_u16();
+        (status, r.body_mut().read_json().unwrap())
+    }
+}
+
+fn flood_address(i: u16) -> String {
+    let mut program = vec![0x77; 32];
+    program[..2].copy_from_slice(&i.to_le_bytes());
+    let lock = OutputLock {
+        version: ltr_primitives::lock::VERSION_P2PQH,
+        program,
+    };
+    Address::from_lock(&lock, NET).unwrap().to_string()
+}
+
+#[test]
+fn claims_refused_by_a_limit_leave_the_challenge_slots_to_other_networks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("faucet.redb")).unwrap());
+    let limits = Limits {
+        per_ip: 1,
+        ..limits()
+    };
+    // Room for 10 used challenges only.
+    let stamps = Stamps::new(8, 600).unwrap().with_max_used(10);
+    let api = forwarded_faucet(&store, stamps, limits);
+    let (status, v) = api.claim_as(&flood_address(0), "10.0.0.1");
+    assert_eq!(status, 202, "{v}");
+    // 20 more from the same network, each with a solved stamp: its limit refuses them all.
+    for i in 1..=20 {
+        let (status, v) = api.claim_as(&flood_address(i), "10.0.0.1");
+        assert_eq!(
+            (status, v["reason"].as_str()),
+            (429, Some("limit_network")),
+            "claim {i}: {v}"
+        );
+    }
+    // Another network is still served.
+    let (status, v) = api.claim_as(&flood_address(100), "10.9.9.1");
+    assert_eq!(status, 202, "{v}");
+}
+
+#[test]
+fn a_flood_from_one_network_does_not_make_the_others_busy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("faucet.redb")).unwrap());
+    let limits = Limits {
+        hourly_budget: 1_000 * COIN,
+        ..limits()
+    };
+    // 30 used challenges in all, 5 per IPv4 /24 (IPv6 /48).
+    let stamps = Stamps::new(8, 600)
+        .unwrap()
+        .with_max_used(30)
+        .with_max_used_per_network(5);
+    let api = forwarded_faucet(&store, stamps, limits);
+    // One /24's addresses each claim once, within their limits, until its slots are taken.
+    let mut accepted = 0;
+    for i in 0..30u16 {
+        let (status, v) = api.claim_as(&flood_address(i), &format!("10.0.0.{}", i + 1));
+        match status {
+            202 => accepted += 1,
+            503 => assert_eq!(v["reason"], "busy", "{v}"),
+            _ => panic!("claim {i}: {v}"),
+        }
+    }
+    assert_eq!(accepted, 5, "the /24's share of the slots");
+    // Other networks are served: IPv4 and IPv6.
+    let (status, v) = api.claim_as(&flood_address(200), "10.1.0.1");
+    assert_eq!(status, 202, "{v}");
+    let (status, v) = api.claim_as(&flood_address(201), "2001:db8:1::1");
+    assert_eq!(status, 202, "{v}");
+}
+
+#[test]
+fn the_difficulty_rises_with_the_stamps_checked_not_only_the_claims_paid() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("faucet.redb")).unwrap());
+    // A budget of 8 claims an hour: two checked stamps are a quarter of it.
+    let limits = Limits {
+        hourly_budget: 16 * COIN,
+        per_ip: 1,
+        ..limits()
+    };
+    let stamps = Stamps::new(10, 600).unwrap().with_max_bits(14);
+    let api = forwarded_faucet(&store, stamps, limits);
+    let (status, v) = api.claim_as(&flood_address(0), "10.0.0.1");
+    assert_eq!(status, 202, "{v}");
+    let (_, c) = api.get("/api/challenge");
+    assert_eq!(c["bits"], 10, "one claim: under a quarter");
+    // A second solved stamp, refused by the network's limit, still counts.
+    let (status, v) = api.claim_as(&flood_address(1), "10.0.0.1");
+    assert_eq!(status, 429, "{v}");
+    let (_, c) = api.get("/api/challenge");
+    assert_eq!(c["bits"], 12, "two stamps checked: a quarter");
+    // The same stamp offered again is not counted twice.
+    let (challenge, nonce) = api.stamp(&flood_address(2));
+    for _ in 0..3 {
+        let (status, v) = api.claim_stamped(&flood_address(2), "10.0.0.1", &challenge, nonce);
+        assert_eq!(status, 429, "{v}");
+    }
+    let (_, st) = api.get("/api/status");
+    assert_eq!(st["pow_bits"], 12, "three stamps: still under half");
+}
+
+#[test]
+fn the_same_stamp_sent_twice_at_once_is_paid_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("faucet.redb")).unwrap());
+    let limits = Limits {
+        per_address: 100,
+        per_ip: 1_000,
+        per_ip48: 1_000,
+        hourly_budget: 1_000 * COIN,
+        ..limits()
+    };
+    let api = Arc::new(forwarded_faucet(
+        &store,
+        Stamps::new(8, 600).unwrap(),
+        limits,
+    ));
+    for round in 0..20u16 {
+        let address = flood_address(round);
+        let (challenge, nonce) = api.stamp(&address);
+        let start = Arc::new(std::sync::Barrier::new(2));
+        let threads: Vec<_> = (0..2)
+            .map(|n| {
+                let (api, start) = (Arc::clone(&api), Arc::clone(&start));
+                let (address, challenge) = (address.clone(), challenge.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    api.claim_stamped(
+                        &address,
+                        &format!("10.0.{round}.{}", n + 1),
+                        &challenge,
+                        nonce,
+                    )
+                })
+            })
+            .collect();
+        let replies: Vec<(u16, Value)> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let paid = replies.iter().filter(|(s, _)| *s == 202).count();
+        assert_eq!(paid, 1, "round {round}: {replies:?}");
+        let other = replies.iter().find(|(s, _)| *s != 202).unwrap();
+        assert_eq!(
+            (other.0, other.1["reason"].as_str()),
+            (400, Some("stamp_reused")),
+            "round {round}"
+        );
+    }
+    assert_eq!(store.counts(ltr_faucet::now()).unwrap().unpaid, 20);
+}

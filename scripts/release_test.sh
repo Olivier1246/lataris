@@ -37,11 +37,16 @@ sign() {   # sign DIR KEY NAME [NAMESPACE]
   ssh-keygen -Y sign -q -f "$tmp/$2" -n "${4:-lataris-release}" "$1/SHA256SUMS"
   mv "$1/SHA256SUMS.sig" "$1/SHA256SUMS.$3.sig"
 }
-release() {   # a fresh release directory with two files and their SHA256SUMS
+# assemble DIR: RELEASE.txt, and the macOS and Android lists when there, named in SHA256SUMS (release.sh --assemble).
+assemble() { "$ROOT/scripts/release.sh" --assemble "$1" >/dev/null; }
+# The UTC day of HEAD, which --assemble takes as the desktop installers' commit: latest.json's date (U-1).
+head_day="$(TZ=UTC0 git -C "$ROOT" log -1 --format=%cd --date=format-local:%Y-%m-%d HEAD)"
+release() {   # a fresh release directory with two files, RELEASE.txt and their SHA256SUMS
   rm -rf "$1" && mkdir -p "$1"
   printf 'pretend archive\n' >"$1/lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
   printf '{"bomFormat":"CycloneDX"}\n' >"$1/lataris-0.1.0.cdx.json"
   (cd "$1" && sha256sum lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json >SHA256SUMS)
+  assemble "$1"
 }
 
 # The repository's own list is empty today: --verify must refuse with a clear message.
@@ -148,11 +153,12 @@ both_ns() { echo "$1 namespaces=\"lataris-release,lataris-update\" $(cut -d' ' -
 { both_ns alice alice; both_ns bob bob; } >"$tmp/signers-both"
 mac_release() {   # mac_release DIR: a release with latest.json, and the macOS files with their own sums
   release "$1"
-  printf '{\n  "date": "2026-11-23",\n  "version": "0.1.0"\n}\n' >"$1/latest.json"
+  printf '{\n  "date": "%s",\n  "version": "0.1.0"\n}\n' "$head_day" >"$1/latest.json"
   (cd "$1" && sha256sum lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-0.1.0.cdx.json latest.json >SHA256SUMS)
   printf 'pretend dmg\n' >"$1/Lataris_0.1.0_aarch64.dmg"
   printf 'pretend app\n' >"$1/Lataris-aarch64.app.zip"
   (cd "$1" && sha256sum Lataris_0.1.0_aarch64.dmg Lataris-aarch64.app.zip >SHA256SUMS.macos)
+  assemble "$1"
   for k in alice bob; do
     sign_file "$1" SHA256SUMS "$k" "$k" lataris-release
     sign_file "$1" SHA256SUMS.macos "$k" "$k" lataris-release
@@ -194,7 +200,12 @@ android_release() {   # android_release DIR: a macOS release plus the Android AP
   printf 'pretend arm64 apk\n' >"$1/lataris-0.1.0-arm64.apk"
   printf 'pretend x86_64 apk\n' >"$1/lataris-0.1.0-x86_64.apk"
   (cd "$1" && sha256sum lataris-0.1.0-arm64.apk lataris-0.1.0-x86_64.apk >SHA256SUMS.android)
-  for k in alice bob; do sign_file "$1" SHA256SUMS.android "$k" "$k" lataris-release; done
+  # Added after the build: SHA256SUMS names it now, and is signed again.
+  assemble "$1"
+  for k in alice bob; do
+    sign_file "$1" SHA256SUMS "$k" "$k" lataris-release
+    sign_file "$1" SHA256SUMS.android "$k" "$k" lataris-release
+  done
 }
 android_release "$tmp/a1"
 expect 0 "SHA256SUMS.android, signed by 2 distinct keys" "SHA256SUMS.android signed by two keys passes" -- \
@@ -220,6 +231,90 @@ expect 1 "SHA256SUMS.android signatures without a SHA256SUMS.android" "android s
   --verify "$tmp/a6" --signers "$tmp/signers-both"
 expect 2 "may not be called android" "a signer named android is refused (its files would read as SHA256SUMS.android's)" -- \
   --sign "$tmp/alice" --signer android
+
+# ---- SHA256SUMS names the macOS and Android lists (finding R-1) -----------------------------------------------
+# The macOS and Android lists are signed on their own, so a validly signed list of an EARLIER build (older APKs)
+# could be put beside a newer SHA256SUMS: SHA256SUMS names both lists with their hashes, and --verify fails when a
+# list is there that SHA256SUMS does not name, or names with another hash.
+android_release "$tmp/x0"
+printf 'older arm64 apk\n' >"$tmp/x0/lataris-0.1.0-arm64.apk"
+printf 'older x86_64 apk\n' >"$tmp/x0/lataris-0.1.0-x86_64.apk"
+(cd "$tmp/x0" && sha256sum lataris-0.1.0-arm64.apk lataris-0.1.0-x86_64.apk >SHA256SUMS.android)
+for k in alice bob; do sign_file "$tmp/x0" SHA256SUMS.android "$k" "$k" lataris-release; done
+android_release "$tmp/x1"
+cp "$tmp/x0"/lataris-0.1.0-*.apk "$tmp/x0"/SHA256SUMS.android "$tmp/x0"/SHA256SUMS.android.*.sig "$tmp/x1/"
+expect 1 "SHA256SUMS.android is not the one SHA256SUMS names" "an older, validly signed Android list beside a newer SHA256SUMS fails" -- \
+  --verify "$tmp/x1" --signers "$tmp/signers-both"
+expect 1 "SHA256SUMS.android is not the one SHA256SUMS names" "--legacy does not let a named list differ" -- \
+  --verify "$tmp/x1" --signers "$tmp/signers-both" --legacy
+android_release "$tmp/x2"
+grep -qE '  SHA256SUMS\.macos$' "$tmp/x2/SHA256SUMS" && grep -qE '  SHA256SUMS\.android$' "$tmp/x2/SHA256SUMS" &&
+  grep -qE '  RELEASE\.txt$' "$tmp/x2/SHA256SUMS" && ok "--assemble names SHA256SUMS.macos, SHA256SUMS.android and RELEASE.txt" ||
+  bad "SHA256SUMS after --assemble: $(cat "$tmp/x2/SHA256SUMS")"
+expect 0 "^    patch: 3$" "--verify passes an assembled release and prints RELEASE.txt" -- \
+  --verify "$tmp/x2" --signers "$tmp/signers-both"
+tr '\n' ' ' <"$tmp/out" | grep -qE "version: [0-9]+\.[0-9]+\.[0-9]+ +commit: [0-9a-f]{40} +date: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z +patch: 3" &&
+  ok "RELEASE.txt holds the version, commit, date and patch number" || bad "RELEASE.txt as printed: $(cat "$tmp/out")"
+# Today's published release has the lists beside SHA256SUMS, unnamed, and no RELEASE.txt: --verify fails with a
+# clear message, and passes with --legacy, with a warning.
+android_release "$tmp/x3"
+grep -vE '  (SHA256SUMS\.macos|SHA256SUMS\.android|RELEASE\.txt)$' "$tmp/x3/SHA256SUMS" >"$tmp/x3/S" && mv "$tmp/x3/S" "$tmp/x3/SHA256SUMS"
+rm "$tmp/x3/RELEASE.txt" "$tmp/x3"/SHA256SUMS.alice.sig "$tmp/x3"/SHA256SUMS.bob.sig
+for k in alice bob; do sign_file "$tmp/x3" SHA256SUMS "$k" "$k" lataris-release; done
+expect 1 "SHA256SUMS does not name SHA256SUMS.macos; SHA256SUMS does not name SHA256SUMS.android; there is no RELEASE.txt" \
+  "a release assembled before R-1 fails, saying why" -- --verify "$tmp/x3" --signers "$tmp/signers-both"
+grep -q -- "passes with --legacy" "$tmp/out" && ok "and says how it passes (--legacy)" || bad "no word of --legacy: $(cat "$tmp/out")"
+expect 0 "OK: .*WARNING \(--legacy\)" "a release assembled before R-1 passes with --legacy, with a warning" -- \
+  --verify "$tmp/x3" --signers "$tmp/signers-both" --legacy
+# A list SHA256SUMS names must be there.
+android_release "$tmp/x4"
+rm "$tmp/x4/SHA256SUMS.android" "$tmp/x4"/SHA256SUMS.android.*.sig "$tmp/x4"/lataris-0.1.0-*.apk
+expect 1 "names SHA256SUMS.android, which is not there" "a named list that is missing fails" -- --verify "$tmp/x4" --signers "$tmp/signers-both"
+# Assembling again: the patch number goes up, the signatures of SHA256SUMS go (it must be signed again), the lists'
+# own signatures stay; a published RELEASE.txt given with --previous counts on from its number.
+cp "$tmp/x2/RELEASE.txt" "$tmp/published-release.txt"
+"$ROOT/scripts/release.sh" --assemble "$tmp/x2" >"$tmp/out" 2>&1
+grep -q "patch: 4" "$tmp/x2/RELEASE.txt" && grep -q "removed SHA256SUMS.alice.sig" "$tmp/out" && [ ! -e "$tmp/x2/SHA256SUMS.bob.sig" ] &&
+  [ -e "$tmp/x2/SHA256SUMS.android.bob.sig" ] && [ -e "$tmp/x2/SHA256SUMS.macos.alice.sig" ] &&
+  ok "--assemble again: patch 4, the signatures of SHA256SUMS removed, the lists' own kept" || bad "--assemble again: $(cat "$tmp/out")"
+expect 1 "from 0 distinct key" "a release assembled again and not signed again fails" -- --verify "$tmp/x2" --signers "$tmp/signers-both"
+release "$tmp/x5"
+"$ROOT/scripts/release.sh" --assemble "$tmp/x5" --previous "$tmp/published-release.txt" >/dev/null
+grep -q "patch: 4" "$tmp/x5/RELEASE.txt" && ok "--previous counts on from the published patch number" || bad "--previous: $(cat "$tmp/x5/RELEASE.txt")"
+
+# ---- latest.json's date and the desktop installers' commit (U-1) ----------------------------------------------
+# The desktop app announces a later date of its own version as a corrected build: latest.json's date must be the
+# UTC day of the commit every desktop installer of the directory is built from (RELEASE.txt's desktop).
+older="$(TZ=UTC0 git -C "$ROOT" log --format='%H %cd' --date=format-local:%Y-%m-%d | awk -v d="$head_day" '$2 != d && !f { print $1; f = 1 }')"
+older_day="$(TZ=UTC0 git -C "$ROOT" log -1 --format=%cd --date=format-local:%Y-%m-%d "$older")"
+android_release "$tmp/y1"
+grep -q "^desktop: $(git -C "$ROOT" rev-parse HEAD)$" "$tmp/y1/RELEASE.txt" && grep -q "^desktop-date: $head_day$" "$tmp/y1/RELEASE.txt" &&
+  ok "RELEASE.txt names the desktop installers' commit and its day" || bad "RELEASE.txt: $(cat "$tmp/y1/RELEASE.txt")"
+# Assembled at an older commit, the desktop installers are of that commit: a latest.json of a later day is refused.
+rm -rf "$tmp/y2" && mkdir -p "$tmp/y2"
+printf 'pretend archive\n' >"$tmp/y2/lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+printf '{\n  "date": "%s",\n  "version": "0.1.0"\n}\n' "$head_day" >"$tmp/y2/latest.json"
+(cd "$tmp/y2" && sha256sum lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz latest.json >SHA256SUMS)
+expect 1 "latest.json's date is $head_day, but the desktop installers here are of .*$older_day" \
+  "a latest.json of a later day than the desktop installers' commit is refused" -- --assemble "$tmp/y2" "$older"
+# --desktop: every desktop installer must be there.
+expect 1 "lacks the Linux .deb, the AppImage, the Windows installer, the macOS installers" \
+  "--desktop without the installers of every platform is refused" -- --assemble "$tmp/x5" --desktop "$older"
+# The installers of every platform rebuilt from HEAD, with latest.json of that day: taken.
+release "$tmp/y3"
+printf '{\n  "date": "%s",\n  "version": "0.1.0"\n}\n' "$older_day" >"$tmp/y3/latest.json"
+for f in Lataris_0.1.0_amd64.deb Lataris_0.1.0_amd64.AppImage Lataris_0.1.0_x64-setup.exe Lataris_0.1.0_aarch64.dmg; do printf 'pretend %s\n' "$f" >"$tmp/y3/$f"; done
+(cd "$tmp/y3" && sha256sum Lataris_0.1.0_aarch64.dmg >SHA256SUMS.macos && sha256sum latest.json Lataris_0.1.0_amd64.deb Lataris_0.1.0_amd64.AppImage Lataris_0.1.0_x64-setup.exe >>SHA256SUMS)
+expect 1 "latest.json's date is $older_day" "an older latest.json beside installers of a later commit is refused too" -- --assemble "$tmp/y3" --desktop HEAD
+printf '{\n  "date": "%s",\n  "version": "0.1.0"\n}\n' "$head_day" >"$tmp/y3/latest.json"
+expect 0 "desktop-date: $head_day" "installers of every platform from one commit, with latest.json of its day, are taken" -- --assemble "$tmp/y3" --desktop HEAD
+# --verify holds latest.json to RELEASE.txt's desktop-date.
+android_release "$tmp/y4"
+printf '{\n  "date": "%s",\n  "version": "0.1.0"\n}\n' "$older_day" >"$tmp/y4/latest.json"
+(cd "$tmp/y4" && grep -v '  latest.json$' SHA256SUMS >S && sha256sum latest.json >>S && mv S SHA256SUMS)
+for k in alice bob; do rm -f "$tmp/y4/SHA256SUMS.$k.sig"; sign_file "$tmp/y4" SHA256SUMS "$k" "$k" lataris-release; done
+expect 1 "latest.json's date is $older_day, but RELEASE.txt says the desktop installers are of a commit of $head_day" \
+  "--verify refuses a latest.json whose date is not the desktop installers' day" -- --verify "$tmp/y4" --signers "$tmp/signers-both"
 
 # ---- scripts/publish_release.sh: a draft GitHub Release, dry run unless --create ---------------------------
 # A fake gh records its arguments; `release view` answers "not found" unless GH_FAKE_EXISTS is set.
@@ -315,6 +410,7 @@ for f in lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz lataris-pos-0.1.0.tar.gz 
   printf 'pretend %s\n' "$f" >"$full/$f"
 done
 (cd "$full" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS)
+assemble "$full"
 sign "$full" alice alice
 sign "$full" bob bob
 expect 0 "OK: .*2 distinct keys" "a release with the installers and the point of sale verifies" -- \
@@ -327,6 +423,7 @@ winrel() {   # winrel DIR FILE...: a signed release of those files
   shift_dir="$1"; shift
   for f in "$@"; do printf 'pretend %s\n' "$f" >"$shift_dir/$f"; done
   (cd "$shift_dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum >SHA256SUMS)
+  assemble "$shift_dir"
   sign "$shift_dir" alice alice
   sign "$shift_dir" bob bob
 }
@@ -484,6 +581,11 @@ mkdir -p "$tmp/lj/contrib"
 got="$(release_latest_json "$tmp/lj" 1795392000 0.2.0)"
 [ "$got" = "$(printf '{\n  "date": "2026-11-23",\n  "version": "0.2.0"\n}')" ] &&
   ok "latest.json holds the version and the date only" || bad "release_latest_json: $got"
+# The date is the commit time's UTC day, whatever the time of day: the desktop app compares it with the UTC day of
+# the commit time it was built with (SOURCE_DATE_EPOCH), so the build it announces never announces itself.
+got="$(release_latest_json "$tmp/lj" $((1795392000 + 86399)) 0.2.0)"
+grep -q '"date": "2026-11-23"' <<<"$got" && ok "latest.json's date is the commit time's UTC day (23:59:59 is still that day)" ||
+  bad "release_latest_json late in the day: $got"
 { echo "# the next keys"; echo "carol namespaces=\"lataris-release,lataris-update\" $(cut -d' ' -f1,2 "$tmp/carol.pub")"; } \
   >"$tmp/lj/contrib/release-signers-next"
 got="$(release_latest_json "$tmp/lj" 1795392000 0.2.0)"
@@ -1002,6 +1104,7 @@ wallet_release() {   # wallet_release DIR: tarball with web/wallet, SHA256SUMS.w
   cp "$tmp/wr-stage/$top/web/wallet/release/SHA256SUMS" "$1/SHA256SUMS.wallet"
   printf '{"bomFormat":"CycloneDX"}\n' >"$1/lataris-0.1.0.cdx.json"
   (cd "$1" && sha256sum "$top.tar.gz" SHA256SUMS.wallet lataris-0.1.0.cdx.json >SHA256SUMS)
+  assemble "$1"
   for k in alice bob; do
     sign_file "$1" SHA256SUMS "$k" "$k" lataris-release
     sign_file "$1" SHA256SUMS.wallet "$k" "$k" lataris-release
@@ -1036,8 +1139,9 @@ expect 1 "SHA256SUMS.wallet.alice.sig: NOT a valid signature" "the signatures of
 wallet_release "$tmp/w5"
 printf '%s  index.html\n' "$(printf 'evil\n' | sha256sum | cut -d' ' -f1)" >"$tmp/w5/SHA256SUMS.wallet"
 (cd "$tmp/w5" && sha256sum lataris-0.1.0-x86_64-unknown-linux-gnu.tar.gz SHA256SUMS.wallet lataris-0.1.0.cdx.json >SHA256SUMS)
+assemble "$tmp/w5"
 for k in alice bob; do
-  rm "$tmp/w5/SHA256SUMS.$k.sig" "$tmp/w5/SHA256SUMS.wallet.$k.sig"
+  rm "$tmp/w5/SHA256SUMS.wallet.$k.sig"
   sign_file "$tmp/w5" SHA256SUMS "$k" "$k" lataris-release
   sign_file "$tmp/w5" SHA256SUMS.wallet "$k" "$k" lataris-release
 done
@@ -1050,7 +1154,8 @@ mkdir -p "$tmp/w6t" && tar -xzf "$tmp/w6/$top.tar.gz" -C "$tmp/w6t"
 printf 'steal()\n' >"$tmp/w6t/$top/web/wallet/assets/inject.js"
 release_tar "$tmp/w6t" "$top" "$tmp/w6/$top.tar.gz" 1795392000
 (cd "$tmp/w6" && sha256sum "$top.tar.gz" SHA256SUMS.wallet lataris-0.1.0.cdx.json >SHA256SUMS)
-for k in alice bob; do rm "$tmp/w6/SHA256SUMS.$k.sig"; sign_file "$tmp/w6" SHA256SUMS "$k" "$k" lataris-release; done
+assemble "$tmp/w6"
+for k in alice bob; do sign_file "$tmp/w6" SHA256SUMS "$k" "$k" lataris-release; done
 expect 1 "web/wallet" "a tarball whose web/wallet holds a file the wallet's sums do not list fails" -- --verify "$tmp/w6" --signers "$tmp/signers-both"
 # Wallet signatures with no SHA256SUMS.wallet.
 mac_release "$tmp/w7"

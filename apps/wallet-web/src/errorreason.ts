@@ -60,6 +60,8 @@ export const REASONS = {
   answer_too_large: none,
   method_not_allowed: none,
   not_available_here: none,
+  invalid_request_id: none,
+  request_id_reused: none,
   swaps_elsewhere: none,
   session_expired: none,
   session_refused: none,

@@ -99,4 +99,6 @@ preparation can take days; launch day, from the ceremony on, goes without pausin
 10. **The first release after launch** raises main's `minimum_chain_work` ([P2P-19], `crates/ltr-consensus/src/params.rs`,
     0 at launch) to the `chainwork` of a block a day or more below the tip, read the same on two nodes the project runs
     (`lataris-cli getblockheader <hash>`), so a fresh node cannot be fed a low-work chain above its own tip
-    (docs/KNOWN_ISSUES.md; runbook step 8).
+    (docs/KNOWN_ISSUES.md; runbook step 8). Done: the work of block 2,500
+    (`6b7edfa4a94a5c73cfcb1abdb362d57932fe793c2bae0f2b29088812454522e1`), 818,247,582, summed from every header's
+    `bits` and equal to the explorer's figure, 1,656 blocks below the tip when it was set.

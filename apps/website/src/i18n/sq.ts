@@ -46,9 +46,9 @@ export const sq: Readonly<Record<string, string>> = {
   "route.wallets.h1": "Portofolat",
   "route.wallets.title": "Portofolat",
   "route.wallets.label": "Portofolat",
-  "route.wallets.description": "Aplikacioni për kompjuter, portofoli në ueb, shkëmbimet, kërkesat për pagesë, kontrolli i monedhave, fjalët e rikuperimit, nënshkrimi jashtë linje dhe multisig.",
+  "route.wallets.description": "Aplikacioni për kompjuter, portofoli në ueb, shkëmbimet në rrjetin provë, kërkesat për pagesë, kontrolli i monedhave, fjalët e rikuperimit, nënshkrimi jashtë linje dhe multisig.",
   "route.wallets.seo.title": "Portofolat e Lataris: kompjuter, ueb dhe Android",
-  "route.wallets.seo.description": "Portofolat e Lataris: kompjuter, ueb dhe Android, me shkëmbime, kërkesa për pagesë, kontroll të monedhave, fjalë rikuperimi, nënshkrim jashtë linje dhe multisig.",
+  "route.wallets.seo.description": "Portofolat e Lataris: kompjuter, ueb dhe Android, me shkëmbime në rrjetin provë, kërkesa për pagesë, kontroll të monedhave, fjalë rikuperimi, nënshkrim jashtë linje dhe multisig.",
   "route.run-a-node.h1": "Xhiro një nyje",
   "route.run-a-node.title": "Xhiro një nyje",
   "route.run-a-node.label": "Xhiro një nyje",
@@ -151,7 +151,7 @@ export const sq: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "Shkarko AppImage",
   "dd.all": "[Të gjitha shkarkimet dhe si t’i verifikosh](/download)",
   "dd.check.title": "Verifiko një shkarkim",
-  "dd.check.text": "Çdo version liston SHA-256 të çdo skedari në SHA256SUMS, të nënshkruar nga mirëmbajtësit. [Faqja e shkarkimit](/download#check) ka komandën për çdo sistem. Nëse përputhet, ke skedarin që ndërtuan mirëmbajtësit.",
+  "dd.check.text": "Çdo version liston SHA-256 të skedarëve të tij në SHA256SUMS, të nënshkruar nga mirëmbajtësit. [Faqja e shkarkimit](/download#check) ka komandën për çdo sistem. Nëse përputhet, ke skedarin që ndërtuan mirëmbajtësit.",
   "dd.check.more": "Si të verifikosh nënshkrimet e një versioni",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "Nënshkrime të ndërtuara mbi matematikën e rrjetave (lattice), të projektuara t’u rezistojnë kompjuterëve kuantikë.",
@@ -624,6 +624,7 @@ export const sq: Readonly<Record<string, string>> = {
   "download.lede": "Aplikacioni për kompjuter xhiron një nyje dhe një portofol Lataris në kompjuterin tënd. I bashkohet vetë rrjetit kryesor dhe i bashkohet rrjetit provë kur e zgjedh te Cilësimet; çelësat e tu nuk e lënë kurrë makinën.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Versioni {version}. [Shënimet e versionit]({url})",
+  "download.corrected": "Aplikacioni për kompjuter të njofton kur del një ndërtim i korrigjuar i versionit tënd.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**Në telefon, përdor portofolin në shfletuesin tënd.** Aplikacioni në këtë faqe është për kompjuterë me Windows, macOS dhe Linux.",
@@ -651,13 +652,14 @@ export const sq: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "Verifiko shkarkimin tënd",
-  "download.check.p1": "Çdo version liston SHA-256 të çdo skedari në [{file}]({url}), të nënshkruar nga mirëmbajtësit. Shkarkoje në dosjen që përmban skedarin tënd, llogarit hashin e skedarit dhe krahasoje me rreshtin e skedarit në {file}. Nëse përputhen, ke skedarin që ndërtuan mirëmbajtësit.",
+  "download.check.p1": "Çdo version liston SHA-256 të skedarëve të tij në [{file}]({url}), të nënshkruar nga mirëmbajtësit. Shkarkoje në dosjen që përmban skedarin tënd, llogarit hashin e skedarit dhe krahasoje me rreshtin e skedarit në {file}. Nëse përputhen, ke skedarin që ndërtuan mirëmbajtësit.",
   "download.check.p2": "Komanda për kompjuterin tënd është pranë këtij teksti. Printon një rresht të gjatë shkronjash e shifrash; tetë karakteret e para dhe tetë të fundit mjaftojnë për t’i krahasuar me sy.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, në PowerShell",
   "download.check.mac": "macOS, në Terminal",
   "download.check.linux": "Linux",
   "download.check.android": "Android, në kompjuter ose në aplikacion terminali",
+  "download.check.mac.note": "Skedarët macOS listohen në [{file}]({url}), të cilin mirëmbajtësit e nënshkruajnë në të njëjtën mënyrë. Përdore në vend të SHA256SUMS për skedarët .dmg.",
   "download.check.android.note": "Skedarët Android listohen në [{file}]({url}), të cilin mirëmbajtësit e nënshkruajnë në të njëjtën mënyrë. Përdore në vend të SHA256SUMS për skedarët .apk.",
   "download.check.caption": "Skedarët e versionit {version}",
   "download.check.col.file": "Skedari",
@@ -712,7 +714,7 @@ export const sq: Readonly<Record<string, string>> = {
   "wallets.web.li5": "Shfletuesi mund ta zhbllokojë portofolin për pesë minuta më së shumti, dhe nuk i sheh më kurrë fjalët e rikuperimit pasi të krijohen.",
   "wallets.web.li6": "Çdo ndryshim kërkon cookie-n e seancës, një token CSRF dhe një kërkesë nga e njëjta origjinë. Faqet nga origjina të tjera, DNS rebinding dhe vendosja në kornizë refuzohen.",
   "wallets.swaps.title": "Shkëmbimet",
-  "wallets.swaps.p1": "Shkëmbe LTR me Bitcoin, Ether ose USDC, ose anasjelltas, në aplikacionin për kompjuter (në rrjetin kryesor dhe në rrjetin provë) dhe në aplikacionin Android. Të dyja monedhat kyçen te i njëjti hash dhe askush nuk i mban të dyja anët. Marrja e njërës monedhë zbulon sekretin që i lejon palës tjetër të marrë monedhën tjetër; nëse diçka ndalon, secila palë i merr monedhat e veta pas një afati kohor.",
+  "wallets.swaps.p1": "Shkëmbimet janë të mbyllura në rrjetin kryesor: aty LTR vjen nga minimi. Në rrjetin provë mund të shkëmbesh LTR me Bitcoin, Ether ose USDC, ose anasjelltas, në aplikacionin për kompjuter dhe në aplikacionin Android. Një shkëmbim i nisur më parë mund të përfundohet ose të rimbursohet ende. Të dyja monedhat kyçen te i njëjti hash dhe askush nuk i mban të dyja anët. Marrja e njërës monedhë zbulon sekretin që i lejon palës tjetër të marrë monedhën tjetër; nëse diçka ndalon, secila palë i merr monedhat e veta pas një afati kohor.",
   "wallets.swaps.li1": "Aplikacioni i kërkon një krijuesi kuotë, të vlefshme për {seconds} sekonda, dhe ti e pranon.",
   "wallets.swaps.li2": "Skeda Shkëmbimet rendit çiftet. Një çift që nuk është i hapur në rrjetin tënd shfaqet si i pahapur.",
   "wallets.swaps.li3": "Çelësat e shkëmbimeve të tua vijnë nga 24 fjalët e rikuperimit. Nëse pajisja fshihet, aplikacioni i rindërton shkëmbimet e tua nga fjalët dhe zinxhirët.",
@@ -1049,7 +1051,7 @@ export const sq: Readonly<Record<string, string>> = {
   "faq.get.q": "Si mund ta marr?",
   "faq.get.a": "Shkarko [aplikacionin për kompjuter](/download) për Windows, macOS ose Linux: ai xhiron një nyje dhe një portofol në kompjuterin tënd dhe i bashkohet rrjetit kryesor si parazgjedhje. Mund të hapësh edhe [portofolin në shfletuesin tënd](url:wallet). Projekti nuk shet LTR: çdo monedhë minohet.",
   "faq.ltr.q": "Ku mund të marr LTR?",
-  "faq.ltr.a": "Duke e minuar ose duke e marrë përmes shkëmbimit. [Mino](/mining) me procesorin e kompjuterit tënd, vetëm ose përmes një pool-i. Ose shkëmbe Bitcoin, Ether ose USDC me LTR në aplikacionin për kompjuter: shih [Shkëmbimet](/wallets#swaps). Projekti nuk shet LTR dhe nuk ka paraminim, shitje token-ash ose alokim: çdo monedhë minohet.",
+  "faq.ltr.a": "Duke e minuar. [Mino](/mining) me procesorin e kompjuterit tënd, vetëm ose përmes një pool-i. Shkëmbimi i Bitcoin, Ether ose USDC me LTR është i mbyllur në rrjetin kryesor dhe bëhet në rrjetin provë, ku monedhat nuk kanë vlerë: shih [Shkëmbimet](/wallets#swaps). Projekti nuk shet LTR dhe nuk ka paraminim, shitje token-ash ose alokim: çdo monedhë minohet.",
   "faq.live.q": "Kur nisi rrjeti kryesor?",
   "faq.live.a": "Rrjeti kryesor nisi në {date}. Blloku i tij i gjenezës është i fiksuar në kod dhe përmban atë kohë. Për {blocks} blloqet e para nuk paguhet subvencion, ndaj nuk ka shpërblim për garimin me vështirësinë në fillim. Shih [Minimi](/mining#launch).",
   "faq.live.provisional": "Rrjeti kryesor nis nga blloku i tij i gjenezës, i publikuar në nisje, dhe nyjet pranojnë blloqe të rrjetit kryesor vetëm duke filluar dy orë para kohës së tij. Për {blocks} blloqet e para nuk paguhet subvencion, ndaj nuk ka shpërblim për garimin me vështirësinë në fillim. Shih [Minimi](/mining#launch).",
@@ -1076,7 +1078,7 @@ export const sq: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "**Shërbimi i portofolit** pas [wallet.lataris.com](url:wallet) dhe [testnet-wallet.lataris.com](url:testnetwallet) sheh adresat për të cilat kërkon informacion portofoli në ueb, që të përgjigjet me monedhat dhe historikun e tyre. Nuk ruan regjistra të këtyre kërkesave.",
   "faq.keeps.language": "**Treguesi i gjuhës** kërkon shtetin e adresës së një vizitori në një skedar lokal dhe nuk ruan asgjë. [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0).",
   "faq.updates.q": "A kontrollon aplikacioni për desktop për përditësime?",
-  "faq.updates.a": "Një herë në ditë, ai kërkon nga lataris.com një skedar të vogël të nënshkruar që emërton versionin më të ri. Kërkesa nuk përmban cookie, ka një User-Agent të përgjithshëm dhe asgjë nga ju: as adresë, çelës apo identifikues. Kur ekziston një version më i ri, aplikacioni shfaq një njoftim që lidhet me [Faqen e shkarkimit](/download); ai nuk instalon kurrë asgjë vetë. Çaktivizojeni kontrollin te Settings e aplikacionit.",
+  "faq.updates.a": "Një herë në ditë, ai kërkon nga lataris.com një skedar të vogël të nënshkruar që emërton versionin më të ri. Kërkesa nuk përmban cookie, ka një User-Agent të përgjithshëm dhe asgjë nga ju: as adresë, çelës apo identifikues. Kur ekziston një version më i ri, ose një ndërtim i korrigjuar i versionit tuaj, aplikacioni shfaq një njoftim që lidhet me [Faqen e shkarkimit](/download); ai nuk instalon kurrë asgjë vetë. Çaktivizojeni kontrollin te Settings e aplikacionit.",
   "faq.report.q": "Si mund të raportoj një problem sigurie?",
   "faq.report.a": "Privatisht, përmes [raportimit privat të cenueshmërive në GitHub](url:report), kurrë në një çështje publike. Shihni [Siguria](/security#report) për atë që duhet të përfshini.",
   "faq.code.q": "Ku gjendet kodi?",

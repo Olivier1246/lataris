@@ -14,7 +14,9 @@ import { useVault } from "../vault";
 import { saveWalletFile, TapAgain, toWalletFile, useWalletFile } from "./KeepData";
 import { BROWSER_NETWORK } from "../network";
 
-/** The release check of the running build, and the "Update (signed)" offer (src/sw/tripwire.ts). */
+/** The release check, and the "Update" offer (src/sw/tripwire.ts). "Signed" is said of this build only when its
+ * own worker found it in the signed list; otherwise only of the release the site serves, and never of a
+ * waiting update, which nothing here can check. */
 function Release() {
   const [info, setInfo] = useState<ReleaseInfo | null>(null);
   useEffect(() => {
@@ -31,7 +33,12 @@ function Release() {
   return (
     <>
       <p>
-        {status === "signed" && t("vaultsettings.this_build_is_a_signed_release")}
+        {status === "signed" && info?.running === true && t("vaultsettings.this_build_is_a_signed_release")}
+        {status === "signed" &&
+          info?.running !== true &&
+          (info?.version === undefined
+            ? t("vaultsettings.the_release_this_site_serves_is_signed")
+            : t("vaultsettings.the_release_this_site_serves_is_signed_version", { version: info.version }))}
         {status === "no-keys" && t("vaultsettings.not_signed_release_keys_dont_exist_yet")}
         {status === "unsigned" && t("vaultsettings.this_build_is_not_a_signed_release")}
         {status === "unsupported" && t("vaultsettings.this_browser_cannot_verify_releases")}
@@ -41,7 +48,7 @@ function Release() {
       {info?.update && (
         <p>
           <button type="button" className="key-tag" onClick={activateUpdate}>
-            {t("vaultsettings.update_signed")}
+            {t("vaultsettings.update")}
           </button>
         </p>
       )}

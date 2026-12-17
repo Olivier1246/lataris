@@ -210,7 +210,7 @@ impl Host for WebHost {
         locked(&self.unlocked).then_some(UnlockOrigin::Cli)
     }
 
-    fn note_unlock(&self, _origin: UnlockOrigin, _deadline: Option<Instant>) {
+    fn note_unlock(&self, _deadline: Option<Instant>) {
         *locked(&self.unlocked) = true;
     }
 
@@ -218,7 +218,12 @@ impl Host for WebHost {
         *locked(&self.unlocked) = false;
     }
 
-    fn rescan(&self, _w: &Mutex<Wallet>, _gap: Option<u32>) -> Result<u32, WalletError> {
+    fn rescan(
+        &self,
+        _w: &Mutex<Wallet>,
+        _gap: Option<u32>,
+        _own: Option<&UnlockOrigin>,
+    ) -> Result<u32, WalletError> {
         Err(WalletError::Invalid(NOT_HERE.into()))
     }
 

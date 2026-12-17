@@ -256,6 +256,37 @@ pub fn check_evm_inventory(
     Ok(())
 }
 
+/// Refuse an acceptance from `client` while it holds `risk.max_reserved_per_client` swaps or more
+/// that are accepted and unpaid (no lock of the taker seen, in either book): an order nobody pays
+/// otherwise blocks the maker for free until `fund_by` passes. `clients` names each swap's client.
+pub fn check_client<S: std::hash::BuildHasher>(
+    risk: &RiskConfig,
+    btc_records: &[SwapRecord],
+    evm_records: &[EvmSwapRecord],
+    clients: &HashMap<[u8; 16], String, S>,
+    client: &str,
+) -> Result<()> {
+    let theirs = |id: &[u8; 16]| clients.get(id).is_some_and(|c| c == client);
+    let unpaid = btc_records
+        .iter()
+        .filter(|r| r.role == Role::Maker && theirs(&r.id))
+        .filter(|r| {
+            r.state == State::Accepted && r.own_lock.is_none() && r.other_outpoint.is_none()
+        })
+        .count()
+        + evm_records
+            .iter()
+            .filter(|r| r.role == Role::Maker && theirs(&r.id))
+            .filter(|r| evm_reserved(r) && r.ltr_outpoint.is_none() && r.eth_lock.is_none())
+            .count();
+    if unpaid >= risk.max_reserved_per_client {
+        return Err(SwapError::Refused(
+            "busy: this network address has an order not yet paid; pay or cancel it first".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the maker counts this Ethereum-pair record as reserved: accepted, nothing locked.
 fn evm_reserved(r: &EvmSwapRecord) -> bool {
     r.state == State::Accepted && r.ltr_lock.is_none() && r.eth_txs.is_empty()
@@ -384,8 +415,9 @@ mod tests {
             daily_cap_ltr: 1_500,
             per_ip_per_min: 2,
             quote_ttl: 60,
-            fund_by: 600,
-            lock_by: 1_800,
+            fund_by: Some(600),
+            lock_by: Some(1_800),
+            max_reserved_per_client: 1,
             btc_fee_reserve: 0,
         }
     }
@@ -540,6 +572,41 @@ mod tests {
         assert!(
             check_new_swap(&r, &[], Direction::SellBtcForLtr, 11, 0).is_err(),
             "above the daily cap"
+        );
+    }
+
+    #[test]
+    fn unpaid_orders_from_one_client_never_block_another() {
+        let evm = |id: u8, state: &str| -> EvmSwapRecord {
+            serde_json::from_str(&format!(
+                r#"{{"id":[{id},1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],"role":"maker","n":0,"terms":{{"bytes":"01","signature":"02"}},"maker_pk":"03","state":"{state}","ltr_lock":null,"ltr_outpoint":null,"ltr_claim":null,"ltr_refund":null,"eth_memo":"","eth_lock":null,"eth_txs":[],"preimage":null,"payout_ltr":"x","payout_eth":"0x0000000000000000000000000000000000000001","memo_nonce":[0,0,0,0],"maker_url":null,"sibling":null,"restored":false,"attention":[],"log":[]}}"#
+            ))
+            .unwrap()
+        };
+        let mut r = risk();
+        r.max_reserved = 10;
+        let a = client_key("192.0.2.7".parse().unwrap()).to_string();
+        let b = client_key("198.51.100.9".parse().unwrap()).to_string();
+        // Five unpaid orders, all from client a (as many as a's acceptances got through before
+        // the cap): a may not add one; b may.
+        let book: Vec<EvmSwapRecord> = (1..=5).map(|i| evm(i, "accepted")).collect();
+        let clients: HashMap<[u8; 16], String> = book.iter().map(|x| (x.id, a.clone())).collect();
+        let e = check_client(&r, &[], &book, &clients, &a).unwrap_err();
+        assert!(e.to_string().contains("not yet paid"), "{e}");
+        assert!(
+            check_client(&r, &[], &book, &clients, &b).is_ok(),
+            "another client"
+        );
+        // Paid (the taker's lock seen), finished or nobody's: not counted.
+        let done: Vec<EvmSwapRecord> = vec![evm(1, "abandoned"), evm(2, "locked")];
+        let clients: HashMap<[u8; 16], String> = done.iter().map(|x| (x.id, a.clone())).collect();
+        assert!(check_client(&r, &[], &done, &clients, &a).is_ok());
+        assert!(check_client(&r, &[], &book, &HashMap::new(), &a).is_ok());
+        r.max_reserved_per_client = 6;
+        let clients: HashMap<[u8; 16], String> = book.iter().map(|x| (x.id, a.clone())).collect();
+        assert!(
+            check_client(&r, &[], &book, &clients, &a).is_ok(),
+            "a cap of 6"
         );
     }
 }

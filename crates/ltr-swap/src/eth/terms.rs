@@ -15,7 +15,7 @@ use crate::error::{Result, SwapError};
 use crate::eth::contract::{LockParams, memo_hash};
 use crate::eth::{Address, Asset, Deployment, ZERO_ADDRESS};
 use crate::lataris::{SwapTree, TreeRules};
-use crate::timeouts::{CLOCK_SKEW, Refusal, TERMS_SLACK, Timeouts, Views};
+use crate::timeouts::{Refusal, Schedule, Timeouts, Views};
 
 /// Encoding version.
 pub const VERSION: u8 = 1;
@@ -34,6 +34,31 @@ pub const TIMEOUTS_EVM: Timeouts = Timeouts {
     d2: 3 * HOUR,
     r: HOUR,
 };
+
+/// The schedule of an Ethereum-pair swap in `direction` with Lataris network `lataris` (whose
+/// Ethereum network it pairs with): [`TIMEOUTS_EVM`] with 10 minutes to fund and 30 to lock on the
+/// test networks; on main the maker's wait for K confirmations of the taker's lock (Lataris: 60
+/// blocks; Ethereum: `finalized`, 64 slots) and D1, D2 lengthened by it
+/// ([`crate::timeouts::Schedule::main`]).
+pub const fn evm_schedule(lataris: Network, direction: EvmDirection) -> Schedule {
+    match lataris {
+        Network::Main => {
+            let c1 = direction.c1();
+            let k1 = match c1 {
+                ChainId::Ethereum => crate::eth::MAIN_CONFIRMATIONS,
+                ChainId::Lataris | ChainId::Bitcoin => crate::timeouts::confirmations(
+                    ChainId::Lataris,
+                    crate::net::SwapNetworks {
+                        lataris: Network::Main,
+                        bitcoin: crate::net::BtcNetwork::Main,
+                    },
+                ),
+            };
+            Schedule::main(TIMEOUTS_EVM, c1, k1, crate::timeouts::BASE_FUND_BY, false)
+        }
+        Network::Devnet | Network::Regtest => Schedule::base(TIMEOUTS_EVM),
+    }
+}
 
 /// Which way the taker swaps, against an Ethereum asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -572,44 +597,26 @@ pub fn evm_confirmations(chain: ChainId, lataris: Network, chain_id: u64) -> Opt
 }
 
 /// The taker's bounds on signed Ethereum-pair terms at acceptance, from its own view of both
-/// chains and its clock (as [`crate::timeouts::bounded`] for the Bitcoin pairs): on each chain
-/// `T_c − MTP_c,max ≤ D_c + 1 h` (and T fits the memo's 32 bits); each lock's confirmations
-/// exactly the network's K; `fund_by` at most 10 minutes and `lock_by` at most 30 minutes ahead
-/// (plus the clock tolerance), and `lock_by − fund_by` at most 30 minutes. Without them a maker
-/// could sign a refund time decades away and never lock, freezing the taker's coins.
+/// chains and its clock (as [`crate::timeouts::bounded`] for the Bitcoin pairs, by
+/// [`evm_schedule`]): on each chain `T_c − MTP_c,max ≤ D_c + 1 h` (and T fits the memo's 32 bits);
+/// each lock's confirmations exactly the network's K; `fund_by` and `lock_by` no later than the
+/// schedule's (plus the clock tolerance), and `lock_by − fund_by` at least its wait for K. Without
+/// them a maker could sign a refund time decades away and never lock, freezing the taker's coins.
 pub fn bounded_evm(terms: &EvmTerms, v: &Views) -> std::result::Result<(), Refusal> {
-    use crate::engine::{FUND_BY_SECS, LOCK_BY_SECS};
     let (c1, c2) = (terms.pair.direction.c1(), terms.pair.direction.c2());
-    let too_far = |t: u64, mtp: u64, d: u64| {
-        u32::try_from(t).is_err() || t.saturating_sub(mtp) > d.saturating_add(TERMS_SLACK)
-    };
-    if too_far(terms.t1, v.c1.mtp_max, TIMEOUTS_EVM.d1) {
-        return Err(Refusal::TooFar(c1));
-    }
-    if too_far(terms.t2, v.c2.mtp_max, TIMEOUTS_EVM.d2) {
-        return Err(Refusal::TooFar(c2));
-    }
     if Some(terms.confirmations_c1) != evm_confirmations(c1, terms.lataris, terms.chain_id) {
         return Err(Refusal::Confirmations(c1));
     }
     if Some(terms.confirmations_c2) != evm_confirmations(c2, terms.lataris, terms.chain_id) {
         return Err(Refusal::Confirmations(c2));
     }
-    let fund_max = v
-        .now
-        .saturating_add(FUND_BY_SECS)
-        .saturating_add(CLOCK_SKEW);
-    let lock_max = v
-        .now
-        .saturating_add(LOCK_BY_SECS)
-        .saturating_add(CLOCK_SKEW);
-    if terms.fund_by > fund_max
-        || terms.lock_by > lock_max
-        || terms.lock_by.saturating_sub(terms.fund_by) > LOCK_BY_SECS
-    {
-        return Err(Refusal::Deadline);
-    }
-    Ok(())
+    crate::timeouts::bounded_times(
+        (terms.t1, terms.t2),
+        (terms.fund_by, terms.lock_by),
+        &evm_schedule(terms.lataris, terms.pair.direction),
+        v,
+        |t| u32::try_from(t).is_err(),
+    )
 }
 
 #[cfg(test)]

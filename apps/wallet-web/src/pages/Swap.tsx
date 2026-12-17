@@ -30,6 +30,7 @@ import {
   chainOf,
   chosenQuote,
   clock,
+  closedText,
   type Direction,
   directionOf,
   DOWNLOAD_URL,
@@ -55,6 +56,7 @@ import {
   sellsLtr,
   type SwapInfo,
   swaps,
+  swapsClosed,
   useSwapInfo,
 } from "./SwapApi";
 import { t } from "../i18n/t";
@@ -176,7 +178,7 @@ export function SwapPage() {
       <div className="page-head">
         <h1>{t("swap.swap")}</h1>
       </div>
-      <SwapGate>{(info) => <NewSwap info={info} />}</SwapGate>
+      <SwapGate>{(info) => (swapsClosed(info) ? <SwapsUnavailable text={closedText(info)} /> : <NewSwap info={info} />)}</SwapGate>
     </div>
   );
 }

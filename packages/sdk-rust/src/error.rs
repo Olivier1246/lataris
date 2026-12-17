@@ -362,6 +362,13 @@ pub enum Error {
     /// A JSON-RPC error answer.
     #[error(transparent)]
     Rpc(#[from] RpcError),
+    /// The wallet service does not keep `request_id` (its `getwalletinfo` has no `request_ids`:
+    /// an older release, which would ignore the id and pay at every repeat). Nothing was sent.
+    #[error(
+        "this wallet service does not keep request_id (an older release): nothing was sent; \
+         update ltr-walletd before paying with a request id"
+    )]
+    RequestIdUnsupported,
 }
 
 impl Error {

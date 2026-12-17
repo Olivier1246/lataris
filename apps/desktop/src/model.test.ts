@@ -45,6 +45,7 @@ import {
   hashrateText,
   launchNotice,
   maturityText,
+  availableText,
   updateLine,
   MAX_PEERS,
   MIN_SPAN_MS,
@@ -786,6 +787,7 @@ const update = (over: Partial<UpdateView> = {}): UpdateView => ({
   keys_built_in: true,
   enabled: true,
   available: null,
+  corrected: false,
   download_url: "https://lataris.com/download",
   checked_at: null,
   error: null,
@@ -795,7 +797,13 @@ const update = (over: Partial<UpdateView> = {}): UpdateView => ({
 
 describe("the update notice", () => {
   it("puts a newer version before everything else", () => {
-    expect(updateLine(update({ available: "0.2.0", error: "x", enabled: false }))).toEqual({ kind: "available", version: "0.2.0" });
+    expect(updateLine(update({ available: "0.2.0", error: "x", enabled: false }))).toEqual({ kind: "available", version: "0.2.0", corrected: false });
+  });
+
+  it("names a corrected build of the running version as such", () => {
+    expect(updateLine(update({ available: "0.1.1", corrected: true }))).toEqual({ kind: "available", version: "0.1.1", corrected: true });
+    expect(availableText("0.1.1", true)).toBe("A corrected build of your version, 0.1.1, is available");
+    expect(availableText("0.2.0", false)).toBe("Version 0.2.0 is available");
   });
 
   it("says why there is no answer", () => {

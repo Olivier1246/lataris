@@ -1415,3 +1415,128 @@ async fn failed_logins_are_limited_and_a_working_credential_still_passes() {
     let (st, _, text) = raw(&s, post_request(&s, &s.auth, &[json_ct], body)).await;
     assert_eq!(st, 200, "{text}");
 }
+
+/// Send every request in `requests` at the same time, each on its own connection; the status
+/// of each answer, in order.
+async fn statuses_at_once(s: &Server, requests: Vec<String>) -> Vec<u16> {
+    let addr = s.url.trim_start_matches("http://").to_owned();
+    tokio::task::spawn_blocking(move || {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = requests
+                .iter()
+                .map(|r| {
+                    let addr = addr.clone();
+                    scope.spawn(move || {
+                        use std::io::{Read, Write};
+                        let mut c = std::net::TcpStream::connect(addr).expect("connect");
+                        c.write_all(r.as_bytes()).expect("write");
+                        let mut out = String::new();
+                        c.read_to_string(&mut out).expect("read");
+                        out.split(' ')
+                            .nth(1)
+                            .and_then(|s| s.parse().ok())
+                            .expect("status")
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("thread"))
+                .collect()
+        })
+    })
+    .await
+    .unwrap()
+}
+
+/// A request with no `Authorization` header at all, or a scheme other than `Basic`: a plain
+/// 401 that spends nothing of the limit on failed logins. Thirty of them, then thirty wrong
+/// cookies, and the node's random cookie, never used before, still gets in: anyone on the
+/// machine can send requests, but nobody can lock the services that read the cookie out.
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_without_a_login_spend_nothing_and_the_cookie_always_passes() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let config = NodeConfig::new(dir.path(), Network::Regtest);
+    let cookie_dir = tempfile::tempdir().expect("tmp");
+    let auth = Auth::create_cookie(cookie_dir.path()).expect("cookie");
+    let mut s = start_with_auth(dir, config, auth).await;
+    s.auth = Auth::header_from_cookie(&cookie_dir.path().join(auth::COOKIE_FILE)).expect("read");
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]}"#;
+    let host = s.url.trim_start_matches("http://").to_owned();
+    let bare = |extra: &str| {
+        format!(
+            "POST / HTTP/1.1\r\nHost: {host}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    };
+    let mut requests: Vec<String> = (0..30).map(|_| bare("")).collect();
+    requests.extend((0..5).map(|_| bare("Authorization: Bearer x\r\n")));
+    requests.extend((0..5).map(|_| bare("Authorization: \r\n")));
+    let answers = statuses_at_once(&s, requests).await;
+    assert!(answers.iter().all(|st| *st == 401), "{answers:?}");
+    // Thirty wrong cookies: twenty are checked, the rest wait.
+    let wrong: Vec<String> = (0..30)
+        .map(|i| {
+            let h = Auth::header_for(auth::COOKIE_USER, &format!("guess{i}"));
+            post_request(&s, &h, &[("Content-Type", "application/json")], body)
+        })
+        .collect();
+    let answers = statuses_at_once(&s, wrong).await;
+    let free = usize::try_from(login_limit::SOURCE_FAILURES_PER_MINUTE).unwrap();
+    assert_eq!(
+        (
+            answers.iter().filter(|st| **st == 401).count(),
+            answers.iter().filter(|st| **st == 429).count()
+        ),
+        (free, 30 - free),
+        "{answers:?}"
+    );
+    // The cookie, never used before, passes all the same.
+    let (st, _, text) = raw(
+        &s,
+        post_request(&s, &s.auth, &[("Content-Type", "application/json")], body),
+    )
+    .await;
+    assert_eq!(st, 200, "{text}");
+    assert!(text.contains("\"result\":0"), "{text}");
+}
+
+/// The limit still holds for passwords a person chose: with the bucket spent, even the right
+/// `--rpcauth` password, never used before, waits (429), next to the random cookie. A generated
+/// `--rpcauth` password (the form `lataris-cli rpcauth` makes) passes, like the cookie.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_rpcauth_password_still_waits_once_the_limit_is_spent() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let config = NodeConfig::new(dir.path(), Network::Regtest);
+    let cookie_dir = tempfile::tempdir().expect("tmp");
+    let password = "correct horse battery staple";
+    let entry = auth::RpcAuthEntry::new("pool", Role::Mining, password).expect("user");
+    let (generated, explorer) = auth::RpcAuthEntry::generate("explorer", Role::Read).expect("user");
+    let auth = Auth::create_cookie(cookie_dir.path())
+        .expect("cookie")
+        .with_users(vec![entry, explorer])
+        .expect("users");
+    let s = start_with_auth(dir, config, auth).await;
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]}"#;
+    let json_ct = ("Content-Type", "application/json");
+    let wrong: Vec<String> = (0..30)
+        .map(|i| {
+            let h = Auth::header_for("pool", &format!("guess{i}"));
+            post_request(&s, &h, &[json_ct], body)
+        })
+        .collect();
+    let answers = statuses_at_once(&s, wrong).await;
+    assert!(answers.contains(&429), "{answers:?}");
+    let right = Auth::header_for("pool", password);
+    let (st, head, _) = raw(&s, post_request(&s, &right, &[json_ct], body)).await;
+    assert_eq!(st, 429);
+    assert!(head.contains("retry-after: "), "{head}");
+    // A wrong password of the generated form is not let through, and waits like any other.
+    let wrong = Auth::header_for("explorer", &"0".repeat(64));
+    let (st, _, _) = raw(&s, post_request(&s, &wrong, &[json_ct], body)).await;
+    assert_eq!(st, 429);
+    // The generated password, never used before, passes.
+    let right = Auth::header_for("explorer", &generated);
+    let (st, _, text) = raw(&s, post_request(&s, &right, &[json_ct], body)).await;
+    assert_eq!(st, 200, "{text}");
+}

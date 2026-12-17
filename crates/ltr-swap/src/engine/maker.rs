@@ -55,6 +55,7 @@ impl Engine {
         amount_c2: u64,
         ttl: u64,
     ) -> Result<Signed> {
+        self.new_swaps_open()?;
         if (self.paused)() {
             return Err(SwapError::Refused("paused".into()));
         }
@@ -79,6 +80,7 @@ impl Engine {
     /// `T_c = MTP_c + D_c` and store the swap. Nothing is locked until the taker's lock has K
     /// confirmations.
     pub fn maker_accept(&self, req: &AcceptRequest) -> Result<Signed> {
+        self.new_swaps_open()?;
         let identity = self.keys.maker_identity()?;
         if !req.quote.verify(&identity.public_key(), &self.genesis) {
             return Err(SwapError::Refused("not a quote of this maker".into()));
@@ -109,7 +111,8 @@ impl Engine {
         self.fresh_tips()?;
         let c1 = q.direction.c1();
         let c2 = q.direction.c2();
-        let t = Timeouts::for_direction(q.direction);
+        let schedule = crate::timeouts::schedule(self.networks, q.direction);
+        let (fund_by, lock_by) = self.deadlines(now, &schedule)?;
         let mtp1 = self.view(c1)?.mtp_max;
         let mtp2 = self.view(c2)?.mtp_max;
         let n = self.store.next_index()?;
@@ -121,13 +124,13 @@ impl Engine {
             amount_c2: q.amount_c2,
             hash_lock,
             t1: mtp1
-                .checked_add(t.d1)
+                .checked_add(schedule.timeouts.d1)
                 .ok_or_else(|| SwapError::overflow("T1"))?,
             t2: mtp2
-                .checked_add(t.d2)
+                .checked_add(schedule.timeouts.d2)
                 .ok_or_else(|| SwapError::overflow("T2"))?,
-            fund_by: now.saturating_add(self.fund_by_secs),
-            lock_by: now.saturating_add(self.lock_by_secs),
+            fund_by,
+            lock_by,
             confirmations_c1: confirmations(c1, self.networks),
             confirmations_c2: confirmations(c2, self.networks),
             taker_ltr_pk,
@@ -167,6 +170,7 @@ impl Engine {
             log: Vec::new(),
             version: 0,
             ltr_fees: crate::lataris::bump::LtrFees::default(),
+            sweeps: Vec::new(),
         };
         rec.note(now, "terms signed");
         // Created once: of two acceptances of one quote racing, only one stores its terms.
@@ -275,6 +279,18 @@ impl Engine {
             return Ok(());
         }
         let c1 = terms.direction.c1();
+        // Unpaid: nothing of the taker's lock anywhere, mempool included, after fund_by and its
+        // grace. A source that cannot be read stops this step instead (an error, not "nothing").
+        if self.clock.now() > terms.fund_by.saturating_add(super::FUND_GRACE)
+            && !self.taker_lock_seen(terms)?
+        {
+            self.set_state(
+                rec,
+                State::Abandoned,
+                "fund_by passed and no lock of the taker is visible: not locking",
+            );
+            return Ok(());
+        }
         let found = self.find_lock(terms, c1, terms.amount_c1)?;
         let k = u64::from(terms.confirmations_c1);
         let Some((lock, conf)) = found.filter(|(_, c)| *c >= k) else {
@@ -359,6 +375,21 @@ impl Engine {
                 self.set_state(rec, State::Locked, "locked LTR");
                 self.persist_then_send(rec, &raw, "Lataris lock")
             }
+        }
+    }
+
+    /// Whether any source shows the taker's lock on C1 (the agreed amount), confirmed or in its
+    /// mempool; an error when the sources cannot be read.
+    fn taker_lock_seen(&self, terms: &Terms) -> Result<bool> {
+        match terms.direction.c1() {
+            ChainId::Bitcoin => self
+                .btc
+                .any_output(&terms.btc_script_pubkey, terms.amount_c1),
+            _ => Ok(self
+                .ltr
+                .find_tree_outputs(&terms.lataris_root)?
+                .iter()
+                .any(|o| o.value == terms.amount_c1)),
         }
     }
 

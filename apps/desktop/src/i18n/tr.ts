@@ -359,6 +359,7 @@ export const tr: Readonly<Record<string, string>> = {
   "panels.checking": "Denetleniyor…",
   "panels.close": "Kapat",
   "panels.version_available": "{version} sürümü var",
+  "panels.corrected_build_available": "Sürümünüzün ({version}) düzeltilmiş bir derlemesi var",
   "panels.update_detail": "{url} adresinden indirin. Uygulama hiçbir şeyi kendi kendine yüklemez.",
   "panels.download": "İndirme sayfasını aç",
   "panels.preferences": "Tercihler",

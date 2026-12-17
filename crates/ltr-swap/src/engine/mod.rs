@@ -19,6 +19,7 @@
 
 pub mod maker;
 pub mod restore;
+pub mod sweep;
 pub mod taker;
 pub mod watchdog;
 
@@ -50,14 +51,40 @@ use crate::net::SwapNetworks;
 use crate::record::{LockOutPoint, RawTx, Role, State, SwapRecord};
 use crate::store::SwapStore;
 use crate::terms::Terms;
-use crate::timeouts::{Views, freshness};
+use crate::timeouts::{Schedule, Views, freshness};
 
 /// Seconds a quote is valid.
 pub const QUOTE_TTL: u64 = 60;
-/// The taker funds within this many seconds of acceptance.
-pub const FUND_BY_SECS: u64 = 600;
-/// The maker locks within this many seconds of acceptance.
-pub const LOCK_BY_SECS: u64 = 1_800;
+/// The taker funds within this many seconds of acceptance on the test networks; main's time
+/// depends on the pair ([`crate::timeouts::schedule`]).
+pub const FUND_BY_SECS: u64 = crate::timeouts::BASE_FUND_BY;
+/// The maker locks within this many seconds of acceptance on the test networks (as
+/// [`FUND_BY_SECS`]).
+pub const LOCK_BY_SECS: u64 = crate::timeouts::BASE_LOCK_BY;
+/// Refuse a new swap on Lataris's main network, before a quote, an acceptance or a funding:
+/// swaps there stay closed until what docs/lips/draft-swaps.md ("Security considerations",
+/// "Before swaps open on main") requires holds. Restores, claims, refunds and sweeps of existing
+/// swaps go on.
+pub fn check_main_open(lataris: ltr_primitives::Network) -> Result<()> {
+    if lataris == ltr_primitives::Network::Main {
+        return Err(SwapError::Refused(
+            "swaps are closed on the main network for now: their safety there needs more \
+             independent Lataris hash rate and more confirmed testing first"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_main_open`] for a Bitcoin pair's networks.
+pub fn check_bitcoin_open(networks: SwapNetworks) -> Result<()> {
+    check_main_open(networks.lataris)
+}
+
+/// A maker drops an acceptance this long after `fund_by` when no lock of the taker is visible at
+/// all, mempool included (15 minutes: a taker's clock may run 10 minutes behind, and its lock
+/// needs a moment to reach the sources).
+pub const FUND_GRACE: u64 = crate::timeouts::CLOCK_SKEW + 300;
 /// Blocks a claim or refund may wait unconfirmed before its fee is bumped.
 pub const BUMP_AFTER_BLOCKS: u64 = 2;
 /// Confirmations after which a claim or refund counts as done.
@@ -105,6 +132,8 @@ pub struct Engine {
     lock_by_secs: u64,
     /// One lock per swap (see the module documentation).
     swap_locks: Mutex<HashMap<[u8; 16], SwapLock>>,
+    /// New swaps on main allowed: only the tests that prove main's timings.
+    main_open: bool,
 }
 
 impl Engine {
@@ -136,9 +165,10 @@ impl Engine {
             funder: None,
             paused: Arc::new(|| false),
             locked: AtomicBool::new(false),
-            fund_by_secs: FUND_BY_SECS,
-            lock_by_secs: LOCK_BY_SECS,
+            fund_by_secs: u64::MAX,
+            lock_by_secs: u64::MAX,
             swap_locks: Mutex::new(HashMap::new()),
+            main_open: false,
         })
     }
 
@@ -149,6 +179,22 @@ impl Engine {
         self
     }
 
+    /// New swaps on main allowed despite [`check_main_open`]: the tests of main's timings.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn opened_on_main(mut self) -> Self {
+        self.main_open = true;
+        self
+    }
+
+    /// [`check_bitcoin_open`], unless [`Self::opened_on_main`].
+    pub(crate) fn new_swaps_open(&self) -> Result<()> {
+        if self.main_open {
+            return Ok(());
+        }
+        check_bitcoin_open(self.networks)
+    }
+
     /// The maker's kill switch.
     #[must_use]
     pub fn with_pause(mut self, paused: PauseFn) -> Self {
@@ -156,7 +202,10 @@ impl Engine {
         self
     }
 
-    /// The maker's `fund_by` and `lock_by`, in seconds after acceptance.
+    /// The most the maker gives the taker to fund (`fund_by_secs`) and holds a swap before it
+    /// locks (`lock_by_secs`), in seconds after acceptance; by default the networks' schedule.
+    /// Terms take the lesser time to fund and the schedule's wait after it; a swap whose
+    /// `lock_by` would pass `lock_by_secs` is refused ([`crate::timeouts::schedule`]).
     #[must_use]
     pub const fn with_deadlines(mut self, fund_by_secs: u64, lock_by_secs: u64) -> Self {
         self.fund_by_secs = fund_by_secs;
@@ -240,6 +289,12 @@ impl Engine {
                 "busy: the swap is being stepped, try again".into(),
             )),
         }
+    }
+
+    /// `fund_by` and `lock_by` of a swap accepted at `now` under `schedule`, within this
+    /// maker's deadlines ([`Self::with_deadlines`]).
+    pub(crate) fn deadlines(&self, now: u64, schedule: &Schedule) -> Result<(u64, u64)> {
+        deadlines_within(now, schedule, self.fund_by_secs, self.lock_by_secs)
     }
 
     /// Store `rec` as its next version (compare and swap: [`SwapError::Stale`] if the stored
@@ -708,6 +763,25 @@ impl Engine {
         rec.state = state;
         rec.note(self.clock.now(), format!("{state:?}: {why}"));
     }
+}
+
+/// `fund_by` and `lock_by` of a swap accepted at `now` under `schedule` by a maker giving at
+/// most `fund_by_secs` to fund and holding at most `lock_by_secs`: the lesser time to fund, then
+/// the schedule's wait for K confirmations; refused when that passes `lock_by_secs`.
+pub fn deadlines_within(
+    now: u64,
+    schedule: &Schedule,
+    fund_by_secs: u64,
+    lock_by_secs: u64,
+) -> Result<(u64, u64)> {
+    let fund = fund_by_secs.min(schedule.fund_by);
+    let lock = fund.saturating_add(schedule.lock_wait);
+    if lock > lock_by_secs {
+        return Err(SwapError::Config(format!(
+            "lock_by is {lock_by_secs} seconds; this pair needs {lock} on these networks"
+        )));
+    }
+    Ok((now.saturating_add(fund), now.saturating_add(lock)))
 }
 
 /// This engine runs Lataris–Bitcoin swaps; Ethereum pairs run in [`crate::eth::engine::EvmEngine`].

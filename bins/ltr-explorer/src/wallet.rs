@@ -163,11 +163,15 @@ impl Allowance {
         u64::try_from(left).unwrap_or(u64::MAX)
     }
 
-    /// Spend `n` units of `ip`'s, from each of its buckets, or say after how many seconds (at
-    /// least 1) they are back (then nothing is spent).
-    pub fn try_take(&self, ip: IpAddr, n: u64, now: Instant) -> Result<(), u64> {
-        let cost = u128::from(n).saturating_mul(u128::from(self.window_ms));
-        let mut t = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+    /// What each of `ip`'s buckets has now, and, if one has less than `cost` (units scaled by
+    /// the window in milliseconds), after how many seconds (at least 1) all of them have it.
+    fn have(
+        &self,
+        t: &HashMap<Prefix, (u128, Instant)>,
+        ip: IpAddr,
+        cost: u128,
+        now: Instant,
+    ) -> (Vec<(Prefix, u128)>, Option<u64>) {
         let have: Vec<(Prefix, u128)> = self
             .buckets(ip)
             .map(|(key, cap)| (key, self.tokens(cap, t.get(&key), now)))
@@ -178,10 +182,18 @@ impl Allowance {
             .filter(|(_, (_, h))| *h < cost)
             .map(|((_, cap), (_, h))| (cost - h).div_ceil(cap))
             .max();
-        if let Some(missing_ms) = wait_ms {
-            return Err(u64::try_from(missing_ms.div_ceil(1000))
-                .unwrap_or(u64::MAX)
-                .max(1));
+        let wait = wait_ms.map(|ms| u64::try_from(ms.div_ceil(1000)).unwrap_or(u64::MAX).max(1));
+        (have, wait)
+    }
+
+    /// Spend `n` units of `ip`'s, from each of its buckets, or say after how many seconds (at
+    /// least 1) they are back (then nothing is spent).
+    pub fn try_take(&self, ip: IpAddr, n: u64, now: Instant) -> Result<(), u64> {
+        let cost = u128::from(n).saturating_mul(u128::from(self.window_ms));
+        let mut t = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        let (have, wait) = self.have(&t, ip, cost, now);
+        if let Some(secs) = wait {
+            return Err(secs);
         }
         let new = have.iter().filter(|(k, _)| !t.contains_key(k)).count();
         if new > 0 && t.len() + new > self.max_tracked {
@@ -201,12 +213,83 @@ impl Allowance {
         Ok(())
     }
 
+    /// Give `n` units back to `ip`'s buckets (no bucket above its cap): what was taken for
+    /// something not delivered.
+    pub fn give_back(&self, ip: IpAddr, n: u64, now: Instant) {
+        let back = u128::from(n).saturating_mul(u128::from(self.window_ms));
+        let mut t = self.table.lock().unwrap_or_else(PoisonError::into_inner);
+        for (key, cap) in self.buckets(ip) {
+            if let Some(entry) = t.get(&key).copied() {
+                let full = cap * u128::from(self.window_ms);
+                let have = self.tokens(cap, Some(&entry), now);
+                t.insert(key, (have.saturating_add(back).min(full), now));
+            }
+        }
+    }
+
     /// Visitors remembered now.
     pub fn tracked(&self) -> usize {
         self.table
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .len()
+    }
+}
+
+/// Units taken from a visitor's [`Allowance`] before what they pay for is known exactly: on
+/// drop, whatever was taken beyond what [`Taken::settle`] kept goes back, so a read that fails,
+/// a transaction left out and a request dropped midway cost nothing.
+struct Taken<'a> {
+    allowance: &'a Allowance,
+    ip: IpAddr,
+    held: u64,
+    kept: u64,
+}
+
+impl<'a> Taken<'a> {
+    /// Take `n` units of `ip`'s now, or say after how many seconds they are back.
+    fn take(allowance: &'a Allowance, ip: IpAddr, n: u64) -> Result<Self, u64> {
+        allowance.try_take(ip, n, Instant::now())?;
+        Ok(Self {
+            allowance,
+            ip,
+            held: n,
+            kept: 0,
+        })
+    }
+
+    /// Charge `n` units of `ip`'s: kept from what `taken` holds when it holds some, else taken
+    /// now.
+    fn charge(
+        taken: &mut Option<Self>,
+        allowance: &Allowance,
+        ip: IpAddr,
+        n: u64,
+    ) -> Result<(), u64> {
+        match taken {
+            Some(t) => t.settle(n),
+            None => allowance.try_take(ip, n, Instant::now()),
+        }
+    }
+
+    /// Keep `n` units: the rest goes back on drop; more than was taken is taken now.
+    fn settle(&mut self, n: u64) -> Result<(), u64> {
+        if n > self.held {
+            self.allowance
+                .try_take(self.ip, n - self.held, Instant::now())?;
+            self.held = n;
+        }
+        self.kept = n;
+        Ok(())
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        let back = self.held.saturating_sub(self.kept);
+        if back > 0 {
+            self.allowance.give_back(self.ip, back, Instant::now());
+        }
     }
 }
 
@@ -335,6 +418,7 @@ impl From<ExplorerError> for WalletError {
             ExplorerError::BadRequest(m) => Self::bad(m),
             ExplorerError::NotFound(m) => Self::new(StatusCode::NOT_FOUND, "not_found", m),
             ExplorerError::TooMany => Self::limited("rate_limited", "slow down", 1),
+            ExplorerError::Busy(m) => Self::busy(&m),
             ExplorerError::Node(_) | ExplorerError::Rejected(_) => {
                 Self::unavailable("the node did not answer")
             }
@@ -658,28 +742,54 @@ async fn txs(
         let mut refused: Option<u64> = None;
         let mut permit = None;
         for txid in &txids {
+            // Budget taken before a read, settled once its exact size is known.
+            let mut taken: Option<Taken<'_>> = None;
             // Where it is: the mempool first, then a block.
-            let (tx, place): (Arc<Transaction>, Option<(u32, u32)>) =
-                if let Some(m) = pool.txs.get(txid) {
-                    (Arc::clone(&m.tx), None)
-                } else if let Some(loc) = snap.tx(txid)? {
+            let (tx, place): (Arc<Transaction>, Option<(u32, u32)>) = if let Some(m) =
+                pool.txs.get(txid)
+            {
+                (Arc::clone(&m.tx), None)
+            } else if let Some(loc) = snap.tx(txid)? {
+                let tx = if let Some(tx) = ex.cached_tx(txid) {
+                    tx
+                } else {
+                    // Before any read, its cost from the index's size (else its block's) is taken
+                    // from the budget: what cannot be sent is never read, nor paid twice.
+                    let block_size = snap.block(&loc.block)?.map_or(0, |r| r.size);
+                    let cost = (loc.size.unwrap_or(block_size) as usize).saturating_mul(2);
+                    if sent.saturating_add(cost) > w.cfg.response_cap && !out.is_empty() {
+                        truncated = true;
+                        break;
+                    }
+                    match Taken::take(&w.bytes, who.0, cost as u64) {
+                        Ok(t) => taken = Some(t),
+                        Err(retry) => {
+                            truncated = true;
+                            refused = Some(retry);
+                            break;
+                        }
+                    }
                     if permit.is_none() {
                         permit = Some(w.gate.acquire().ok_or_else(|| {
                             WalletError::busy("the node is busy reading blocks: try again shortly")
                         })?);
                     }
-                    (
-                        ex.confirmed_tx(txid, &loc.block)?,
-                        Some((loc.height, loc.position)),
-                    )
-                } else {
-                    out.push(json!({ "txid": txid.to_string(), "status": "unknown" }));
-                    continue;
+                    ex.confirmed_tx(txid, &loc, block_size)?
                 };
+                (tx, Some((loc.height, loc.position)))
+            } else {
+                out.push(json!({ "txid": txid.to_string(), "status": "unknown" }));
+                continue;
+            };
             let hex = hex::encode(tx.encode());
             let cost = hex.len();
             let over_cap = sent.saturating_add(cost) > w.cfg.response_cap && !out.is_empty();
-            let budget = w.bytes.try_take(who.0, cost as u64, Instant::now());
+            // Nothing is charged for what is not sent: what was taken before the read goes back.
+            let budget = if over_cap {
+                Ok(())
+            } else {
+                Taken::charge(&mut taken, &w.bytes, who.0, cost as u64)
+            };
             if over_cap || budget.is_err() {
                 truncated = true;
                 refused = budget.err();

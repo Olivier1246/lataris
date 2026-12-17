@@ -46,9 +46,9 @@ export const fr: Readonly<Record<string, string>> = {
   "route.wallets.h1": "Portefeuilles",
   "route.wallets.title": "Portefeuilles",
   "route.wallets.label": "Portefeuilles",
-  "route.wallets.description": "L’application de bureau, le portefeuille web, les swaps, les demandes de paiement, le contrôle des pièces, les mots de récupération, la signature hors ligne et le multisig.",
+  "route.wallets.description": "L’application de bureau, le portefeuille web, les swaps sur le réseau de test, les demandes de paiement, le contrôle des pièces, les mots de récupération, la signature hors ligne et le multisig.",
   "route.wallets.seo.title": "Portefeuilles Lataris : bureau, web et Android",
-  "route.wallets.seo.description": "Portefeuilles Lataris : bureau, web et Android, avec swaps, demandes de paiement, contrôle des pièces, mots de récupération, signature hors ligne et multisig.",
+  "route.wallets.seo.description": "Portefeuilles Lataris : bureau, web et Android, avec swaps sur le réseau de test, demandes de paiement, contrôle des pièces, mots de récupération, signature hors ligne et multisig.",
   "route.run-a-node.h1": "Lancer un nœud",
   "route.run-a-node.title": "Lancer un nœud",
   "route.run-a-node.label": "Lancer un nœud",
@@ -151,7 +151,7 @@ export const fr: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "Télécharger l’AppImage",
   "dd.all": "[Tous les téléchargements et comment les vérifier](/download)",
   "dd.check.title": "Vérifier un téléchargement",
-  "dd.check.text": "Chaque version liste le SHA-256 de chaque fichier dans SHA256SUMS, signé par les mainteneurs. La [page de téléchargement](/download#check) donne la commande pour chaque système. Si les valeurs correspondent, vous avez bien le fichier construit par les mainteneurs.",
+  "dd.check.text": "Chaque version liste le SHA-256 de ses fichiers dans SHA256SUMS, signé par les mainteneurs. La [page de téléchargement](/download#check) donne la commande pour chaque système. Si les valeurs correspondent, vous avez bien le fichier construit par les mainteneurs.",
   "dd.check.more": "Comment vérifier les signatures d’une version",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "Des signatures fondées sur les mathématiques des réseaux euclidiens, conçues pour résister aux ordinateurs quantiques.",
@@ -624,6 +624,7 @@ export const fr: Readonly<Record<string, string>> = {
   "download.lede": "L’application de bureau fait tourner un nœud et un portefeuille Lataris sur votre ordinateur. Elle rejoint seule le réseau principal, et le réseau de test lorsque vous le choisissez dans les paramètres ; vos clés ne quittent jamais la machine.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Version {version}. [Notes de version]({url})",
+  "download.corrected": "L’application de bureau vous prévient lorsqu’une compilation corrigée de votre version est disponible.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**Sur un téléphone, utilisez le portefeuille dans votre navigateur.** L’application de cette page est destinée aux ordinateurs Windows, macOS et Linux.",
@@ -651,13 +652,14 @@ export const fr: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "Vérifiez votre téléchargement",
-  "download.check.p1": "Chaque version liste le SHA-256 de chaque fichier dans [{file}]({url}), signé par les mainteneurs. Téléchargez-le dans le dossier qui contient votre fichier, calculez le hash du fichier et comparez-le avec la ligne du fichier dans {file}. S’ils correspondent, vous avez bien le fichier construit par les mainteneurs.",
+  "download.check.p1": "Chaque version liste le SHA-256 de ses fichiers dans [{file}]({url}), signé par les mainteneurs. Téléchargez-le dans le dossier qui contient votre fichier, calculez le hash du fichier et comparez-le avec la ligne du fichier dans {file}. S’ils correspondent, vous avez bien le fichier construit par les mainteneurs.",
   "download.check.p2": "La commande pour votre ordinateur se trouve à côté de ce texte. Elle affiche une longue ligne de lettres et de chiffres ; les huit premiers et les huit derniers caractères suffisent pour comparer à l’œil.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, dans PowerShell",
   "download.check.mac": "macOS, dans Terminal",
   "download.check.linux": "Linux",
   "download.check.android": "Android, sur un ordinateur ou dans une application de terminal",
+  "download.check.mac.note": "Les fichiers macOS sont listés dans [{file}]({url}), que les mainteneurs signent de la même manière. Utilisez-le à la place de SHA256SUMS pour les fichiers .dmg.",
   "download.check.android.note": "Les fichiers Android sont répertoriés dans [{file}]({url}), que les mainteneurs signent de la même manière. Utilisez-le à la place de SHA256SUMS pour les fichiers .apk.",
   "download.check.caption": "Fichiers de la version {version}",
   "download.check.col.file": "Fichier",
@@ -712,7 +714,7 @@ export const fr: Readonly<Record<string, string>> = {
   "wallets.web.li5": "Le navigateur peut déverrouiller le portefeuille cinq minutes au plus, et ne revoit jamais les mots de récupération une fois créés.",
   "wallets.web.li6": "Chaque modification exige le cookie de session, un jeton CSRF et une requête de même origine. Les pages d’autres origines, le DNS rebinding et l’encadrement sont refusés.",
   "wallets.swaps.title": "Swaps",
-  "wallets.swaps.p1": "Échangez des LTR contre Bitcoin, Ether ou USDC, ou inversement, dans l’application de bureau (sur le réseau principal et sur le réseau de test) et dans l’application Android. Les deux pièces sont verrouillées par un même hash, et personne ne détient les deux côtés. Le retrait d’une pièce révèle le secret qui permet à l’autre partie de retirer l’autre, et si quelque chose s’interrompt, chaque partie récupère ses propres pièces après un délai d’expiration.",
+  "wallets.swaps.p1": "Les swaps sont fermés sur le réseau principal : là, les LTR viennent du minage. Sur le réseau de test, vous pouvez échanger des LTR contre Bitcoin, Ether ou USDC, ou inversement, dans l’application de bureau et dans l’application Android. Un swap commencé plus tôt peut encore être terminé ou remboursé. Les deux pièces sont verrouillées par un même hash, et personne ne détient les deux côtés. Le retrait d’une pièce révèle le secret qui permet à l’autre partie de retirer l’autre, et si quelque chose s’interrompt, chaque partie récupère ses propres pièces après un délai d’expiration.",
   "wallets.swaps.li1": "L’application demande un cours à un maker, valable {seconds} secondes, et vous l’acceptez.",
   "wallets.swaps.li2": "L’onglet Swap répertorie les paires. Une paire qui n’est pas ouverte sur votre réseau est indiquée comme non ouverte.",
   "wallets.swaps.li3": "Les clés de vos swaps proviennent de vos 24 mots de récupération. Si l’appareil est effacé, l’application reconstruit vos swaps à partir des mots et des chaînes.",
@@ -1049,7 +1051,7 @@ export const fr: Readonly<Record<string, string>> = {
   "faq.get.q": "Comment en obtenir ?",
   "faq.get.a": "Téléchargez l’[application de bureau](/download) pour Windows, macOS ou Linux : elle exécute un nœud et un portefeuille sur votre ordinateur et rejoint le réseau principal par défaut. Vous pouvez aussi ouvrir le [portefeuille dans votre navigateur](url:wallet). Le projet ne vend aucun LTR : chaque pièce est minée.",
   "faq.ltr.q": "Où obtenir des LTR ?",
-  "faq.ltr.a": "En les minant ou en les obtenant par swap. [Minez](/mining) sur le processeur de votre ordinateur, en solo ou par l’intermédiaire d’un pool. Vous pouvez aussi échanger Bitcoin, Ether ou USDC contre des LTR dans l’application de bureau : voir [Swaps](/wallets#swaps). Le projet ne vend aucun LTR, et il n’y a ni préminage, ni vente de jetons, ni allocation : chaque pièce est minée.",
+  "faq.ltr.a": "En les minant. [Minez](/mining) sur le processeur de votre ordinateur, en solo ou par l’intermédiaire d’un pool. Échanger Bitcoin, Ether ou USDC contre des LTR est fermé sur le réseau principal et se fait sur le réseau de test, où les pièces n’ont aucune valeur : voir [Swaps](/wallets#swaps). Le projet ne vend aucun LTR, et il n’y a ni préminage, ni vente de jetons, ni allocation : chaque pièce est minée.",
   "faq.live.q": "Quand le réseau principal a-t-il démarré ?",
   "faq.live.a": "Le réseau principal a démarré à {date}. Son bloc de genèse est fixé dans le code et porte cette heure. Les {blocks} premiers blocs ne versent aucune subvention, il n’y a donc aucune récompense à devancer la difficulté au démarrage. Voir [Minage](/mining#launch).",
   "faq.live.provisional": "Le réseau principal démarre à son bloc de genèse, publié au lancement, et les nœuds n’acceptent les blocs principaux qu’à partir de deux heures avant son heure. Les {blocks} premiers blocs ne versent aucune subvention, il n’y a donc aucune récompense à devancer la difficulté au démarrage. Voir [Minage](/mining#launch).",
@@ -1076,7 +1078,7 @@ export const fr: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "**Le service de portefeuille** derrière [wallet.lataris.com](url:wallet) et [testnet-wallet.lataris.com](url:testnetwallet) voit les adresses sur lesquelles un portefeuille web fait une demande, afin de répondre avec leurs pièces et leur historique. Il ne conserve aucun journal de ces demandes.",
   "faq.keeps.language": "**L’indication de langue** recherche le pays correspondant à l’adresse d’un visiteur dans un fichier local et ne conserve rien. [Géolocalisation IP par DB-IP](https://db-ip.com) (CC BY 4.0).",
   "faq.updates.q": "L’application de bureau vérifie-t-elle la disponibilité des mises à jour ?",
-  "faq.updates.a": "Une fois par jour, elle demande à lataris.com un petit fichier signé qui indique la version la plus récente. La requête ne transmet aucun cookie, utilise un User-Agent générique et ne contient aucune de vos données : ni adresse, ni clé, ni identifiant. Lorsqu’une version plus récente existe, l’application affiche une notification qui renvoie vers la [page de téléchargement](/download) ; elle n’installe jamais rien elle-même. Désactivez cette vérification dans les paramètres de l’application.",
+  "faq.updates.a": "Une fois par jour, elle demande à lataris.com un petit fichier signé qui indique la version la plus récente. La requête ne transmet aucun cookie, utilise un User-Agent générique et ne contient aucune de vos données : ni adresse, ni clé, ni identifiant. Lorsqu’une version plus récente existe, ou une compilation corrigée de votre propre version, l’application affiche une notification qui renvoie vers la [page de téléchargement](/download) ; elle n’installe jamais rien elle-même. Désactivez cette vérification dans les paramètres de l’application.",
   "faq.report.q": "Comment signaler un problème de sécurité ?",
   "faq.report.a": "En privé, par le biais du [signalement privé de vulnérabilités de GitHub](url:report), jamais dans un ticket public. Consultez [Sécurité](/security#report) pour savoir quoi inclure.",
   "faq.code.q": "Où se trouve le code ?",

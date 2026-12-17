@@ -113,6 +113,14 @@ total the answer is `503` with `Retry-After: 30`. Queries run on threads of thei
 index or ask the node: at most `--max-queries` (32) are answered at once, a request waits up to 5
 seconds for its turn, then gets `503` with `Retry-After: 2`; `/api/health` never waits.
 
+Reads of whole blocks and transactions from the node share one memory limit, 128 MB for every request
+together. Before a read asks the node it reserves what it will take, from the size the index already
+knows: six times the block's or the transaction's size (for a transaction also its block's size, which
+the node reads to find it). A transaction's answer reserves sixteen times its size while it is built.
+A read that finds no room within 2 seconds is answered `503` with `Retry-After: 2`. Only one read of a
+given block or transaction runs at a time: other requests for it wait for that read and share its
+result, and a failed read is answered to all of them and not kept, so the next request reads again.
+
 Connections are capped too, since one request can hold a socket for a long time (an events stream, or
 headers sent slowly). One address may hold `--max-connections-per-address` open connections (32), an
 IPv6 /48 four times as many; further ones are closed at once. Past `--max-connections` in all (512), new
@@ -294,7 +302,7 @@ the network; on testnet and regtest every page also shows the hatched band, and 
 |---|---|---|
 | `heights` | height | block hash |
 | `blocks` | block hash | header, height, size, weight, tx count, fees, coinbase value |
-| `txs` | txid | block hash, height, position in block |
+| `txs` | txid | block hash, height, position in block, serialized size (rows written before the size was kept have none: their block's size bounds it) |
 | `outputs` | outpoint | value, lock, height, coinbase flag, spending txid and input (once spent) |
 | `addr_stats` | address key | balance, total received, total sent, tx count, UTXO count |
 | `addr_txs` | address key ‖ height ‖ position | txid, received, sent |
@@ -333,7 +341,9 @@ exact in JavaScript. Hashes and txids are lower-case hex in display order. Error
 `{"error": "<message>"}` with status 400 (bad input), 404 (not found), 429 (over the rate limit or a
 visitor's cap, with `Retry-After`) or 503 (node unreachable; or busy, with `Retry-After`).
 Responses for confirmed data that cannot change (a block by hash, a transaction confirmed 6+ times)
-are cached in memory. Their `confirmations` field is recomputed per request.
+are cached in memory, bounded by bytes: 32 MB of block transaction lists (none over 4 MB) and 64 MB of
+transactions (none over 1 MB; a larger one is read again when asked for). Their `confirmations` field is
+recomputed per request.
 
 | Route | Returns |
 |---|---|
@@ -392,7 +402,14 @@ wallet already trusts. `after`: `{height, pos}` from an earlier answer's `next`.
 in the order asked. `status` is `mempool`, `confirmed` (with its block's `height` and `pos`) or `unknown`
 (no `hex`). The answer stops at 2 MiB of hexadecimal text and sets `truncated`: what is left out is not listed,
 ask for it again. A confirmed transaction is read from the node (four reads at once for every visitor
-together; a request waits up to 2 seconds for its turn, then is answered `503` `busy` with `Retry-After`).
+together; a request waits up to 2 seconds for its turn, then is answered `503` `busy` with `Retry-After`;
+the explorer's shared limit on node reads applies as well). Its size is taken from the index before it is
+read: a transaction that would pass the answer's cap (after the first) or the visitor's byte budget is not
+read at all, and the answer is cut there as before (`truncated`, or `429` `byte_budget` when nothing fits).
+For index rows written before sizes were kept, the block's size stands in for the transaction's. That
+estimate is taken from the budget before the read, so parallel requests cannot all spend the same budget,
+and what it exceeds the exact size by goes back, all of it for a transaction left out, a read that fails
+or a request dropped midway.
 
 **`/fees`.** Rates in units per virtual byte, kept for 30 seconds. `floor` is the node's least relay fee rate;
 `fast`, `normal` and `slow` are the node's estimates for about 2, 6 and 24 blocks, never below `floor`.

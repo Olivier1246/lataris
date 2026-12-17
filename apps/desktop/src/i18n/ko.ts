@@ -352,6 +352,7 @@ export const ko: Readonly<Record<string, string>> = {
   "panels.checking": "확인 중…",
   "panels.close": "닫기",
   "panels.version_available": "버전 {version}을(를) 사용할 수 있어요",
+  "panels.corrected_build_available": "사용 중인 버전 {version}의 수정된 빌드를 사용할 수 있어요",
   "panels.update_detail": "{url}에서 다운로드하세요. 앱은 스스로 아무것도 설치하지 않아요.",
   "panels.download": "다운로드 페이지 열기",
   "panels.preferences": "환경설정",

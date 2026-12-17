@@ -387,6 +387,7 @@ export const ar: Readonly<Record<string, string>> = {
   "panels.checking": "جارٍ الفحص…",
   "panels.close": "إغلاق",
   "panels.version_available": "الإصدار {version} متاح",
+  "panels.corrected_build_available": "يتوفر بناء مصحّح لإصدارك {version}",
   "panels.update_detail": "نزّله من {url}. لا يثبّت التطبيق أي شيء بنفسه أبدًا.",
   "panels.download": "فتح صفحة التنزيل",
   "panels.preferences": "التفضيلات",

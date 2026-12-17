@@ -243,9 +243,11 @@ const fn def(network: Network) -> NetDef {
             policy_tree_activation: Some(0),
             // An hour of blocks (docs/LIGHT.md).
             light_window: 60,
-            // 0 at launch: a new chain has no work to require. A release after launch raises it to a
-            // recent block's work ([P2P-19], [P2P-5]).
-            minimum_chain_work: [0; 4],
+            // [P2P-19], [P2P-5]: the chain work of block 2,500
+            // (6b7edfa4a94a5c73cfcb1abdb362d57932fe793c2bae0f2b29088812454522e1), 818,247,582, summed from
+            // every header's bits from genesis and equal to the public explorer's figure; 1,656 blocks
+            // below the tip when it was set. 0 at launch.
+            minimum_chain_work: [0x30c5_779e, 0, 0, 0],
         },
         Network::Devnet => NetDef {
             // [POW-1], ADR 0022: about 2^10 hashes a block at the limit, so any machine can mine it.
@@ -489,13 +491,13 @@ mod tests {
     #[test]
     fn main_launches_with_no_checkpoint_snapshot_or_work_floor() {
         // covers: [CHAIN-6] [P2P-19]
-        // Lataris has no consensus checkpoints. At launch main also has no light checkpoint, no
+        // Lataris has no consensus checkpoints. At launch main also had no light checkpoint, no
         // trusted UTXO snapshot and a minimum chain work of 0; releases after launch add them from
-        // main's own chain.
+        // main's own chain. The first raised the minimum chain work to block 2,500's.
         let main = params(Network::Main);
         assert_eq!(main.light_checkpoint, None);
         assert_eq!(main.assume_utxo, Vec::<AssumeUtxo>::new());
-        assert_eq!(main.minimum_chain_work, U256::ZERO);
+        assert_eq!(main.minimum_chain_work, U256::from(818_247_582u64));
     }
 
     #[test]
@@ -678,10 +680,16 @@ mod tests {
     fn minimum_chain_work_is_per_network_and_zero_at_launch() {
         // covers: [P2P-19] [P2P-5]
         // Each network's value comes from its own table entry, so a release can raise one (main
-        // or the public testnet, devnet) without touching the others. At launch all are 0.
+        // or the public testnet, devnet) without touching the others. At launch all were 0; main's
+        // is now block 2,500's chain work, far below its tip's and above a fresh chain's.
         for n in Network::ALL {
-            assert_eq!(params(n).minimum_chain_work, U256::ZERO, "{n}");
-            assert_eq!(def(n).minimum_chain_work, [0; 4], "{n}");
+            let want = if n == Network::Main {
+                U256::from(818_247_582u64)
+            } else {
+                U256::ZERO
+            };
+            assert_eq!(params(n).minimum_chain_work, want, "{n}");
+            assert_eq!(U256::from_limbs(def(n).minimum_chain_work), want, "{n}");
         }
     }
 

@@ -9,6 +9,12 @@
 //                              server cannot offer an old signed release (and its known bugs) as an update.
 // The worker's script holds the SHA-384 of every other file of its build, so signing /sw.js signs them
 // all. docs/RELEASE.md ("The browser wallet") describes the files; sw.ts fetches them.
+//
+// That answer is about the release the site serves now, as the worker's own fetches see it: a server may
+// send the browser's update check another /sw.js than the one it shows the worker. Whether the build that
+// RUNS is a signed release is a second question (runningIsListed): the signed sums must list
+// wallet/build.json with the SHA-256 of the /build.json served now, and that file must name the running
+// worker's own build hash, which its script embeds.
 
 import { assertEd25519, keyBlob, Unsupported, verifySshsig } from "./sshsig";
 
@@ -112,4 +118,49 @@ export async function checkRelease(input: ReleaseInput): Promise<ReleaseStatus> 
   const listed = (name: string, hash: string) => hash !== "" && lines.some((l) => l.hash === hash.toLowerCase() && l.name === name);
   if (!listed(`${dir}/sw.js`, swHash) || !listed(`${dir}/release/current.json`, currentHash)) return "unsigned";
   return build !== null && build >= minBuild ? "signed" : "unsigned";
+}
+
+/** What {@link runningIsListed} weighs. */
+export interface RunningInput {
+  /** SHA256SUMS, the exact bytes served; its signatures already checked ({@link checkRelease} said "signed"). */
+  sums: Uint8Array;
+  /** SHA-256 (hex) of the /build.json the site serves now ("" when there is none). */
+  buildJsonHash: string;
+  /** Its `hash`, the build's name (SHA-384, hex); null when it has none. */
+  buildJsonBuild: string | null;
+  /** The running worker's own build hash (its embedded pin). */
+  build: string;
+  /** The build's folder in the release's web/ folder (`wallet`, or `wallet-testnet`). */
+  dir?: string;
+}
+
+/** /build.json's `hash` (vite/pinned-sw.ts writes `{hash, number, files}`); null when it has none. */
+export function parseBuildJson(bytes: Uint8Array): string | null {
+  try {
+    const doc: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (typeof doc !== "object" || doc === null) return null;
+    const { hash } = doc as { hash?: unknown };
+    // Compared with the running worker's own hash only, so any other string simply never matches.
+    return typeof hash === "string" && hash !== "" ? hash : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the RUNNING build is the signed release: the signed sums list `<dir>/build.json` with the hash of
+ * the /build.json served now, and that file names the running worker's build. Only to be asked once
+ * {@link checkRelease} answered "signed" for the same sums.
+ */
+export function runningIsListed(input: RunningInput): boolean {
+  const dir = input.dir ?? MAIN_DIR;
+  if (input.buildJsonHash === "" || input.buildJsonBuild === null || input.buildJsonBuild !== input.build) return false;
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(input.sums);
+  } catch {
+    return false;
+  }
+  const want = input.buildJsonHash.toLowerCase();
+  return parseSums(text).some((l) => l.name === `${dir}/build.json` && l.hash === want);
 }

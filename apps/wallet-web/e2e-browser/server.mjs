@@ -11,6 +11,12 @@
 // visitor's address, and `POST http://127.0.0.1:<control port>/visitor` (not on the site's origin) starts
 // the next one. Run the explorer with --real-ip-header X-Forwarded-For.
 //
+// The release check's test (e2e-browser/release.spec.ts) runs a site of its own with LTR_SITE_OTHER_SW set to a
+// file: while it is on (`POST <control>/other-sw/on`, or LTR_SITE_OTHER_SW_ON=1 from the start), the browser's own
+// fetch of /sw.js (Sec-Fetch-Dest: serviceworker: registering and updating a worker) gets that file, and every
+// other fetch of /sw.js, the worker's release check among them, gets the build's: a server that shows the check
+// another worker than the one the browser installs.
+//
 // node:http only, no dependencies.
 
 import { createReadStream, readFileSync, statSync } from "node:fs";
@@ -30,6 +36,8 @@ const controlPort = Number(controlArg);
 let visitor = 1;
 const visitorAddress = () => `10.${(visitor >> 16) & 255}.${(visitor >> 8) & 255}.${visitor & 255}`;
 const here = path.dirname(fileURLToPath(import.meta.url));
+const otherSw = process.env.LTR_SITE_OTHER_SW || null;
+let otherSwOn = process.env.LTR_SITE_OTHER_SW_ON === "1";
 const caddy = readFileSync(path.join(here, "../../../contrib/deploy/templates/caddy/sites/wallet.caddy"), "utf8");
 
 /** The `header { … }` block of wallet.caddy: `Name "value"` lines. */
@@ -171,6 +179,9 @@ createServer((req, res) => {
     return send(res, 404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }, "not found");
   }
   if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, {}, "method not allowed");
+  if (otherSw && otherSwOn && p === "/sw.js" && req.headers["sec-fetch-dest"] === "serviceworker") {
+    return send(res, 200, { "Content-Type": types[".js"], "Cache-Control": "no-cache" }, req.method === "HEAD" ? "" : readFileSync(otherSw));
+  }
   serveStatic(req, res, p);
 }).listen(port, "127.0.0.1", () => {
   console.log(`wallet site on http://127.0.0.1:${port}`);
@@ -186,6 +197,11 @@ createServer((req, res) => {
   if (req.method === "GET" && req.url === "/log") {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify(requestLog));
+  }
+  if (req.method === "POST" && (req.url === "/other-sw/on" || req.url === "/other-sw/off")) {
+    otherSwOn = req.url === "/other-sw/on";
+    res.writeHead(200).end();
+    return;
   }
   if (req.method === "POST" && req.url === "/log/clear") {
     requestLog.length = 0;

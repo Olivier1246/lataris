@@ -27,16 +27,8 @@ pub struct SyncStatus {
     pub last_synced: Option<u64>,
 }
 
-/// Who unlocked the wallet last.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UnlockOrigin {
-    /// The command-line client (the cookie-authenticated API), or the only user of a host that
-    /// has no other.
-    Cli,
-    /// The browser session with this id: only that session may sign with it; every other one
-    /// sees the wallet locked.
-    Web(String),
-}
+/// Who made an unlock: kept by the wallet with its secrets ([`Wallet::unlock_as`]).
+pub use ltr_wallet::UnlockOrigin;
 
 /// Whoever runs the methods.
 pub trait Host: Send + Sync {
@@ -59,14 +51,22 @@ pub trait Host: Send + Sync {
     fn passwords(&self) -> &PasswordGuard;
     /// Who made the current unlock, if the wallet is unlocked.
     fn unlock_origin(&self) -> Option<UnlockOrigin>;
-    /// Record an unlock by `origin` ending at `deadline` (`None`: until locked). Called with the
-    /// wallet's lock held, right after the unlock.
-    fn note_unlock(&self, origin: UnlockOrigin, deadline: Option<Instant>);
+    /// Record an unlock ending at `deadline` (`None`: until locked). Called with the wallet's
+    /// lock held, right after the unlock; who made it the wallet keeps itself
+    /// ([`Wallet::unlock_origin`]).
+    fn note_unlock(&self, deadline: Option<Instant>);
     /// Record that the wallet was locked (or is about to be unlocked again).
     fn note_lock(&self);
     /// Forget the wallet's synced blocks so the chain is scanned again; with `gap`, first widen
-    /// the address window ([WAL-5]). Returns the window kept.
-    fn rescan(&self, w: &Mutex<Wallet>, gap: Option<u32>) -> Result<u32, WalletError>;
+    /// the address window ([WAL-5]). Returns the window kept. With `own`, only while the wallet
+    /// is unlocked by `own` (a browser session's rescan), checked under the same lock as the
+    /// rescan.
+    fn rescan(
+        &self,
+        w: &Mutex<Wallet>,
+        gap: Option<u32>,
+        own: Option<&UnlockOrigin>,
+    ) -> Result<u32, WalletError>;
     /// Invoice webhook delivery, for the health check (`None`: this host has none).
     fn webhook_info(&self) -> Option<Value> {
         None
@@ -87,6 +87,10 @@ pub trait Host: Send + Sync {
     /// Make `w` the loaded wallet (after create or restore) and start syncing it.
     #[cfg(feature = "native")]
     fn install(&self, w: Wallet);
+    /// Held from the check that no wallet is loaded to the new wallet's install, so two
+    /// creations at once never both make one (finding W-2).
+    #[cfg(feature = "native")]
+    fn create_lock(&self) -> &Mutex<()>;
 }
 
 /// Inside `impl Host for …` of a host that has no wallet directory (the browser wallet's worker):
@@ -103,6 +107,10 @@ macro_rules! no_wallet_directory {
         }
         fn install(&self, w: $crate::host::HostWallet) {
             drop(w);
+        }
+        fn create_lock(&self) -> &::std::sync::Mutex<()> {
+            static NO_CREATION: ::std::sync::Mutex<()> = ::std::sync::Mutex::new(());
+            &NO_CREATION
         }
     };
 }

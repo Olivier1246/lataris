@@ -46,9 +46,9 @@ export const tr: Readonly<Record<string, string>> = {
   "route.wallets.h1": "Cüzdanlar",
   "route.wallets.title": "Cüzdanlar",
   "route.wallets.label": "Cüzdanlar",
-  "route.wallets.description": "Masaüstü uygulaması, web cüzdanı, takaslar, ödeme talepleri, coin kontrolü, kurtarma kelimeleri, çevrimdışı imzalama ve çoklu imza.",
+  "route.wallets.description": "Masaüstü uygulaması, web cüzdanı, Test ağında takaslar, ödeme talepleri, coin kontrolü, kurtarma kelimeleri, çevrimdışı imzalama ve çoklu imza.",
   "route.wallets.seo.title": "Lataris cüzdanları: masaüstü, web ve Android",
-  "route.wallets.seo.description": "Lataris cüzdanları: masaüstü, web ve Android; takaslar, ödeme talepleri, coin kontrolü, kurtarma kelimeleri, çevrimdışı imzalama ve çoklu imza ile.",
+  "route.wallets.seo.description": "Lataris cüzdanları: masaüstü, web ve Android; Test ağında takaslar, ödeme talepleri, coin kontrolü, kurtarma kelimeleri, çevrimdışı imzalama ve çoklu imza ile.",
   "route.run-a-node.h1": "Düğüm çalıştırın",
   "route.run-a-node.title": "Düğüm çalıştırın",
   "route.run-a-node.label": "Düğüm çalıştırın",
@@ -151,7 +151,7 @@ export const tr: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "AppImage dosyasını indir",
   "dd.all": "[Tüm indirmeler ve nasıl doğrulanacakları](/download)",
   "dd.check.title": "Bir indirmeyi doğrulayın",
-  "dd.check.text": "Her sürüm, bakımcılar tarafından imzalanan SHA256SUMS dosyasında her dosyanın SHA-256 değerini listeler. [İndirme sayfasında](/download#check) her sistem için komut vardır. Değerler eşleşirse bakımcıların derlediği dosyaya sahipsiniz demektir.",
+  "dd.check.text": "Her sürüm, bakımcılar tarafından imzalanan SHA256SUMS dosyasında dosyalarının SHA-256 değerini listeler. [İndirme sayfasında](/download#check) her sistem için komut vardır. Değerler eşleşirse bakımcıların derlediği dosyaya sahipsiniz demektir.",
   "dd.check.more": "Bir sürümün imzaları nasıl doğrulanır",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "Kafes matematiğine dayanan, kuantum bilgisayarlara dayanacak şekilde tasarlanmış imzalar.",
@@ -624,6 +624,7 @@ export const tr: Readonly<Record<string, string>> = {
   "download.lede": "Masaüstü uygulaması bilgisayarınızda bir Lataris düğümü ve cüzdanı çalıştırır. Ana ağa kendiliğinden katılır, Ayarlar’dan seçtiğinizde test ağına katılır ve anahtarlarınız makineden asla çıkmaz.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Sürüm {version}. [Sürüm notları]({url})",
+  "download.corrected": "Masaüstü uygulaması, sürümünüzün düzeltilmiş bir derlemesi çıktığında size haber verir.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**Telefonda, tarayıcınızdaki cüzdanı kullanın.** Bu sayfadaki uygulama Windows, macOS ve Linux bilgisayarlar içindir.",
@@ -651,13 +652,14 @@ export const tr: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "İndirmenizi doğrulayın",
-  "download.check.p1": "Her sürüm, bakımcılar tarafından imzalanan [{file}]({url}) dosyasında her dosyanın SHA-256 değerini listeler. Onu dosyanızın bulunduğu klasöre indirin, dosyanın hash’ini hesaplayın ve {file} içindeki satırıyla karşılaştırın. Eşleşirse bakımcıların derlediği dosyaya sahipsiniz demektir.",
+  "download.check.p1": "Her sürüm, bakımcılar tarafından imzalanan [{file}]({url}) dosyasında dosyalarının SHA-256 değerini listeler. Onu dosyanızın bulunduğu klasöre indirin, dosyanın hash’ini hesaplayın ve {file} içindeki satırıyla karşılaştırın. Eşleşirse bakımcıların derlediği dosyaya sahipsiniz demektir.",
   "download.check.p2": "Bilgisayarınız için komut bu metnin yanındadır. Harf ve rakamlardan oluşan uzun bir satır yazdırır; gözle karşılaştırmak için ilk ve son sekiz karakter yeterlidir.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, PowerShell’de",
   "download.check.mac": "macOS, Terminal’de",
   "download.check.linux": "Linux",
   "download.check.android": "Android, bilgisayarda veya terminal uygulamasında",
+  "download.check.mac.note": "macOS dosyaları, bakımcıların aynı şekilde imzaladığı [{file}]({url}) dosyasında listelenir. .dmg dosyaları için SHA256SUMS yerine bunu kullanın.",
   "download.check.android.note": "Android dosyaları, bakımcıların aynı şekilde imzaladığı [{file}]({url}) dosyasında listelenir. .apk dosyaları için SHA256SUMS yerine bunu kullanın.",
   "download.check.caption": "{version} sürümünün dosyaları",
   "download.check.col.file": "Dosya",
@@ -712,7 +714,7 @@ export const tr: Readonly<Record<string, string>> = {
   "wallets.web.li5": "Tarayıcı cüzdanın kilidini en fazla beş dakika açabilir ve kurtarma kelimeleri oluşturulduktan sonra onları bir daha görmez.",
   "wallets.web.li6": "Her değişiklik oturum çerezini, bir CSRF belirtecini ve aynı kaynaktan bir istek gerektirir. Başka kaynaklardan gelen sayfalar, DNS rebinding ve çerçeveleme reddedilir.",
   "wallets.swaps.title": "Takaslar",
-  "wallets.swaps.p1": "Masaüstü uygulamasında (ana ağda ve Test ağında) ve Android uygulamasında LTR ile Bitcoin, Ether veya USDC arasında, iki yönde de takas yapabilirsiniz. Her iki coin de tek bir hash’e kilitlenir ve iki tarafı da kimse elinde tutmaz. Bir coini almak, diğer tarafın ötekini almasını sağlayan sırrı açığa çıkarır; bir şey aksarsa her taraf zaman aşımından sonra kendi coinlerini geri alır.",
+  "wallets.swaps.p1": "Takaslar ana ağda kapalıdır: orada LTR madencilikten gelir. Test ağında masaüstü uygulamasında ve Android uygulamasında LTR ile Bitcoin, Ether veya USDC arasında, iki yönde de takas yapabilirsiniz. Daha önce başlatılmış bir takas yine tamamlanabilir veya iade edilebilir. Her iki coin de tek bir hash’e kilitlenir ve iki tarafı da kimse elinde tutmaz. Bir coini almak, diğer tarafın ötekini almasını sağlayan sırrı açığa çıkarır; bir şey aksarsa her taraf zaman aşımından sonra kendi coinlerini geri alır.",
   "wallets.swaps.li1": "Uygulama, {seconds} saniye geçerli bir fiyat teklifini maker’dan ister ve siz bunu kabul edersiniz.",
   "wallets.swaps.li2": "Takas sekmesi çiftleri listeler. Ağınızda açık olmayan bir çift, açık değil olarak görünür.",
   "wallets.swaps.li3": "Takas anahtarlarınız 24 kurtarma kelimenizden gelir. Cihaz silinirse uygulama takaslarınızı kelimelerden ve zincirlerden yeniden oluşturur.",
@@ -1049,7 +1051,7 @@ export const tr: Readonly<Record<string, string>> = {
   "faq.get.q": "Nasıl edinebilirim?",
   "faq.get.a": "Windows, macOS veya Linux için [masaüstü uygulamasını](/download) indirin: bilgisayarınızda bir düğüm ve cüzdan çalıştırır ve varsayılan olarak ana ağa katılır. [Cüzdanınızı tarayıcıda](url:wallet) da açabilirsiniz. Proje LTR satmaz: her coin madencilikle üretilir.",
   "faq.ltr.q": "LTR nereden alınır?",
-  "faq.ltr.a": "Madencilik yaparak ya da takas ederek. Bilgisayarınızın işlemcisinde tek başınıza veya bir havuz aracılığıyla [madencilik yapın](/mining). Ya da masaüstü uygulamasında Bitcoin, Ether veya USDC ile LTR takas edin: bkz. [Takaslar](/wallets#swaps). Proje LTR satmaz; ön madencilik, token satışı veya tahsis yoktur: her coin madencilikle üretilir.",
+  "faq.ltr.a": "Madencilik yaparak. Bilgisayarınızın işlemcisinde tek başınıza veya bir havuz aracılığıyla [madencilik yapın](/mining). Bitcoin, Ether veya USDC ile LTR takas etmek ana ağda kapalıdır ve coinlerin değeri olmadığı Test ağında yapılır: bkz. [Takaslar](/wallets#swaps). Proje LTR satmaz; ön madencilik, token satışı veya tahsis yoktur: her coin madencilikle üretilir.",
   "faq.live.q": "Ana ağ ne zaman başladı?",
   "faq.live.a": "Ana ağ {date} tarihinde başladı. Genesis bloğu kodda sabitlenmiştir ve bu zamanı taşır. İlk {blocks} blok ödül sübvansiyonu ödemez, bu yüzden başlangıçta zorluk yarışının ödülü yoktur. Bkz. [Madencilik](/mining#launch).",
   "faq.live.provisional": "Ana ağ, lansmanda yayımlanan genesis bloğuyla başlar ve düğümler ana blokları bu bloğun zamanından iki saat öncesinden itibaren kabul eder. İlk {blocks} blok ödül sübvansiyonu ödemez, bu yüzden başlangıçta zorluk yarışının ödülü yoktur. Bkz. [Madencilik](/mining#launch).",
@@ -1076,7 +1078,7 @@ export const tr: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "[wallet.lataris.com](url:wallet) ve [testnet-wallet.lataris.com](url:testnetwallet) arkasındaki **cüzdan hizmeti**, web cüzdanının yanıtlamak için hangi adresleri sorguladığını ve bu adreslerin coinleri ile geçmişini görür. Bu isteklerin hiçbir kaydını tutmaz.",
   "faq.keeps.language": "**Dil ipucu**, bir ziyaretçinin adresinin ülkesini yerel bir dosyada arar ve hiçbir şeyi saklamaz. [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0).",
   "faq.updates.q": "Masaüstü uygulaması güncellemeleri kontrol ediyor mu?",
-  "faq.updates.a": "Günde bir kez lataris.com’a en yeni sürümü belirten küçük bir imzalı dosyayı sorar. İstek çerez taşımaz, genel bir User-Agent kullanır ve size ait hiçbir şeyi içermez: adres, anahtar veya tanımlayıcı yoktur. Daha yeni bir sürüm varsa uygulama [İndirme sayfasına](/download) bağlantı veren bir bildirim gösterir; hiçbir şeyi kendi başına yüklemez. Kontrolü uygulamanın Ayarlar bölümünden kapatın.",
+  "faq.updates.a": "Günde bir kez lataris.com’a en yeni sürümü belirten küçük bir imzalı dosyayı sorar. İstek çerez taşımaz, genel bir User-Agent kullanır ve size ait hiçbir şeyi içermez: adres, anahtar veya tanımlayıcı yoktur. Daha yeni bir sürüm ya da kendi sürümünüzün düzeltilmiş bir derlemesi varsa uygulama [İndirme sayfasına](/download) bağlantı veren bir bildirim gösterir; hiçbir şeyi kendi başına yüklemez. Kontrolü uygulamanın Ayarlar bölümünden kapatın.",
   "faq.report.q": "Bir güvenlik sorununu nasıl bildirebilirim?",
   "faq.report.a": "Herkese açık bir issue’da hiçbir zaman değil, [GitHub’ın özel güvenlik açığı bildirim sistemi](url:report) üzerinden özel olarak bildirin. Neleri eklemeniz gerektiği için [Güvenlik](/security#report) sayfasına bakın.",
   "faq.code.q": "Kod nerede?",

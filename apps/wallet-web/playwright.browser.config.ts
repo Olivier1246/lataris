@@ -29,5 +29,7 @@ export default defineConfig({
     { name: "languages", testMatch: /languages\.spec\.ts/, dependencies: ["flows"], use: { ...devices["Desktop Chrome"] } },
     // The install path on a phone: the iPhone plate, the installed app, the install dock (e2e-browser/install.spec.ts).
     { name: "install", testMatch: /install\.spec\.ts/, dependencies: ["flows"], use: { ...devices["Desktop Chrome"] } },
+    // The release check against a site that gives the browser another worker than it shows the check (e2e-browser/release.spec.ts).
+    { name: "release", testMatch: /release\.spec\.ts/, use: { ...devices["Desktop Chrome"] } },
   ],
 });

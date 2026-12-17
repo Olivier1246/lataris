@@ -73,6 +73,7 @@ pub const SWAP_METHODS: &[&str] = &[
     "removeswapmaker",
     "restoreswaps",
     "startswap",
+    "sweepswapdeposit",
     "withdrawswap",
 ];
 
@@ -153,6 +154,7 @@ pub const METHODS: &[&str] = &[
     "signpslt",
     "startswap",
     "stop",
+    "sweepswapdeposit",
     "testrestore",
     "unfreezecoins",
     "unlock",
@@ -170,6 +172,7 @@ pub fn wallet_err(e: &WalletError) -> RpcError {
     let (code, reason) = match e {
         WalletError::Locked => (WALLET_UNLOCK_NEEDED, Some("wallet_locked")),
         WalletError::DbLocked => (WALLET_UNLOCK_NEEDED, Some("wallet_db_locked")),
+        WalletError::UnlockedElsewhere(_) => (WALLET_UNLOCK_NEEDED, Some("unlocked_elsewhere")),
         WalletError::Decrypt => (WALLET_PASSPHRASE_INCORRECT, Some("wrong_password")),
         WalletError::InsufficientFunds { .. } => {
             (WALLET_INSUFFICIENT_FUNDS, Some("insufficient_funds"))
@@ -345,12 +348,12 @@ pub fn unlock(svc: &dyn Host, p: &Params<'_>, default: u64, max: u64, origin: Un
         // unlock, its origin and its deadline as they were (review finding L1: the wallet keeps
         // no seed from a failed try, [`Wallet::unlock`]).
         let mut g = lock(&w);
-        let result = g.unlock(password, Some(Duration::from_secs(secs)));
+        let result = g.unlock_as(password, Some(Duration::from_secs(secs)), origin);
         if result.is_err() && g.is_locked() {
             svc.note_lock();
         }
         result?;
-        svc.note_unlock(origin, g.unlock_deadline());
+        svc.note_unlock(g.unlock_deadline());
         Ok(())
     })?;
     svc.wake();
@@ -393,6 +396,19 @@ pub fn check_recovery_words(svc: &dyn Host, params: &Value, positions: &[usize])
     Ok(json!({ "correct": correct }))
 }
 
+/// Refuse the keys to `own` when someone else made the current unlock (finding W-1): call it
+/// with the wallet's lock held, the same guard as the use of the keys. `None`: any unlock will
+/// do.
+pub fn refuse_unlocked_elsewhere(
+    g: &mut Wallet,
+    own: Option<&UnlockOrigin>,
+) -> Result<(), RpcError> {
+    match own {
+        Some(o) => g.refuse_unlocked_elsewhere(o).map_err(|e| wallet_err(&e)),
+        None => Ok(()),
+    }
+}
+
 /// The methods that work while the wallet database is encrypted and the wallet locked
 /// ([WAL-13]): they read nothing from it, or open it with the password.
 pub const OPEN_WHILE_DB_LOCKED: &[&str] = &[
@@ -425,9 +441,9 @@ pub fn refuse_while_db_locked(svc: &dyn Host, method: &str) -> Result<(), RpcErr
 /// A swap method: where this host runs swaps, its answer; elsewhere (the browser wallet) a
 /// refusal that says where swaps run.
 #[cfg(feature = "swap")]
-fn swap_call(svc: &dyn Host, method: &str, params: &Value) -> R {
+fn swap_call(svc: &dyn Host, method: &str, params: &Value, own: Option<&UnlockOrigin>) -> R {
     match svc.swaps() {
-        Some(rt) => crate::swap::methods::call(rt, method, params),
+        Some(rt) => crate::swap::methods::call_as(rt, method, params, own),
         None => {
             Err(RpcError::new(METHOD_NOT_FOUND, SWAPS_ELSEWHERE).with_reason("swaps_elsewhere"))
         }
@@ -436,20 +452,30 @@ fn swap_call(svc: &dyn Host, method: &str, params: &Value) -> R {
 
 /// A swap method where swaps do not run (the browser wallet).
 #[cfg(not(feature = "swap"))]
-fn swap_call(svc: &dyn Host, method: &str, params: &Value) -> R {
-    let _ = (svc, method, params);
+fn swap_call(svc: &dyn Host, method: &str, params: &Value, own: Option<&UnlockOrigin>) -> R {
+    let _ = (svc, method, params, own);
     Err(RpcError::new(METHOD_NOT_FOUND, SWAPS_ELSEWHERE).with_reason("swaps_elsewhere"))
 }
 
 /// Run `method` (every one but the host's own: [`METHODS`] lists those too).
-#[allow(clippy::too_many_lines)] // the dispatch table: one short arm per method
 pub fn call(svc: &dyn Host, method: &str, params: &Value) -> R {
+    call_as(svc, method, params, None)
+}
+
+/// [`call`] for a caller who may use the wallet's keys only with an unlock of its own, `own`
+/// (a browser session, R-11; `None`: any unlock, as the command line). The methods that use the
+/// keys (`signpslt`, `signmessage`, a `migrate` run, a rescan, and the swap methods that start,
+/// call off or look for swaps) check who made the unlock under the same wallet lock as that use,
+/// so no unlock made in between is used (finding W-1): another origin's unlock is refused (-13,
+/// reason `unlocked_elsewhere`), and a locked wallet is left to the method, which says so.
+#[allow(clippy::too_many_lines)] // the dispatch table: one short arm per method
+pub fn call_as(svc: &dyn Host, method: &str, params: &Value, own: Option<&UnlockOrigin>) -> R {
     let p = Params(params);
     refuse_while_db_locked(svc, method)?;
     match method {
         "help" => Ok(json!(METHODS)),
         "getwalletinfo" => Ok(wallet_info(svc)),
-        m if SWAP_METHODS.contains(&m) => swap_call(svc, m, params),
+        m if SWAP_METHODS.contains(&m) => swap_call(svc, m, params, own),
         #[cfg(feature = "native")]
         "createwallet" => create_wallet(svc, &p, false),
         #[cfg(feature = "native")]
@@ -591,14 +617,14 @@ pub fn call(svc: &dyn Host, method: &str, params: &Value) -> R {
         "getrecoverycard" => control::recovery_card(svc),
         "testrestore" => control::test_restore(svc, &p),
         "encodepsltframes" => control::encode_frames(&p),
-        "signmessage" => tools::sign_message(svc, &p),
+        "signmessage" => tools::sign_message(svc, &p, own),
         "verifymessage" => tools::verify_message(svc, &p),
         "getwallethealth" => tools::wallet_health(svc),
         "exporttransactions" => tools::export_transactions(svc),
         "listwalletevents" => tools::list_events(svc, &p),
         "getsavingsinfo" => savings::info(svc),
         "getsavingslock" => savings::get_lock(svc, &p),
-        "migrate" => savings::migrate(svc, &p),
+        "migrate" => savings::migrate(svc, &p, own),
         "decodepsltframes" => control::decode_frames(&p),
         "listlabels" => {
             let w = required(svc)?;
@@ -643,21 +669,10 @@ pub fn call(svc: &dyn Host, method: &str, params: &Value) -> R {
         "listrecipients" => everyday::list_recipients(svc),
         "gettransaction" => get_transaction(svc, &p),
         "gettransactionwork" => work::get_transaction_work(svc, &txid_param(&p, 0)?),
-        "send" => {
-            let to = address(svc, p.str(0, "address")?)?;
-            let amount = p.amount(1, "amount")?;
-            let spend = control::Spend::parse(&p, 3)?;
-            send(svc, &[(to, amount)], p.opt_u64(2, "fee_rate")?, &spend)
-        }
-        "sendmany" => {
-            let outs = outputs(svc, p.get(0, "outputs"))?;
-            let spend = control::Spend::parse(&p, 2)?;
-            send(svc, &outs, p.opt_u64(1, "fee_rate")?, &spend)
-        }
+        "send" | "sendmany" | "sendall" => payment(svc, method, params),
         "bumpfee" => bump_fee(svc, &p, false),
         "cancelpayment" => bump_fee(svc, &p, true),
-        "sendall" => everyday::send_all(svc, &p, true),
-        "createsendallpslt" => everyday::send_all(svc, &p, false),
+        "createsendallpslt" => everyday::send_all(svc, &p, None),
         "cpfp" => cpfp(svc, &p, true),
         "createcpfppslt" => cpfp(svc, &p, false),
         "createbumppslt" => create_bump_pslt(svc, &p, false),
@@ -679,9 +694,12 @@ pub fn call(svc: &dyn Host, method: &str, params: &Value) -> R {
             let mut f = pslt_param(&p, 0)?;
             let w = required(svc)?;
             let allow_high_fee = p.opt_bool(1, "allow_high_fee")?.unwrap_or(false);
-            let signed = lock(&w)
+            let mut g = lock(&w);
+            refuse_unlocked_elsewhere(&mut g, own)?;
+            let signed = g
                 .sign_pslt_with(&mut f, allow_high_fee)
                 .map_err(|e| wallet_err(&e))?;
+            drop(g);
             Ok(json!({ "pslt": f.to_base64(), "signed": signed, "complete": f.is_complete() }))
         }
         "finalizepslt" => finalize_pslt(svc, &p),
@@ -736,7 +754,7 @@ pub fn call(svc: &dyn Host, method: &str, params: &Value) -> R {
                 })
                 .transpose()?;
             let w = required(svc)?;
-            let window = svc.rescan(&w, gap).map_err(|e| wallet_err(&e))?;
+            let window = svc.rescan(&w, gap, own).map_err(|e| wallet_err(&e))?;
             let mut g = lock(&w);
             let [receive, change] = g.info().pool;
             Ok(json!({
@@ -761,6 +779,7 @@ pub fn wallet_info(svc: &dyn Host) -> Value {
             "network": svc.network().name(),
             "node_height": status.node_height,
             "sync_error": status.error,
+            "request_ids": true,
         });
     };
     let mut g = lock(&w);
@@ -803,6 +822,10 @@ pub fn wallet_info(svc: &dyn Host) -> Value {
         "warnings": warnings,
         "node_height": status.node_height,
         "sync_error": status.error,
+        // `send`, `sendmany` and `sendall` keep a `request_id` (docs/WALLET.md, "Paying once"): a
+        // client asks this before its first payment with one, as a service without it pays at
+        // every repeat.
+        "request_ids": true,
     });
     set(
         &mut v,
@@ -852,6 +875,20 @@ pub fn web_create_wallet(svc: &dyn Host, params: &Value) -> R {
     create_wallet(svc, &Params(params), true)
 }
 
+/// Hold the host's creation lock and refuse if a wallet is loaded: the check and the install of
+/// the new wallet are under one lock (finding W-2).
+#[cfg(feature = "native")]
+fn creation(svc: &dyn Host) -> Result<MutexGuard<'_, ()>, RpcError> {
+    let g = svc
+        .create_lock()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if svc.wallet().is_some() {
+        return Err(RpcError::new(WALLET_ERROR, "a wallet is already loaded"));
+    }
+    Ok(g)
+}
+
 #[cfg(feature = "native")]
 fn create_wallet(svc: &dyn Host, p: &Params<'_>, from_page: bool) -> R {
     if svc.wallet().is_some() {
@@ -878,6 +915,8 @@ fn create_wallet(svc: &dyn Host, p: &Params<'_>, from_page: bool) -> R {
         (false, true) => Wallet::create_unchecked,
         (false, false) => Wallet::create,
     };
+    let options = create_options(svc, p, 4)?;
+    let creating = creation(svc)?;
     let mut w = create(
         svc.dir(),
         svc.network(),
@@ -885,12 +924,13 @@ fn create_wallet(svc: &dyn Host, p: &Params<'_>, from_page: bool) -> R {
         &mnemonic,
         passphrase,
         birth,
-        create_options(svc, p, 4)?,
+        options,
     )
     .map_err(|e| wallet_err(&e))?;
     // The service keeps no keys in memory that nobody asked for: unlock to spend.
     w.lock();
     svc.install(w);
+    drop(creating);
     tracing::info!(restored, birth, "wallet created (locked)");
     let mut v = json!({ "restored": restored, "birth_height": birth });
     if !restored {
@@ -956,6 +996,8 @@ fn create_multisig(svc: &dyn Host, p: &Params<'_>) -> R {
     };
     let birth = u32::try_from(p.opt_u64(5, "birth_height")?.unwrap_or(0))
         .map_err(|_| RpcError::params("birth_height too large"))?;
+    let options = create_options(svc, p, 6)?;
+    let creating = creation(svc)?;
     let mut w = Wallet::create_multisig(
         svc.dir(),
         svc.network(),
@@ -963,12 +1005,13 @@ fn create_multisig(svc: &dyn Host, p: &Params<'_>) -> R {
         &bundles,
         signer,
         birth,
-        create_options(svc, p, 6)?,
+        options,
     )
     .map_err(|e| wallet_err(&e))?;
     w.lock();
     let own_slot = w.own_slot();
     svc.install(w);
+    drop(creating);
     Ok(json!({
         "threshold": threshold,
         "cosigners": bundles.len(),
@@ -986,9 +1029,11 @@ fn create_watch_only(svc: &dyn Host, p: &Params<'_>) -> R {
         .map_err(|e| wallet_err(&e))?;
     let birth = u32::try_from(p.opt_u64(1, "birth_height")?.unwrap_or(0))
         .map_err(|_| RpcError::params("birth_height too large"))?;
+    let creating = creation(svc)?;
     let w = Wallet::create_watch_only(svc.dir(), svc.network(), &keys, birth)
         .map_err(|e| wallet_err(&e))?;
     svc.install(w);
+    drop(creating);
     Ok(json!({ "keys": keys.len(), "birth_height": birth }))
 }
 
@@ -1244,21 +1289,245 @@ fn broadcast(svc: &dyn Host, w: &Mutex<Wallet>, tx: &Transaction) -> Result<Txid
     Ok(txid)
 }
 
+/// The longest `request_id`.
+pub const MAX_REQUEST_ID: usize = 64;
+
+/// A payment's `request_id` (`send`, `sendmany`, `sendall`; finding X-1): the caller's name for
+/// this one payment, so a repeat after a timeout pays once. Kept with the payment in the wallet
+/// database, with a hash of the other parameters as the caller gave them.
+pub(crate) struct PaymentRequest {
+    id: String,
+    /// `send`, `sendmany` or `sendall`.
+    method: String,
+    /// The method and its other parameters, canonical JSON.
+    params: Vec<u8>,
+}
+
+impl PaymentRequest {
+    /// `request_id` at position `i` (or named) of `method`'s `params`, if given: 1 to
+    /// [`MAX_REQUEST_ID`] characters of `A-Z a-z 0-9 . _ : -`.
+    pub(crate) fn parse(method: &str, params: &Value, i: usize) -> Result<Option<Self>, RpcError> {
+        let Some(id) = Params(params).opt_str(i, "request_id")? else {
+            return Ok(None);
+        };
+        if id.is_empty()
+            || id.len() > MAX_REQUEST_ID
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b))
+        {
+            return Err(RpcError::new(
+                INVALID_PARAMETER,
+                format!(
+                    "request_id must be 1 to {MAX_REQUEST_ID} characters of A-Z, a-z, 0-9, \
+                     '.', '_', ':' and '-'"
+                ),
+            )
+            .with_reason("invalid_request_id"));
+        }
+        let mut rest = params.clone();
+        match &mut rest {
+            Value::Object(m) => {
+                m.remove("request_id");
+            }
+            Value::Array(a) => {
+                if let Some(v) = a.get_mut(i) {
+                    *v = Value::Null;
+                }
+                while a.last().is_some_and(Value::is_null) {
+                    a.pop();
+                }
+            }
+            _ => {}
+        }
+        let mut canonical = method.as_bytes().to_vec();
+        canonical.push(b'\n');
+        canonical.extend_from_slice(canonical_json(&rest).to_string().as_bytes());
+        Ok(Some(Self {
+            id: id.to_owned(),
+            method: method.to_owned(),
+            params: canonical,
+        }))
+    }
+
+    /// The payment already sent under this id, as the first call answered (`repeated`: true, and
+    /// its `status`), after handing its transaction to the node again if it is not yet in a block
+    /// (the same transaction: nothing new is sent; a node that refuses or cannot be reached is
+    /// reported as `broadcast_error`, never as a refusal of the repeat); `None` if the id is new.
+    /// The same id with other parameters is refused. Call with the send lock held.
+    pub(crate) fn repeat(
+        &self,
+        svc: &dyn Host,
+        w: &Mutex<Wallet>,
+    ) -> Result<Option<Value>, RpcError> {
+        let g = lock(w);
+        let Some(sent) = g.sent_request(&self.id) else {
+            return Ok(None);
+        };
+        let txid = sent.txid;
+        if ltr_wallet::SentRequest::new(&self.params, txid) != sent {
+            return Err(RpcError::new(
+                INVALID_PARAMETER,
+                format!(
+                    "request_id {} was already used for another payment ({txid}): a request id \
+                     names one payment; give a new one for a new payment",
+                    self.id
+                ),
+            )
+            .with_reason("request_id_reused")
+            .with_data("txid", json!(txid.to_string())));
+        }
+        let rec = g.transaction(&txid).cloned();
+        let fee = g
+            .history()
+            .into_iter()
+            .find(|s| s.txid == txid)
+            .and_then(|s| s.fee);
+        drop(g);
+        let mut v = json!({ "txid": txid.to_string(), "repeated": true });
+        if let Some(rec) = rec {
+            let mut status = status_json(rec.status, None)
+                .get("status")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if !matches!(rec.status, TxStatus::Confirmed { .. }) {
+                match svc.node().broadcast(&rec.tx) {
+                    Ok(_) => {
+                        svc.wake();
+                        status = json!("pending");
+                    }
+                    Err(ClientError::Rpc { code, .. })
+                        if code == ltr_json::error::VERIFY_ALREADY_IN_CHAIN => {}
+                    Err(e) => set(&mut v, "broadcast_error", json!(node_err(e).message)),
+                }
+            }
+            set(&mut v, "status", status);
+            if self.method == "sendall"
+                && let Some(o) = rec.tx.outputs.first()
+            {
+                put_amount(&mut v, "amount", o.value);
+            }
+            let vsize = rec.tx.vsize();
+            set(&mut v, "vsize", json!(vsize));
+            if let Some(fee) = fee {
+                put_amount(&mut v, "fee", fee);
+                set(
+                    &mut v,
+                    "fee_rate",
+                    json!(fee.units().div_ceil(vsize.max(1))),
+                );
+            }
+        }
+        Ok(Some(v))
+    }
+
+    /// Record `tx`, about to be broadcast, under this id, with the transaction itself, in one
+    /// commit.
+    pub(crate) fn record(&self, g: &mut Wallet, tx: &Transaction) -> Result<(), RpcError> {
+        g.record_sent_for_request(
+            tx,
+            &self.id,
+            ltr_wallet::SentRequest::new(&self.params, tx.txid()),
+        )
+        .map_err(|e| wallet_err(&e))
+    }
+}
+
+/// `v` with every object's members in key order, so equal requests hash alike.
+fn canonical_json(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let sorted: BTreeMap<&String, Value> =
+                m.iter().map(|(k, v)| (k, canonical_json(v))).collect();
+            json!(sorted)
+        }
+        Value::Array(a) => Value::Array(a.iter().map(canonical_json).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Broadcast `tx` of a payment made under `request`, already recorded with it: a failure says
+/// which transaction is kept under the id, so the caller repeats the request (never a new one).
+fn broadcast_payment(
+    svc: &dyn Host,
+    w: &Mutex<Wallet>,
+    tx: &Transaction,
+    request: Option<&PaymentRequest>,
+) -> Result<Txid, RpcError> {
+    broadcast(svc, w, tx).map_err(|e| match request {
+        Some(_) => e.with_data("txid", json!(tx.txid().to_string())),
+        None => e,
+    })
+}
+
+/// `send`, `sendmany` and `sendall`, one at a time (the send lock is held from building to
+/// recording). A `request_id` is looked up first, before anything that depends on what can change
+/// between a call and its repeat (the fee estimate, the balance, the lock, the node, the chain's
+/// versions of addresses), so a repeat always gets the first payment's answer (finding X-1). The id
+/// is echoed in the answer and in every error (`request_id` in its data).
+fn payment(svc: &dyn Host, method: &str, params: &Value) -> R {
+    let request = PaymentRequest::parse(method, params, if method == "send" { 10 } else { 9 })?;
+    let answer = (|| {
+        let w = required(svc)?;
+        let _one_at_a_time = svc
+            .send_lock()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(v) = request
+            .as_ref()
+            .map(|r| r.repeat(svc, &w))
+            .transpose()?
+            .flatten()
+        {
+            return Ok(v);
+        }
+        let p = Params(params);
+        let request = request.as_ref();
+        match method {
+            "send" => {
+                let to = address(svc, p.str(0, "address")?)?;
+                let amount = p.amount(1, "amount")?;
+                let spend = control::Spend::parse(&p, 3)?;
+                send(
+                    svc,
+                    &w,
+                    &[(to, amount)],
+                    p.opt_u64(2, "fee_rate")?,
+                    &spend,
+                    request,
+                )
+            }
+            "sendmany" => {
+                let outs = outputs(svc, p.get(0, "outputs"))?;
+                let spend = control::Spend::parse(&p, 2)?;
+                send(svc, &w, &outs, p.opt_u64(1, "fee_rate")?, &spend, request)
+            }
+            _ => everyday::send_all(svc, &p, Some((&w, request))),
+        }
+    })();
+    match (answer, request) {
+        (Ok(mut v), Some(r)) => {
+            set(&mut v, "request_id", json!(r.id));
+            Ok(v)
+        }
+        (Err(e), Some(r)) => Err(e.with_data("request_id", json!(r.id))),
+        (answer, None) => answer,
+    }
+}
+
+/// A payment from `w` (`send`, `sendmany`), with the send lock held.
 fn send(
     svc: &dyn Host,
+    w: &Mutex<Wallet>,
     outs: &[(Address, Amount)],
     rate: Option<u64>,
     spend: &control::Spend,
+    request: Option<&PaymentRequest>,
 ) -> R {
     let rate = fee_rate(svc, rate);
     spend.check_dust(svc, outs, rate)?;
-    let w = required(svc)?;
-    let _one_at_a_time = svc
-        .send_lock()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
     let tx = {
-        let mut g = lock(&w);
+        let mut g = lock(w);
         if g.kind() != WalletKind::Hd {
             return Err(RpcError::new(
                 WALLET_ERROR,
@@ -1279,10 +1548,14 @@ fn send(
             spend.allow_uneconomic || spend.options.limits.is_none(),
         )
         .map_err(|e| wallet_err(&e))?;
-        f.finalize().map_err(|e| wallet_err(&e))?
+        let tx = f.finalize().map_err(|e| wallet_err(&e))?;
+        if let Some(r) = request {
+            r.record(&mut g, &tx)?;
+        }
+        tx
     };
-    let txid = broadcast(svc, &w, &tx)?;
-    let fee = lock(&w)
+    let txid = broadcast_payment(svc, w, &tx, request)?;
+    let fee = lock(w)
         .history()
         .into_iter()
         .find(|s| s.txid == txid)

@@ -215,3 +215,32 @@ item says the thing exists, not that it is right. Unticked items are open.
   accepted ([`docs/adr/`](adr)).
 - [x] The main network's genesis is final: made by the ceremony on 2026-12-14
   ([`docs/GENESIS.md`](GENESIS.md), `contrib/genesis/main-result.json`).
+
+## 9. The review of 2026-12-17
+The whole code was read for security problems in eight parts (consensus, network and node API, wallet, swaps, public
+services, web apps, desktop and Android, release and deployment), by tracing each finding from an attacker's entry
+to its effect. None was critical and none needed a change of the consensus rules. Each fix was read again by a reviewer
+who had not written it. What was found, where the fix is tested, and what remains:
+
+| Finding | Severity | Test of the fix | What remains |
+|---|---|---|---|
+| Both release keys without a passphrase on one computer | high | `scripts/release_test.sh` (a key without one is refused) | one maintainer holds both keys |
+| A browser session could sign with an unlock made elsewhere at the same moment | medium | `w1_*` in `bins/ltr-walletd/src/service.rs` | – |
+| Failed logins kept the node's own services out | medium | `generated_rpcauth_passwords_get_in_during_a_local_flood`, `crates/ltr-rpc` | a chosen password stays limited |
+| A second header at height 1 slowed a new node's synchronisation for ever | medium | `the_asert_anchor_takes_constant_steps_…`, `kept_anchors_equal_the_walk_…` in `crates/ltr-chain` | – |
+| Large blocks could fill the explorer's memory | medium | `bins/ltr-explorer/tests/reads.rs`, `load.rs` (by hand) | estimates are rough; the unit has a memory limit |
+| Bitcoin swaps on main could not finish in time | medium | `main_timings_*`, `the_table_agrees_with_bounded_i1_i2_i3` in `crates/ltr-swap` | new swaps stay closed on main (`docs/lips/draft-swaps.md` says what must hold first) |
+| Bitcoin at a swap's deposit address could not be moved | medium | the sweep tests in `crates/ltr-swap/src/engine/tests.rs` | – |
+| Unpaid orders blocked a maker for free | medium | `unpaid_orders_from_one_client_never_block_another` | many addresses cost an attacker little |
+| A maker quoted from an old rate file | medium | `an_old_rate_file_gives_no_rate` | – |
+| Fixes inside one version were never announced | medium | `apps/desktop/src-tauri/src/update.rs` | apps installed before 2026-12-17 do not know of it |
+| The browser wallet called an unchecked update signed | medium | `apps/wallet-web/e2e-browser/release.spec.ts` | the first visit trusts the server |
+| A Windows data folder made by another account was accepted | medium | `windows_tests` in `crates/ltr-windows` and the desktop app | folders above it are not checked; owners on network drives are not judged |
+| Alerts reached nobody; a restart after a kernel update was nobody's task; no memory limits | medium | `contrib/deploy/check.sh` | `.github/workflows/uptime.yml` may start late |
+| Two wallets created at once could mix their files | low | `two_creates_at_once_keep_exactly_the_winners_words` | – |
+| A payout repeated after a timeout could pay twice | low | `x1_*`, `a_payment_repeated_under_its_request_id_pays_once` | only with a `request_id`; a restore from words forgets the ids |
+| Late blocks counted against an honest miner; a reorganisation verified every waiting signature again; the faucet's challenge slots; a Windows install folder open to others; signed lists of two dates mixed; GitHub settings; the website's language menu | low | `ltr-p2p` and `ltr-light`, `sigcache.rs`, `bins/ltr-faucet/tests/faucet.rs`, `windows-smoke`, `scripts/release_test.sh`, `scripts/github_settings_check.sh`, `apps/website/src/i18n.test.ts` | – |
+
+Not read in depth: the cryptography of the encrypted transport, the Ethereum swap contract and engine, the parsing of
+Bitcoin data, the RandomX C++ code, reindexing and snapshot loading, webhook delivery, and the generated Android code
+of the wallet app. Reading code does not prove that it is secure.

@@ -102,7 +102,8 @@ describe("the code", () => {
     for (const crate of [windows, randomx]) {
       const lines = readdirSync(new URL(`${crate}/src/`, REPO))
         .filter((f) => f.endsWith(".rs"))
-        .reduce((n, f) => n + repoText(`${crate}/src/${f}`).split("\n").length, 0);
+        // The code that ships: a file's tests stand at its end.
+        .reduce((n, f) => n + (repoText(`${crate}/src/${f}`).split("#[cfg(test)]\nmod tests")[0] ?? "").split("\n").length, 0);
       expect(lines, crate).toBeLessThan(1500);
       const own = repoText(`${crate}/Cargo.toml`);
       expect(own).not.toMatch(/\[lints\]\s*\nworkspace = true/);

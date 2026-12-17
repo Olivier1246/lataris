@@ -226,9 +226,15 @@ impl Chainstate {
     /// is validated: a block whose proof of work does not meet its `bits`, or whose `bits` are not
     /// the expected ones, is rejected before its data is written.
     pub fn unrequested_block_wanted(&self, header: &BlockHeader) -> Option<bool> {
+        let total = self.claimed_chain_work(header)?;
+        Some(total > self.tip().chainwork && total >= self.minimum_chain_work())
+    }
+
+    /// The work of the chain `header` ends, counting the work it claims (not yet checked): its
+    /// parent's chain work and its own. `None` if its parent is not stored.
+    pub fn claimed_chain_work(&self, header: &BlockHeader) -> Option<U256> {
         let parent = self.index.get(&header.prev_hash)?;
         let work = target_from_compact(header.bits).map_or(U256::ZERO, block_work);
-        let total = parent.chainwork.saturating_add(work);
-        Some(total > self.tip().chainwork && total >= self.minimum_chain_work())
+        Some(parent.chainwork.saturating_add(work))
     }
 }

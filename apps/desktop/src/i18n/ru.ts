@@ -373,6 +373,7 @@ export const ru: Readonly<Record<string, string>> = {
   "panels.checking": "Проверка…",
   "panels.close": "Закрыть",
   "panels.version_available": "Доступна версия {version}",
+  "panels.corrected_build_available": "Доступна исправленная сборка вашей версии {version}",
   "panels.update_detail": "Скачайте её по адресу {url}. Приложение никогда не устанавливает ничего само.",
   "panels.download": "Открыть страницу загрузки",
   "panels.preferences": "Параметры",

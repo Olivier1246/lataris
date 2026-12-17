@@ -1,6 +1,6 @@
 import { Card, VisuallyHidden } from "@ltr/ui-kit";
 import { Link } from "react-router";
-import { DOWNLOAD_URL, isBrowserBuild, useSwapInfo } from "./SwapApi";
+import { closedText, DOWNLOAD_URL, isBrowserBuild, swapsClosed, useSwapInfo } from "./SwapApi";
 import { t } from "../i18n/t";
 
 /**
@@ -29,6 +29,19 @@ export function SwapCard() {
 function ServiceSwapCard() {
   const info = useSwapInfo();
   if (info.data?.available !== true) return null;
+  // New swaps are closed on the main network: say so, and keep the way to the swaps already started.
+  if (swapsClosed(info.data)) {
+    return (
+      <Card title={t("swap.swap")} id="swap-h">
+        <p className="swap-line">{closedText(info.data)}</p>
+        <p className="swap-action">
+          <Link className="button button-secondary" to="/swaps">
+            {t("swap.your_swaps")}
+          </Link>
+        </p>
+      </Card>
+    );
+  }
   return (
     <Card title={t("swap.swap")} id="swap-h">
       <p className="swap-line">{t("swap.swap_ltr_with_bitcoin_directly_with_a_maker")}</p>

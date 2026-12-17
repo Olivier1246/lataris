@@ -271,7 +271,7 @@ Results give every amount twice: `"amount": "1.50000000"` and `"amount_units": 1
 
 | Method | Params | Result |
 |---|---|---|
-| `getwalletinfo` | | `loaded`, `network`, `kind` (hd/watchonly), `locked`, `unlocked_for`, `synced_height`, `birth_height`, `keypool`, `next_index`, `txcount`, `gap_exceeded`, `restore_scanning` (a wallet restored from its words that has not finished its first scan: it hands out no address yet; see "After a restore"), `rescanning` (a rescan has not reached the node's tip yet: no address is handed out; see "The address window"), `pre_restore_receive_end` (in a restored wallet, receive indexes below it are from before the restore; `null` otherwise), `words_unchecked` (a wallet made from the web wallet's page whose recovery words have never been checked; the page holds every route on finishing that, and only then may a browser session see the words again, R-11), `encrypted_db`, `db_locked` (encrypted and locked: the other numbers are zero, not the wallet's; see "Encrypted wallet database"), `keys_left` (unused keys per chain), `warnings` (a watch-only wallet with fewer than 100 unused keys on a chain: where to export more from), `node_height` (the node's tip at the last sync), `sync_error`, `balances` |
+| `getwalletinfo` | | `loaded`, `network`, `kind` (hd/watchonly), `locked`, `unlocked_for`, `synced_height`, `birth_height`, `keypool`, `next_index`, `txcount`, `gap_exceeded`, `restore_scanning` (a wallet restored from its words that has not finished its first scan: it hands out no address yet; see "After a restore"), `rescanning` (a rescan has not reached the node's tip yet: no address is handed out; see "The address window"), `pre_restore_receive_end` (in a restored wallet, receive indexes below it are from before the restore; `null` otherwise), `words_unchecked` (a wallet made from the web wallet's page whose recovery words have never been checked; the page holds every route on finishing that, and only then may a browser session see the words again, R-11), `encrypted_db`, `db_locked` (encrypted and locked: the other numbers are zero, not the wallet's; see "Encrypted wallet database"), `keys_left` (unused keys per chain), `warnings` (a watch-only wallet with fewer than 100 unused keys on a chain: where to export more from), `node_height` (the node's tip at the last sync), `sync_error`, `balances`, `request_ids: true` (`send`, `sendmany` and `sendall` keep a `request_id`; see "Paying once"; also without a wallet) |
 | `createwallet` | `password`, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false) | new: `mnemonic` (shown once), `birth_height` = the node's tip as known without waiting (on the light client the last scanned height, 0 while there is none); restore: `restored: true`, scans from 0, and hands out no address until that scan reaches the node's tip with the node out of its initial block download, then none from before the restore (see "After a restore") |
 | `createwatchonly` | `keys` (a bundle from `exportwatchkeys` or `export-watch`), `birth_height`? | number of keys |
 | `createmultisig` | `threshold`, `cosigners` (each cosigner's `exportmultisigkeys` bundle, in the order every cosigner uses), `password`?, `mnemonic`?, `passphrase`?, `birth_height`?, `encrypt_db`? (default false; a cosigner's wallet only) | `threshold`, `cosigners`, `own_slot`: with `mnemonic` (and `password`), this cosigner's wallet, which signs its share; without, a coordinator that watches and builds (SPEC [WAL-7]) |
@@ -296,9 +296,9 @@ Results give every amount twice: `"amount": "1.50000000"` and `"amount_units": 1
 | `listtransactions` | `count` (100), `skip` (0), then the search parameters `query`, `direction`, `since`, `until`, `min_amount`, `max_amount` (see "Searching the history") | newest first: `txid`, `status` (confirmed/pending/dropped), `confirmations`, `received`, `sent`, `fee`, `label` (the transaction's own label, if it has one), and `pre_restore_address: true` for a transaction paying a receive address from before the restore (see "After a restore"). Not the work on top: that takes the node's headers for every block listed |
 | `gettransaction` | `txid` | as above (with `label`) plus `hex`, `decoded` and `work`: what `gettransactionwork` gives, or `null` when the node did not answer |
 | `gettransactionwork` | `txid` | the chain work on top of the payment (see "Work on top of a payment"): `status`, `available` (false with a `reason` when the block the wallet recorded is not in the node's active chain), `height`, `block`, `blocks_on_top` (its confirmations), `work_on_top` (64 hex digits, as the node writes `chainwork`), `work_on_top_hashes` (decimal), `seconds_of_work` (that work at the network's recent rate; `null` without a rate), `rate` (`blocks`, `work`, `seconds`, `hashes_per_second`; `null` on a chain of fewer than three blocks), `tip` (`height`, `hash`), `source: "node"`, `estimate: true`, `note`. Not in a block: 0 blocks, zero work, 0 seconds. A node that cannot answer, or whose chain keeps moving over three reads, is an error (-1) |
-| `send` | `address`, `amount`, `fee_rate`? (units/vB), then the spending options | `txid`, `fee`, `vsize`, `fee_rate` |
-| `sendmany` | `outputs` `{address: amount}`, `fee_rate`?, then the spending options | as `send` |
-| `sendall` | `address`, `fee_rate`?, then the spending options | as `send`, plus `amount`: every spendable coin to `address`, the fee taken from the amount (see "Send everything"). Command line only |
+| `send` | `address`, `amount`, `fee_rate`? (units/vB), then the spending options, then `request_id`? (position 10; see "Paying once") | `txid`, `fee`, `vsize`, `fee_rate`; `repeated: true` when it answers an earlier payment of the same `request_id` |
+| `sendmany` | `outputs` `{address: amount}`, `fee_rate`?, then the spending options, then `request_id`? (position 9) | as `send` |
+| `sendall` | `address`, `fee_rate`?, then the spending options, then `request_id`? (position 9) | as `send`, plus `amount`: every spendable coin to `address`, the fee taken from the amount (see "Send everything"). Command line only |
 | `createsendallpslt` | as `sendall` | `pslt`, `fee_rate`, `fee`, `amount`: the same payment, unsigned. A browser session may call it |
 | `cancelpayment` | `txid`, `fee_rate`?, `allow_high_fee`?, `max_fee_rate`?, `max_fee`? | as `bumpfee`: replaces a pending payment of this wallet with a payment of the same coins to the wallet itself (see "Cancelling a payment"). Command line only |
 | `createcancelpslt` | as `cancelpayment` | as `createbumppslt`: the cancellation unsigned. A browser session may call it |
@@ -358,6 +358,50 @@ size, and there is no change, so nothing is left behind. The spending options ap
 the address, or when there is nothing to spend; the fee cap (-50) and the dust warning (-51) hold as for `send`.
 `amount` in the answer is what the address gets. The web wallet's "Send everything" calls `createsendallpslt`,
 shows the decoded PSLT (the exact amount, the fee), and signs that PSLT.
+
+### Paying once
+`send`, `sendmany` and `sendall` take an optional `request_id`: your name for this one payment, 1 to 64
+characters of `A-Z a-z 0-9 . _ : -` (a withdrawal's id in your own records, for example). The wallet keeps it,
+with a hash of the call's other parameters and the transaction, in its database, in the same commit as the
+transaction and before the transaction is handed to the node. Then:
+
+- the same `request_id` with the same parameters answers the first payment (`txid`, `fee`, `vsize`, `fee_rate`
+  as the fee over the size rounded up, `status` (pending, confirmed or dropped), for `sendall` also `amount`,
+  and `repeated: true`) and builds nothing new; a transaction not yet in a block is handed to the node again
+  (the same transaction, so nothing more is paid), and a node that refuses it or cannot be reached is reported
+  as `broadcast_error` in the answer, never as a refusal of the repeat. The id is looked up first, before
+  anything that can change between a call and its repeat (the fee estimate and the dust check, the balance,
+  the lock, the node): a repeat answers even when a new payment would now be refused. Only a wallet whose
+  encrypted database is locked cannot look (-13, `wallet_db_locked`): unlock it and repeat. This holds for two
+  calls at once, after a restart of the service and after a rescan;
+- the same `request_id` with other parameters (another amount, address, fee rate or option) is refused (-8,
+  reason `request_id_reused`, the first payment's `txid` in the error's data). The parameters are compared as
+  sent, so repeat a request exactly: the same names or positions, the same amount text;
+- a malformed `request_id` is refused (-8, reason `invalid_request_id`);
+- every answer of a call with a `request_id` echoes it (`request_id`), and so does every error (`request_id` in
+  its data), the errors after the payment was recorded included (those also carry its `txid`).
+
+**Ask before the first payment with an id.** `getwalletinfo` answers `request_ids: true` on a service that keeps
+them. An older one (release 0.1.1 before this change: versions do not tell them apart) ignores the parameter,
+pays at every repeat, and does not echo the id: check `request_ids` once before paying with ids, and stop if it
+is missing. The SDKs do this themselves and refuse, sending nothing.
+
+**A call that timed out, or whose connection broke, may or may not have paid.** Repeat it with the same
+`request_id` and the same parameters, never with a new id: if the first call paid, the repeat answers that
+payment; if it did not, the repeat makes it. A broadcast that failed after the payment was recorded says so
+with the `txid` in the error's data; the repeat hands that transaction to the node again. A request id names
+one payment for the life of the wallet: a payment that was dropped (`gettransaction` shows `dropped`) is not
+made again under its id. A dropped transaction can still be mined later if someone kept it, so before paying it
+again under a new id, cancel it for good by spending one of its coins: `send` to an address of this wallet
+with that coin in `inputs` (`add_inputs: true`), and wait for that to confirm. Who may use it is who may call
+the method: `sendall` and `sendmany` are the command line's, as is `send`.
+
+The ids live only in `wallet.redb`: **a wallet restored from its recovery words knows none of them**. Before
+repeating a payout on a restored wallet, look for its payment in `listtransactions` (or the recipient's
+records): a repeat there makes a new payment.
+
+The ids are meta records of `wallet.redb` (`request/<id>`), encrypted with the rest when the database is; a
+release from before this keeps them untouched and opens the wallet as before.
 
 ### Cancelling a payment
 `cancelpayment` (and `createcancelpslt`) replaces a **pending** payment this wallet funded in full with a payment
@@ -800,11 +844,12 @@ and refuses these methods (-32601).
 | `getswapinfo` | | `available`, `reason` (`main_network`, `not_active`, `no_bitcoin_sources`, `no_wallet`, `watch_only`), `network`, `bitcoin_network`, `btc_hrp`, `ethereum_network`, `pairs` (`id`: `btc`, `eth`, `usdc`; `available`; `reason`, an Ethereum pair's own: `no_ethereum_sources`, `no_ethereum_deployment`, `ethereum_unreachable`), `makers` (`name`, `url`, `source`: `list` or `added`), `locked`, `encrypted_db`. Answers while an encrypted database is locked |
 | `getswapquotes` | `direction` (`sell_ltr_for_btc`, `sell_btc_for_ltr`, `sell_ltr_for_eth`, `sell_eth_for_ltr`, `sell_ltr_for_usdc` or `sell_usdc_for_ltr`), `amount` (what you lock, as decimal text: LTR, BTC, ETH with at most 8 decimals, USDC with at most 6) | `quotes`, best first by what you get after both networks' fees: `maker`, `quote` (pass it to `startswap`), `pay`, `pay_fee`, `maker_locks`, `get_fee`, `get`, `rate` and `effective_rate` (LTR per BTC, ETH or USDC, before and after the fees), `min`, `max`, `expires`, `expires_in`; Ethereum pairs also `pay_decimals`, `get_decimals` and `gas_eth` (with USDC: the ETH the swap address needs for gas, beside the USDC). Each amount is exact decimal text with `_units` in 8 decimals (wei / 10^10, USDC base units × 100); `errors` (makers that gave none, and why) |
 | `startswap` | `quote`, `maker_url`, `btc_address`? (selling LTR for BTC: where the claimed BTC goes; else the swap's own address in account 7'), `eth_address` (Ethereum pairs, required: your Ethereum address, where what the swap address receives is sent once the swap ends) | `id`, `state`: the terms are checked (both locks rebuilt), the swap stored and, selling LTR, the lock funded at once. Needs the wallet unlocked (-13) |
-| `getswap` | `id` | the swap as the screens show it: `state`, `step` (1 your lock, 2 the maker's, 3 your claim), `next` (the next automatic action, or `send_deposit`, `unlock`), `own_lock`, `maker_lock`, `claim`, `refund` (`chain`, `txid`, `confirmations`, `needed`), `refund_at`, `refund_in`, `refund_open`, `claim_window_in`, `fund_by`, `lock_by`, `deposit` (selling BTC: `address`, `at_least`, `received`; an Ethereum pair before its lock: the swap address, `at_least` and `received` in ETH, and selling USDC `token_at_least`, `token_received`), `payout_address`, `attention` (`code`, `detail`), `can_cancel`, `can_refund_now`, `keys_in_memory`; Ethereum pairs also `swap_address` and `sweep` (`to`, `txid`, `done`: sending what the swap address holds on to your Ethereum address, `next` `send_on` meanwhile) |
+| `getswap` | `id` | the swap as the screens show it: `state`, `step` (1 your lock, 2 the maker's, 3 your claim), `next` (the next automatic action, or `send_deposit`, `unlock`), `own_lock`, `maker_lock`, `claim`, `refund` (`chain`, `txid`, `confirmations`, `needed`), `refund_at`, `refund_in`, `refund_open`, `claim_window_in`, `fund_by`, `lock_by`, `deposit` (selling BTC: `address`, `at_least`, `received`; an Ethereum pair before its lock: the swap address, `at_least` and `received` in ETH, and selling USDC `token_at_least`, `token_received`), `payout_address`, `attention` (`code`, `detail`), `can_cancel`, `can_refund_now`, `keys_in_memory`, `deposit_left` (Bitcoin pairs: `address`, `total`, `sweepable` with their `_units`, `held`: why some of it waits, `unconfirmed`, `needed_to_fund`, `swap_lock`, `swap_output` or `sweep_pending`), `can_sweep`; Ethereum pairs also `swap_address` and `sweep` (`to`, `txid`, `done`: sending what the swap address holds on to your Ethereum address, `next` `send_on` meanwhile) |
 | `listswaps` | | every swap as `getswap` gives it, newest first |
 | `cancelswap` | `id` | `state`: before your lock the swap is dropped; selling LTR after your lock and before the maker's, the LTR come back at once through the joint leaf, which the maker co-signs |
 | `refundswap` | `id` | `state`: sends the refund now, once your lock's refund time has passed on its chain (the service would send it at its next step anyway); also from `claiming`, for a claim that never mined |
 | `withdrawswap` | `id` | `state`: an ended Ethereum-pair swap whose claim or refund the contract could not pay (a paused token, a blocked address) holds the coins in `owed`; this withdraws them now, to the swap's address, before they are sent on (the service does it by itself and retries; `getswap` shows `can_withdraw` and `next` `withdraw` meanwhile) |
+| `sweepswapdeposit` | `id`, `btc_address`, `fee_rate` (optional, sat/vB as a number or decimal text; default the Bitcoin servers' estimate for 6 blocks) | `txid`, `amount`, `fee` (with `_units`, satoshis), `sent`, `again`, `not_sent`: moves what a Bitcoin-pair swap's deposit address holds and the swap does not need (a deposit that came late or short, the funding's change, a refund, a claim paid there) to `btc_address`, an address of this network. All of it once the swap has ended; while it is open, never what a taker selling BTC has yet to lock, nor a coin its lock spends until that lock confirms (a lock that can no longer confirm frees them), nor an output of the swap's own claim, refund or refund child; only confirmed coins. Refused above 500 sat/vB, when the fee would pass 10 % of what is moved, when what is left is dust, and with the wallet locked (a browser session: only with its own unlock, as `startswap`). Stored in the swap's record before it is sent; called again, a sweep stored but never seen is sent again (`again`), not built anew. Old and restored swaps' deposits are found the same way, from their records; a deposit with no record is never spent (`restoreswaps` lists it). An Ethereum-pair swap sends its address's coins on by itself |
 | `restoreswaps` | | `restored` (count), `deposits` (`address`, `value`, `attached`): every swap rebuilt from the recovery words and the chains (design §4.4). Needs the wallet unlocked. The service does this once by itself, at the first unlock after its first scan of a wallet *restored from its words*, so such a wallet finds its swaps; a wallet made from new words never asks a Bitcoin server until a swap is open or `restoreswaps` is called (the scan sends 20 seed-derived deposit scripts) |
 | `addswapmaker` | `url` (`https://`, or `http://` on this computer), `name`? | the maker, pinned to the identity key it shows now |
 | `removeswapmaker` | `url` | null |
@@ -1283,8 +1328,17 @@ maintainer of the embedded keys. `scripts/release.sh` writes the first two into 
 release carries a copy of the sums as `SHA256SUMS.wallet`, which the maintainers sign offline with the rest
 of the release; `provision.sh` serves their signatures beside it (docs/RELEASE.md, "The browser wallet").
 The page offers a new build only after this check, and switches to it on the user's tap; the browser also
-activates a waiting worker, with neither, once no tab or window uses the old one. A new or changed service worker
-nobody asked for makes the open page warn "Don't enter your password; use the desktop app." and close the vault.
+activates a waiting worker, with neither, once no tab or window uses the old one. That check is of what the
+server shows the running worker's own fetches; only the browser sees the script it installs, and a server can
+send it another one. So Settings, "About", calls a build signed only by what its own worker can check: "This
+build is a signed release" when the signed sums also list `wallet/build.json` with the hash of the `/build.json`
+served now and that file names the running worker's build hash; otherwise, when the release is signed, "The
+release this site serves is signed" with its version. The button to switch to a waiting worker says "Update",
+never that it is signed: nothing in the page can check the waiting worker. A new or changed service worker
+nobody asked for makes the open page warn "Don't enter your password; use the desktop app." and close the
+vault, but this warning catches only some cases: not a first visit to a compromised site (that page runs the
+server's code from the start), and not a server that sends the browser another worker than it shows the check
+(`docs/THREAT_MODEL.md`, "Gaps and accepted risks").
 The desktop app verifies its own downloads. The web wallet runs the code this site serves.
 
 ## Offline signing (watch-only online, keys offline)

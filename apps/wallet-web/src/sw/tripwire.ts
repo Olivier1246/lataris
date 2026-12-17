@@ -8,9 +8,12 @@
 //   "unsupported", or no answer within 30 s;
 // - the page's controller changes without the page asking ("controller-change"): the pinned worker
 //   never takes over by itself, so only a worker the user did not accept does that.
-// Before release keys exist every new build trips it ("unknown-build"). It catches the first visit after
-// a compromise, not the second, and a server that sends one /sw.js to the browser and another to the
-// worker's check is not caught (the design's documented limits).
+// Before release keys exist every new build trips it ("unknown-build"). It catches only some cases: a
+// first visit after a compromise is not caught (that page runs the server's code from the start), and
+// neither is a server that sends one /sw.js to the browser and another to the worker's check, since only
+// the browser sees the script it installs (the design's documented limits, docs/WALLET.md). So the
+// release check never calls a waiting worker signed: only the RUNNING build can be checked, by its own
+// worker (`running`, sw.ts), and the About plate says "signed" of this build only then.
 //
 // The build hash: the page asks the active worker ({type:"build"}), whose script embeds it; the page's own
 // bundle cannot hold the hash of the build it is part of. /build.json holds the same data for tools.
@@ -20,13 +23,19 @@ import type { ReleaseStatus } from "./manifest";
 export type TripReason = "unknown-build" | "unsigned-build" | "controller-change";
 
 export interface ReleaseInfo {
-  /** The active worker's release check; null without an active worker (none in this browser yet). */
+  /** The active worker's release check of what the site serves now; null without an active worker (none in
+   * this browser yet). */
   status: ReleaseStatus | null;
   /** The release's version, when signed. */
   version?: string;
+  /** The running build itself is that signed release (its worker checked its own build.json). False from a
+   * worker of an older release, which does not answer it. */
+  running: boolean;
   /** The running build's hash (SHA-384, hex); null without an active worker. */
   build: string | null;
-  /** A signed update is installed and waits for {@link activateUpdate}. */
+  /** The site serves a signed release and a new worker is installed and waits for {@link activateUpdate}.
+   * The waiting worker itself is not checked (nothing in the page can read the script the browser
+   * installed), so it is never called signed. */
   update: boolean;
 }
 
@@ -90,12 +99,14 @@ function ask(worker: ServiceWorker | null | undefined, message: { type: string }
   });
 }
 
-function releaseOf(answer: unknown): { status: ReleaseStatus; version?: string } | null {
+function releaseOf(answer: unknown): { status: ReleaseStatus; version?: string; running: boolean } | null {
   if (typeof answer !== "object" || answer === null) return null;
-  const { type, status, version } = answer as { type?: unknown; status?: unknown; version?: unknown };
+  const { type, status, version, running } = answer as { type?: unknown; status?: unknown; version?: unknown; running?: unknown };
   if (type !== "release" || typeof status !== "string" || !STATUSES.includes(status)) return null;
   const s = status as ReleaseStatus;
-  return typeof version === "string" ? { status: s, version } : { status: s };
+  // Only a worker of this release answers `running`; an older one's answer has none: not shown as signed.
+  const r = s === "signed" && running === true;
+  return typeof version === "string" ? { status: s, version, running: r } : { status: s, running: r };
 }
 
 function buildOf(answer: unknown): string | null {
@@ -184,6 +195,7 @@ export async function releaseStatus(): Promise<ReleaseInfo> {
   return {
     status: r?.status ?? null,
     ...(r?.status === "signed" && r.version !== undefined ? { version: r.version } : {}),
+    running: r?.running ?? false,
     build: buildOf(build),
     update: r?.status === "signed" && (reg?.waiting ?? null) !== null,
   };

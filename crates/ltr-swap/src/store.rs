@@ -385,6 +385,7 @@ pub(crate) mod tests {
             log: Vec::new(),
             version: 0,
             ltr_fees: crate::lataris::bump::LtrFees::default(),
+            sweeps: Vec::new(),
         }
     }
 

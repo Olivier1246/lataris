@@ -323,6 +323,7 @@ impl Engine {
             log: Vec::new(),
             version: 0,
             ltr_fees: crate::lataris::bump::LtrFees::default(),
+            sweeps: Vec::new(),
         };
         rec.note(self.clock.now(), "restored from the recovery words");
         match self.store.put(&rec) {

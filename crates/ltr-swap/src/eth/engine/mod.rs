@@ -37,7 +37,7 @@ use ltr_primitives::Network;
 
 use crate::chain::{ChainId, TipView, agree_tips};
 use crate::clock::Clock;
-use crate::engine::{FUND_BY_SECS, LOCK_BY_SECS, PauseFn};
+use crate::engine::PauseFn;
 use crate::error::{Result, SwapError};
 use crate::eth::contract::{LockParams, Status, lock_id};
 use crate::eth::keys::{EthKey, EthKeys, MAKER_WALLET_INDEX};
@@ -195,8 +195,8 @@ impl EvmEngine {
             rules: parts.rules,
             clock: parts.clock,
             paused: Arc::new(|| false),
-            fund_by_secs: FUND_BY_SECS,
-            lock_by_secs: LOCK_BY_SECS,
+            fund_by_secs: u64::MAX,
+            lock_by_secs: u64::MAX,
             swap_locks: Mutex::new(HashMap::new()),
         }
     }
@@ -208,12 +208,23 @@ impl EvmEngine {
         self
     }
 
-    /// The maker's `fund_by` and `lock_by`, in seconds after acceptance.
+    /// The most the maker gives the taker to fund and holds a swap before it locks, in seconds
+    /// after acceptance; by default the schedule's (as [`crate::engine::Engine::with_deadlines`]).
     #[must_use]
     pub const fn with_deadlines(mut self, fund_by_secs: u64, lock_by_secs: u64) -> Self {
         self.fund_by_secs = fund_by_secs;
         self.lock_by_secs = lock_by_secs;
         self
+    }
+
+    /// `fund_by` and `lock_by` of a swap accepted at `now` under `schedule`, within this
+    /// maker's deadlines.
+    pub(crate) fn deadlines(
+        &self,
+        now: u64,
+        schedule: &crate::timeouts::Schedule,
+    ) -> Result<(u64, u64)> {
+        crate::engine::deadlines_within(now, schedule, self.fund_by_secs, self.lock_by_secs)
     }
 
     /// The Lataris network.

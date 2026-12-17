@@ -8,7 +8,7 @@ use ltr_primitives::{Address, BlockHash, OutPoint, OutputLock, Transaction, Txid
 use ltr_rpc::json::{bits_hex, lock_json};
 use serde_json::{Value, json};
 
-use crate::index::{AddrCursor, AddrTx, BlockRow, addr_key};
+use crate::index::{AddrCursor, AddrTx, BlockRow, TxLoc, addr_key};
 use crate::{Explorer, ExplorerError, MempoolView, Result, shown_name};
 
 /// Transactions per page on block and address pages.
@@ -165,56 +165,59 @@ impl Explorer {
             .ok_or_else(|| not_found(format!("block {hash} is not on the active chain")))
     }
 
-    /// The transactions of an indexed block, with fees (cached).
-    fn block_txs(&self, hash: &BlockHash) -> Result<Arc<Vec<TxSummary>>> {
-        if let Some(c) = self
-            .block_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(hash)
-        {
-            return Ok(c);
-        }
-        let block = self.node.block(hash)?;
-        let mut out = Vec::with_capacity(block.txs.len());
-        for tx in &block.txs {
-            let value_out = tx.outputs.iter().map(|o| o.value.units()).sum::<u64>();
-            let fee = if tx.is_coinbase() {
-                None
-            } else {
-                let mut value_in = 0u64;
-                for i in &tx.inputs {
-                    let prev = self.index.output(&i.prevout)?.ok_or_else(|| {
-                        ExplorerError::Corrupt(format!(
-                            "unknown prevout {}:{}",
-                            i.prevout.txid, i.prevout.vout
-                        ))
-                    })?;
-                    value_in = value_in.saturating_add(prev.value);
-                }
-                Some(value_in.saturating_sub(value_out))
-            };
-            out.push(TxSummary {
-                txid: tx.txid(),
-                fee,
-                value_out,
-                inputs: tx.inputs.len(),
-                outputs: tx.outputs.len(),
-            });
-        }
-        let out = Arc::new(out);
-        self.block_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .put(*hash, Arc::clone(&out));
-        Ok(out)
+    /// The transactions of an indexed block, with fees (cached). One read of the block at a
+    /// time, within the room for node reads ([`Explorer::with_node_reads`]).
+    fn block_txs(&self, row: &BlockRow) -> Result<Arc<Vec<TxSummary>>> {
+        let hash = row.header.hash();
+        let cached = || {
+            self.block_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&hash)
+        };
+        self.block_reads.get(&hash, cached, || {
+            let _room = self.node_reads.reserve(crate::block_read_cost(row.size))?;
+            let block = self.node.block(&hash)?;
+            let mut out = Vec::with_capacity(block.txs.len());
+            for tx in &block.txs {
+                let value_out = tx.outputs.iter().map(|o| o.value.units()).sum::<u64>();
+                let fee = if tx.is_coinbase() {
+                    None
+                } else {
+                    let mut value_in = 0u64;
+                    for i in &tx.inputs {
+                        let prev = self.index.output(&i.prevout)?.ok_or_else(|| {
+                            ExplorerError::Corrupt(format!(
+                                "unknown prevout {}:{}",
+                                i.prevout.txid, i.prevout.vout
+                            ))
+                        })?;
+                        value_in = value_in.saturating_add(prev.value);
+                    }
+                    Some(value_in.saturating_sub(value_out))
+                };
+                out.push(TxSummary {
+                    txid: tx.txid(),
+                    fee,
+                    value_out,
+                    inputs: tx.inputs.len(),
+                    outputs: tx.outputs.len(),
+                });
+            }
+            let out = Arc::new(out);
+            self.block_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .put(hash, Arc::clone(&out));
+            Ok(out)
+        })
     }
 
     /// `GET /api/block/<id>`.
     pub fn block(&self, id: &str, page: usize) -> Result<Value> {
         let row = self.resolve_block(id)?;
         let hash = row.header.hash();
-        let txs = self.block_txs(&hash)?;
+        let txs = self.block_txs(&row)?;
         let total_pages = pages(txs.len());
         let page = page.min(total_pages - 1);
         let list: Vec<Value> = txs
@@ -261,25 +264,39 @@ impl Explorer {
         }))
     }
 
-    pub(crate) fn confirmed_tx(&self, txid: &Txid, block: &BlockHash) -> Result<Arc<Transaction>> {
-        if let Some(t) = self
-            .tx_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(txid)
-        {
-            return Ok(t);
-        }
-        let tx = Arc::new(
-            self.node
-                .tx(txid, Some(block))?
-                .ok_or_else(|| ExplorerError::Node(format!("{txid} is not in block {block}")))?,
-        );
+    /// A confirmed transaction from the cache, if there.
+    pub(crate) fn cached_tx(&self, txid: &Txid) -> Option<Arc<Transaction>> {
         self.tx_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .put(*txid, Arc::clone(&tx));
-        Ok(tx)
+            .get(txid)
+    }
+
+    /// A confirmed transaction at `loc`, in a block of `block_size` bytes (cached). One read of
+    /// it at a time, within the room for node reads ([`Explorer::with_node_reads`]).
+    pub(crate) fn confirmed_tx(
+        &self,
+        txid: &Txid,
+        loc: &TxLoc,
+        block_size: u32,
+    ) -> Result<Arc<Transaction>> {
+        self.tx_reads.get(
+            txid,
+            || self.cached_tx(txid),
+            || {
+                let _room = self
+                    .node_reads
+                    .reserve(crate::tx_read_cost(loc.size, block_size))?;
+                let tx = Arc::new(self.node.tx(txid, Some(&loc.block))?.ok_or_else(|| {
+                    ExplorerError::Node(format!("{txid} is not in block {}", loc.block))
+                })?);
+                self.tx_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .put(*txid, Arc::clone(&tx));
+                Ok(tx)
+            },
+        )
     }
 
     /// The output `op` spends: from the index, or from a mempool parent.
@@ -308,7 +325,7 @@ impl Explorer {
                 .block(&loc.block)?
                 .ok_or_else(|| ExplorerError::Corrupt("tx in an unindexed block".into()))?;
             (
-                self.confirmed_tx(&txid, &loc.block)?,
+                self.confirmed_tx(&txid, &loc, row.size)?,
                 json!({
                     "confirmed": true,
                     "block_hash": loc.block.to_string(),
@@ -326,6 +343,11 @@ impl Explorer {
         } else {
             return Err(not_found(format!("no transaction {txid}")));
         };
+        // The answer takes memory in proportion to the transaction: room is reserved as for a
+        // read.
+        let _room = self
+            .node_reads
+            .reserve(crate::answer_cost(tx.total_size()))?;
         let network = self.network();
         let coinbase = tx.is_coinbase();
         let mut value_in = 0u64;

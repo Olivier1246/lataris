@@ -43,13 +43,14 @@ fn main_connects_through_the_three_dns_seeds_on_its_own_port() {
 }
 
 #[test]
-fn main_launches_with_no_checkpoint_and_a_minimum_chain_work_of_zero() {
+fn main_has_no_checkpoint_and_the_minimum_chain_work_of_block_2500() {
     let p = params(Network::Main);
-    assert_eq!(p.light_checkpoint, None, "at launch only genesis");
-    assert_eq!(p.minimum_chain_work, U256::ZERO);
+    assert_eq!(p.light_checkpoint, None, "only genesis");
+    // The chain work of block 2,500 (docs/LAUNCH.md, step 10).
+    assert_eq!(p.minimum_chain_work, U256::from(818_247_582u64));
     let dir = tempfile::tempdir().unwrap();
     let cfg = LightConfig::new(Network::Main, dir.path());
-    assert_eq!(cfg.min_chain_work, U256::ZERO);
+    assert_eq!(cfg.min_chain_work, p.minimum_chain_work);
     // Without a checkpoint nothing is stale: the chain from genesis is verified by its window and samples.
     let chain = HeaderChain::open(dir.path(), Network::Main).unwrap();
     assert_eq!(chain.verification(2_000_000_000), Verification::Verified);

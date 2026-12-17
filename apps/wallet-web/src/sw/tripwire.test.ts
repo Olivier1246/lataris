@@ -34,11 +34,14 @@ class FakeContainer extends EventTarget {
   getRegistration = vi.fn(async () => this.reg);
 }
 
-/** An active worker of the pinned build: its release check answers `status`. */
-function pinned(status: string, version?: string): FakeWorker {
+/** An active worker of the pinned build: its release check answers `status` (and `running` when given: a
+ * worker of an older release does not answer it). */
+function pinned(status: string, version?: string, running?: boolean): FakeWorker {
   return new FakeWorker((m) => {
     if (m.type === "build") return { type: "build", hash: "b1" };
-    if (m.type === "release" || m.type === "check") return version ? { type: "release", status, version } : { type: "release", status };
+    if (m.type === "release" || m.type === "check") {
+      return { type: "release", status, ...(version ? { version } : {}), ...(running === undefined ? {} : { running }) };
+    }
     return undefined;
   });
 }
@@ -239,7 +242,8 @@ describe("releaseStatus and buildHash", () => {
     const { releaseStatus, buildHash } = await load();
     const status = releaseStatus();
     await settle();
-    expect(await status).toEqual({ status: "signed", version: "0.2.0", build: "b1", update: true });
+    // The site's release is signed; the running build was not shown to be it, and the waiting one is not checked.
+    expect(await status).toEqual({ status: "signed", version: "0.2.0", running: false, build: "b1", update: true });
     const hash = buildHash();
     await settle();
     expect(await hash).toBe("b1");
@@ -251,12 +255,27 @@ describe("releaseStatus and buildHash", () => {
     const { releaseStatus } = await load();
     const status = releaseStatus();
     await settle();
-    expect(await status).toEqual({ status: "no-keys", build: "b1", update: false });
+    expect(await status).toEqual({ status: "no-keys", running: false, build: "b1", update: false });
+  });
+
+  it("says the running build is signed only when its own worker found it in the signed list", async () => {
+    reg.active = pinned("signed", "0.2.0", true);
+    const { releaseStatus } = await load();
+    let status = releaseStatus();
+    await settle();
+    expect(await status).toEqual({ status: "signed", version: "0.2.0", running: true, build: "b1", update: false });
+    // A worker of an older release answers no `running`; `running` without a signed release counts for nothing.
+    for (const active of [pinned("signed", "0.2.0"), pinned("unsigned", undefined, true), pinned("signed", "0.2.0", "yes" as never)]) {
+      reg.active = active;
+      status = releaseStatus();
+      await settle();
+      expect((await status).running).toBe(false);
+    }
   });
 
   it("returns nulls without an active worker", async () => {
     const { releaseStatus, buildHash } = await load();
-    expect(await releaseStatus()).toEqual({ status: null, build: null, update: false });
+    expect(await releaseStatus()).toEqual({ status: null, running: false, build: null, update: false });
     expect(await buildHash()).toBeNull();
   });
 });

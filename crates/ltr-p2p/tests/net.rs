@@ -2929,6 +2929,70 @@ async fn a_peer_flooding_small_messages_is_answered_at_the_message_rate() {
     );
 }
 
+/// Review finding P-1: an honest miner that finds a block at the tip's height a moment too late
+/// sends a block whose chain has exactly the tip's work. That is not misbehaviour: it is dropped
+/// without a score, so eleven of them keep the peer connected. A block with less work than the
+/// tip is still scored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unrequested_block_with_the_tips_work_is_dropped_without_a_score() {
+    // covers: [P2P-5]
+    let n = TestNode::start(|_| {});
+    n.mine(20);
+    let p = n.node.params();
+    let header_at = |h: u32| {
+        let st = n.node.state();
+        st.chain
+            .entry(&st.chain.block_hash(h).unwrap())
+            .unwrap()
+            .header
+    };
+    let nineteen = header_at(19);
+    let tip = n.node.state().chain.tip().hash;
+    let mut raw = Raw::connect([127, 0, 0, 2], n.addr()).await;
+    raw.handshake().await;
+    for i in 0..11u8 {
+        let late = build_block(
+            p,
+            &nineteen,
+            20,
+            nineteen.time + 2 + u64::from(i),
+            &TestKey::new(7).lock(),
+            Amount::ZERO,
+            vec![],
+        );
+        raw.send(&Message::Block(Box::new(late.clone()))).await;
+        let _ = until_pong(&mut raw, u64::from(i) + 1).await;
+        assert!(
+            n.node
+                .state()
+                .chain
+                .entry(&late.hash())
+                .is_none_or(|e| !e.has_data()),
+            "the equal-work block was stored"
+        );
+    }
+    assert_eq!(
+        score_of(&n, [127, 0, 0, 2]),
+        Some(0),
+        "still connected, no score"
+    );
+    assert_eq!(n.node.state().chain.tip().hash, tip);
+    // Less work than the tip (a fork at height 6) still costs 10.
+    let five = header_at(5);
+    let fork = build_block(
+        p,
+        &five,
+        6,
+        five.time + 1,
+        &TestKey::new(7).lock(),
+        Amount::ZERO,
+        vec![],
+    );
+    raw.send(&Message::Block(Box::new(fork))).await;
+    let _ = until_pong(&mut raw, 100).await;
+    assert_eq!(score_of(&n, [127, 0, 0, 2]), Some(10));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unrequested_block_without_more_work_is_dropped_and_scored() {
     // covers: [P2P-5] [P2P-10] [P2P-17]

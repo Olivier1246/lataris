@@ -72,6 +72,7 @@ impl EvmEngine {
         amount_c2: u128,
         ttl: u64,
     ) -> Result<Signed> {
+        crate::engine::check_main_open(self.lataris)?;
         if (self.paused)() {
             return Err(SwapError::Refused("paused".into()));
         }
@@ -106,6 +107,7 @@ impl EvmEngine {
     /// `T_c = tip time_c + D_c` and store the swap ([`Self::maker_prepare`], then
     /// [`Self::maker_commit`]).
     pub fn maker_accept(&self, req: &EvmAcceptRequest) -> Result<Signed> {
+        crate::engine::check_main_open(self.lataris)?;
         let prepared = self.maker_prepare(req)?;
         self.maker_commit(prepared)
     }
@@ -124,6 +126,7 @@ impl EvmEngine {
     /// Everything an acceptance reads from the chains (activation, both tips, the counter) and
     /// the signed terms, not yet stored.
     pub fn maker_prepare(&self, req: &EvmAcceptRequest) -> Result<EvmAcceptance> {
+        crate::engine::check_main_open(self.lataris)?;
         self.trees_active()?;
         let identity = self.keys.maker_identity()?;
         if !req.quote.verify(&identity.public_key(), &self.genesis) {
@@ -153,6 +156,8 @@ impl EvmEngine {
         }
         self.fresh_tips()?;
         let (c1, c2) = (q.pair.direction.c1(), q.pair.direction.c2());
+        let schedule = crate::eth::terms::evm_schedule(self.lataris, q.pair.direction);
+        let (fund_by, lock_by) = self.deadlines(now, &schedule)?;
         let mtp1 = self.view(c1)?.mtp_max;
         let mtp2 = self.view(c2)?.mtp_max;
         let n = self.counter.next_index()?;
@@ -168,13 +173,13 @@ impl EvmEngine {
             amount_c2: q.amount_c2,
             hash_lock,
             t1: mtp1
-                .checked_add(TIMEOUTS_EVM.d1)
+                .checked_add(schedule.timeouts.d1)
                 .ok_or_else(|| SwapError::overflow("T1"))?,
             t2: mtp2
-                .checked_add(TIMEOUTS_EVM.d2)
+                .checked_add(schedule.timeouts.d2)
                 .ok_or_else(|| SwapError::overflow("T2"))?,
-            fund_by: now.saturating_add(self.fund_by_secs),
-            lock_by: now.saturating_add(self.lock_by_secs),
+            fund_by,
+            lock_by,
             confirmations_c1: self.k_of(c1),
             confirmations_c2: self.k_of(c2),
             taker_ltr_pk,
@@ -256,6 +261,33 @@ impl EvmEngine {
         if self.clock.now() > terms.lock_by {
             self.set_state(rec, State::Abandoned, "lock_by passed: not locking");
             return Ok(());
+        }
+        // Unpaid: nothing of the taker's lock anywhere, mempool included, after fund_by and its
+        // grace. A source that cannot be read stops this step instead (an error, not "nothing").
+        if self.clock.now() > terms.fund_by.saturating_add(crate::engine::FUND_GRACE) {
+            let seen = match terms.pair.direction {
+                EvmDirection::SellLtr => {
+                    let amount = terms.ltr_amount()?;
+                    self.ltr
+                        .find_tree_outputs(&terms.lataris_root)?
+                        .iter()
+                        .any(|o| o.value == amount)
+                }
+                EvmDirection::BuyLtr => self.eth.taker_trace(
+                    &terms.hash_lock,
+                    terms.amount_c1,
+                    &terms.taker_eth,
+                    self.search_from(rec),
+                )?,
+            };
+            if !seen {
+                self.set_state(
+                    rec,
+                    State::Abandoned,
+                    "fund_by passed and no lock of the taker is visible: not locking",
+                );
+                return Ok(());
+            }
         }
         let k = u64::from(terms.confirmations_c1);
         match terms.pair.direction {

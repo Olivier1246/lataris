@@ -12,6 +12,13 @@ use crate::{ConsensusError, WitnessRules};
 
 type Result = std::result::Result<(), ConsensusError>;
 
+/// [`verify_tx_witnesses_with`], counted on this thread in unit tests.
+fn verify(tx: &Transaction, spent: &[TxOut], genesis: BlockHash, rules: WitnessRules) -> Result {
+    #[cfg(test)]
+    tests::VERIFIES.with(|v| v.set(v.get() + 1));
+    verify_tx_witnesses_with(tx, spent, genesis, rules)
+}
+
 /// Default number of entries ([POL-10]): about 6 MB with the bookkeeping.
 pub const DEFAULT_CAPACITY: usize = 100_000;
 
@@ -97,6 +104,16 @@ impl SigCache {
         }
     }
 
+    /// Whether `key` is there (counting a hit if so); it stays.
+    fn contains(&self, key: &Hash256) -> bool {
+        let mut inner = self.inner();
+        let found = inner.set.contains(key);
+        if found {
+            inner.hits += 1;
+        }
+        found
+    }
+
     /// Remove `key`, saying whether it was there (and counting a hit if so).
     fn take(&self, key: &Hash256) -> bool {
         let mut inner = self.inner();
@@ -107,8 +124,10 @@ impl SigCache {
         found
     }
 
-    /// Verify for the mempool under the next block's `rules`: always verifies, and remembers a
-    /// success.
+    /// Verify for the mempool under the next block's `rules`, and remember a success. A success
+    /// already remembered under the same key is used and kept for the block (the mempool offers
+    /// every transaction again after a reorganisation, review finding M-1); anything else is
+    /// verified.
     pub fn verify_and_store(
         &self,
         tx: &Transaction,
@@ -116,8 +135,12 @@ impl SigCache {
         genesis: BlockHash,
         rules: WitnessRules,
     ) -> Result {
-        verify_tx_witnesses_with(tx, spent, genesis, rules)?;
-        self.insert(Self::key(tx, spent, genesis, rules));
+        let key = Self::key(tx, spent, genesis, rules);
+        if self.capacity > 0 && self.contains(&key) {
+            return Ok(());
+        }
+        verify(tx, spent, genesis, rules)?;
+        self.insert(key);
         Ok(())
     }
 
@@ -133,7 +156,7 @@ impl SigCache {
         if self.capacity > 0 && self.take(&Self::key(tx, spent, genesis, rules)) {
             return Ok(());
         }
-        verify_tx_witnesses_with(tx, spent, genesis, rules)
+        verify(tx, spent, genesis, rules)
     }
 }
 
@@ -147,6 +170,57 @@ mod tests {
 
     /// The rules of these tests' P2PQH spends (any rules give the same answer for them).
     const R: WitnessRules = WitnessRules::BASE;
+
+    thread_local! {
+        /// Witness verifications made through a cache on this thread.
+        pub(super) static VERIFIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    fn verifies() -> u64 {
+        VERIFIES.with(std::cell::Cell::get)
+    }
+
+    /// Review finding M-1: the mempool offers its transactions again after a reorganisation. One
+    /// already verified under the same key (transaction with its witness, spent outputs,
+    /// network, rules) is not verified again, and stays cached for its block; under other rules
+    /// it is verified again; and a changed witness never passes on the cache's word.
+    #[test]
+    fn verifying_for_the_mempool_again_uses_the_cache() {
+        // covers: [POL-10]
+        let (tx, spent, g) = signed();
+        let cache = SigCache::default();
+        let before = verifies();
+        cache.verify_and_store(&tx, &spent, g, R).unwrap();
+        assert_eq!(verifies() - before, 1);
+        cache.verify_and_store(&tx, &spent, g, R).unwrap();
+        assert_eq!(verifies() - before, 1, "not verified again");
+        assert_eq!(cache.len(), 1, "still cached");
+        cache.verify_for_block(&tx, &spent, g, R).unwrap();
+        assert_eq!(
+            (verifies() - before, cache.len()),
+            (1, 0),
+            "used by its block"
+        );
+        // Under other rules (another rules byte), verified again.
+        cache.verify_and_store(&tx, &spent, g, R).unwrap();
+        let other = WitnessRules {
+            slh_dsa: true,
+            policy_tree: true,
+        };
+        assert_ne!(other.bits(), R.bits());
+        let at = verifies();
+        cache.verify_and_store(&tx, &spent, g, other).unwrap();
+        assert_eq!(verifies() - at, 1, "other rules: verified");
+        // A changed witness has another wtxid: verified, and refused, however often it comes.
+        let mut forged = tx.clone();
+        let mut items = forged.inputs[0].witness.items().to_vec();
+        items[1][0] ^= 1;
+        forged.inputs[0].witness = ltr_primitives::Witness(items);
+        for _ in 0..2 {
+            assert!(cache.verify_and_store(&forged, &spent, g, R).is_err());
+            assert!(cache.verify_for_block(&forged, &spent, g, R).is_err());
+        }
+    }
 
     fn signed() -> (Transaction, Vec<TxOut>, BlockHash) {
         let p = params(Network::Regtest);

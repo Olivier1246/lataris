@@ -285,24 +285,29 @@ describe("the pages say what the documents say", () => {
     expect(pageText("/download")).toContain("On Testnet, Get test coins sends you 1 LTR from the faucet");
   });
 
-  it("swaps: Bitcoin, Ether and USDC, in the desktop app on both networks and in the Android app; no date, no contract", () => {
+  it("swaps: Bitcoin, Ether and USDC, on Testnet in the desktop and Android apps, closed on the main network; no date, no contract", () => {
     expect(STATUS.swapsApps.status).toBe("done");
-    expect(STATUS.desktopSwapsMain.status).toBe("done");
+    expect(STATUS.swapsMainClosed.status).toBe("done");
     expect(STATUS.swapEngineNoCustody.status).toBe("done");
     expect(STATUS.swapQuote.status).toBe("done");
     expect(STATUS.swapQuote.quote).toContain(`valid ${SWAP.quoteSeconds} s`);
     expect(STATUS.swapRestore.status).toBe("done");
     expect(STATUS.swapPairsNotOpen.status).toBe("done");
     const text = pageText("/wallets");
-    expect(text).toContain("Swap LTR for Bitcoin, Ether or USDC, or the other way, in the desktop app (on the main network and on Testnet) and in the Android app.");
+    expect(text).toContain("Swaps are closed on the main network: there, LTR comes from mining.");
+    expect(text).toContain("On Testnet you can swap LTR for Bitcoin, Ether or USDC, or the other way, in the desktop app and in the Android app.");
+    expect(text).toContain("A swap started earlier can still be finished or refunded.");
+    // Nothing on the page offers a swap on the main network.
+    expect(text).not.toMatch(/on the main network and on Testnet/);
     expect(text).toContain("nobody holds both sides");
     expect(text).toContain("The app asks a maker for a quote, valid for 60 seconds");
     expect(text).toContain("A pair that is not open on your network shows as not open.");
     expect(text).not.toMatch(/contract|deployed|soon|\b20\d\d\b/i);
-    // The FAQ names where LTR comes from: mining, or a swap in the desktop app.
+    // The FAQ names where LTR comes from: mining. A swap for it is closed on the main network and runs on Testnet.
     const faq = pageText("/faq");
-    expect(faq).toContain("By mining it, or by swapping for it.");
-    expect(faq).toContain("Or swap Bitcoin, Ether or USDC for LTR in the desktop app");
+    expect(faq).toContain("By mining it. Mine on your computer’s processor");
+    expect(faq).toContain("Swapping Bitcoin, Ether or USDC for LTR is closed on the main network and runs on Testnet, where coins have no value");
+    expect(faq).not.toContain("or by swapping for it");
     expect(faq).toContain("The project sells no LTR");
   });
 
@@ -433,7 +438,7 @@ describe("the testnet page follows docs/TESTNET.md and the parameters", () => {
     expect(text).toContain(`at most ${f.hourlyBudgetLtr} LTR for everyone together per hour`);
     expect(text).toContain(`(up to ${f.batchMax})`);
     expect(text).toContain("once a minute one transaction pays every queued claim");
-    expect(text).toContain("The difficulty rises with the hour's claims.");
+    expect(text).toContain("The difficulty rises with the hour's load.");
   });
 
   it("says what sending means: signed and recorded, not accepted by a node", () => {

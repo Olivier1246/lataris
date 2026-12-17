@@ -88,16 +88,28 @@ passed it and every later call of the batch are answered with error −32002 ins
 calls are not run: split the batch or ask for less.
 
 A failed login is answered after a 250 ms delay with a plain `401`, without a `WWW-Authenticate`
-challenge, so a browser never offers a password dialog for the port.
+challenge, so a browser never offers a password dialog for the port. A request without `Basic`
+credentials (no `Authorization` header, or another scheme) gets the same `401` at once.
 
 Failed logins are limited: 20 a minute from one source and 100 a minute from all sources together
 (token buckets that refill over the minute; a login that succeeds costs nothing). Past either limit a
 request gets `429` at once, with `Retry-After`, and its credentials are not looked at, so sending many
 guesses at the same time reveals nothing more. A credential that has worked since the node started (the
 whole `Authorization` value, remembered as an HMAC, the last 64) passes without counting, so the
-explorer, the wallet service and the pool keep working while someone else guesses. The source is the
-peer's address (an IPv6 /64 as one) when the HTTP server passes it to the handlers; latarisd's server
-does not yet, so all requests share the 20 a minute. Binding to a non-loopback
+explorer, the wallet service and the pool keep working while someone else guesses. A request without
+`Basic` credentials never counts. Two right credentials are checked before the limit, so no number of
+failed logins keeps out the services that hold them, even just after a restart: the node's own random
+cookie, and an `--rpcauth` password of the form `lataris-cli rpcauth` and
+`contrib/deploy/rpc-credentials.sh` generate (32 random bytes as 64 lowercase hex characters). A wrong
+password of either form counts like any other, so the check before the limit gives a guesser nothing;
+it costs about four HMACs per request and one constant-time comparison per `--rpcauth` user (the MACs of
+the users' names are computed once, at start). Only the form is checked: an
+`--rpcauth` password a person chose in that form would skip the limit too, so let the tools generate
+them. `--rpcpassword`, and `--rpcauth` passwords of any other form, stay limited. The source is the
+peer's address (an IPv6 /64 as one), which latarisd's HTTP server passes on with every request; the
+loopback addresses (127.0.0.0/8 and `::1`) are one source, which takes nothing from the
+bucket of all sources, so local failures never hold up remote clients, nor remote failures local
+ones. Binding to a non-loopback
 address needs `--allow-nonloopback-rpc`; the API is plain HTTP, so credentials cross the network
 unencrypted unless a TLS proxy or a tunnel carries them. Browsers never call this API; the explorer
 and wallet servers do.

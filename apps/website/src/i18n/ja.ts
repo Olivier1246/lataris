@@ -46,9 +46,9 @@ export const ja: Readonly<Record<string, string>> = {
   "route.wallets.h1": "ウォレット",
   "route.wallets.title": "ウォレット",
   "route.wallets.label": "ウォレット",
-  "route.wallets.description": "デスクトップアプリ、ウェブウォレット、スワップ、支払いリクエスト、コインコントロール、リカバリーワード、オフライン署名、マルチシグ。",
+  "route.wallets.description": "デスクトップアプリ、ウェブウォレット、テストネットでのスワップ、支払いリクエスト、コインコントロール、リカバリーワード、オフライン署名、マルチシグ。",
   "route.wallets.seo.title": "Lataris のウォレット：デスクトップ、ウェブ、Android",
-  "route.wallets.seo.description": "Lataris のウォレット：デスクトップ、ウェブ、Android。スワップ、支払いリクエスト、コインコントロール、リカバリーワード、オフライン署名、マルチシグに対応。",
+  "route.wallets.seo.description": "Lataris のウォレット：デスクトップ、ウェブ、Android。テストネットでのスワップ、支払いリクエスト、コインコントロール、リカバリーワード、オフライン署名、マルチシグに対応。",
   "route.run-a-node.h1": "ノードを動かす",
   "route.run-a-node.title": "ノードを動かす",
   "route.run-a-node.label": "ノードを動かす",
@@ -151,7 +151,7 @@ export const ja: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "AppImage をダウンロード",
   "dd.all": "[すべてのダウンロードと確認方法](/download)",
   "dd.check.title": "ダウンロードを確認する",
-  "dd.check.text": "各リリースは、メンテナーが署名した SHA256SUMS に全ファイルの SHA-256 を記載しています。[ダウンロードページ](/download#check)に各システム用のコマンドがあります。一致すれば、メンテナーがビルドしたファイルが手元にあるということです。",
+  "dd.check.text": "各リリースは、メンテナーが署名した SHA256SUMS にそのファイルの SHA-256 を記載しています。[ダウンロードページ](/download#check)に各システム用のコマンドがあります。一致すれば、メンテナーがビルドしたファイルが手元にあるということです。",
   "dd.check.more": "リリースの署名を検証する方法",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "格子数学に基づく署名。量子コンピューターに耐えるよう設計されています。",
@@ -624,6 +624,7 @@ export const ja: Readonly<Record<string, string>> = {
   "download.lede": "デスクトップアプリは、お使いのコンピューター上で Lataris のノードとウォレットを動かします。メインネットには自動で参加し、設定でテストネットを選ぶとテストネットに参加します。鍵がこのマシンの外に出ることはありません。",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "バージョン {version}。[リリースノート]({url})",
+  "download.corrected": "お使いのバージョンの修正済みビルドが公開されると、デスクトップアプリがお知らせします。",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**スマートフォンでは、ブラウザーのウォレットを使ってください。** このページのアプリは、Windows、macOS、Linux のコンピューター用です。",
@@ -651,13 +652,14 @@ export const ja: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "ダウンロードを確認する",
-  "download.check.p1": "各リリースは、メンテナーが署名した [{file}]({url}) に、すべてのファイルの SHA-256 を記載しています。お使いのファイルがあるフォルダーにこれをダウンロードし、ファイルのハッシュを計算して、{file} にあるそのファイルの行と比べてください。一致すれば、メンテナーがビルドしたファイルが手元にあります。",
+  "download.check.p1": "各リリースは、メンテナーが署名した [{file}]({url}) に、そのファイルの SHA-256 を記載しています。お使いのファイルがあるフォルダーにこれをダウンロードし、ファイルのハッシュを計算して、{file} にあるそのファイルの行と比べてください。一致すれば、メンテナーがビルドしたファイルが手元にあります。",
   "download.check.p2": "お使いのコンピューター用のコマンドは、この文章の横にあります。長い英数字の列が表示されます。先頭と末尾の 8 文字ずつを目で比べれば十分です。",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows、PowerShell で",
   "download.check.mac": "macOS、ターミナルで",
   "download.check.linux": "Linux",
   "download.check.android": "Android、コンピューターまたはターミナルアプリで",
+  "download.check.mac.note": "macOS のファイルは、メンテナーが同じ方法で署名する [{file}]({url}) に記載されています。.dmg ファイルには、SHA256SUMS の代わりにこれを使ってください。",
   "download.check.android.note": "Android のファイルは、同じ方法でメンテナーが署名した [{file}]({url}) に記載されています。.apk ファイルには SHA256SUMS の代わりにこれを使ってください。",
   "download.check.caption": "バージョン {version} のファイル",
   "download.check.col.file": "ファイル",
@@ -712,7 +714,7 @@ export const ja: Readonly<Record<string, string>> = {
   "wallets.web.li5": "ブラウザーがウォレットのロックを解除できるのは最大 5 分間で、作成後にリカバリーワードを再び見ることはありません。",
   "wallets.web.li6": "すべての変更には、セッションクッキー、CSRF トークン、同一オリジンのリクエストが必要です。他のオリジンのページ、DNS リバインディング、フレームへの埋め込みは拒否されます。",
   "wallets.swaps.title": "スワップ",
-  "wallets.swaps.p1": "デスクトップアプリ（メインネットとテストネット）や Android アプリで、LTR を Bitcoin、Ether、USDC とスワップしたり、その逆を行ったりできます。両方のコインは同じハッシュにロックされ、どちらの側も誰かに預けられることはありません。一方のコインを受け取ると、もう一方の側が他方のコインを受け取るための秘密が明らかになります。何かが中断した場合は、タイムアウト後に各側が自分のコインを取り戻します。",
+  "wallets.swaps.p1": "スワップはメインネットでは受け付けていません。メインネットでは LTR はマイニングで得ます。テストネットでは、デスクトップアプリと Android アプリで、LTR を Bitcoin、Ether、USDC とスワップしたり、その逆を行ったりできます。以前に開始したスワップは、引き続き完了または払い戻しができます。両方のコインは同じハッシュにロックされ、どちらの側も誰かに預けられることはありません。一方のコインを受け取ると、もう一方の側が他方のコインを受け取るための秘密が明らかになります。何かが中断した場合は、タイムアウト後に各側が自分のコインを取り戻します。",
   "wallets.swaps.li1": "アプリがメイカーに{seconds}秒間有効な見積もりを求め、あなたがそれを承認します。",
   "wallets.swaps.li2": "スワップタブにはペアが一覧表示されます。お使いのネットワークで利用できないペアは、利用不可と表示されます。",
   "wallets.swaps.li3": "スワップキーは24個のリカバリーワードから作られます。デバイスが消去された場合、アプリはその単語とチェーンからスワップを再構築します。",
@@ -1039,7 +1041,7 @@ export const ja: Readonly<Record<string, string>> = {
   "faq.get.q": "どうすれば入手できますか？",
   "faq.get.a": "Windows、macOS、Linux用の[デスクトップアプリ](/download)をダウンロードしてください。お使いのコンピューターでノードとウォレットを実行し、既定でメインネットに参加します。[ブラウザーでウォレットを開く](url:wallet)こともできます。プロジェクトは LTR を販売していません。すべてのコインはマイニングされます。",
   "faq.ltr.q": "LTR はどこで入手できますか？",
-  "faq.ltr.a": "マイニングするか、スワップで入手できます。お使いのコンピューターのプロセッサで、ソロまたはプールを通じて[マイニング](/mining)してください。または、デスクトップアプリで Bitcoin、Ether、USDC を LTR にスワップしてください：[スワップ](/wallets#swaps)を参照してください。プロジェクトは LTR を販売しておらず、プレマイン、トークンセール、割り当てもありません。すべてのコインはマイニングされます。",
+  "faq.ltr.a": "マイニングで入手できます。お使いのコンピューターのプロセッサで、ソロまたはプールを通じて[マイニング](/mining)してください。Bitcoin、Ether、USDC を LTR にスワップすることはメインネットでは受け付けておらず、コインに価値がないテストネットで行います：[スワップ](/wallets#swaps)を参照してください。プロジェクトは LTR を販売しておらず、プレマイン、トークンセール、割り当てもありません。すべてのコインはマイニングされます。",
   "faq.live.q": "メインネットはいつ始まりましたか？",
   "faq.live.a": "メインネットは{date}に始まりました。ジェネシスブロックはコード内で固定され、その時刻を含みます。最初の{blocks}ブロックには補助金がないため、開始時に難易度を競っても報酬はありません。[マイニング](/mining#launch)を参照してください。",
   "faq.live.provisional": "メインネットは、ローンチ時に公開されるジェネシスブロックから始まり、ノードはその時刻の2時間前以降にのみメインブロックを受け入れます。最初の{blocks}ブロックには補助金がないため、開始時に難易度を競っても報酬はありません。[マイニング](/mining#launch)を参照してください。",
@@ -1066,7 +1068,7 @@ export const ja: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "[wallet.lataris.com](url:wallet)と[testnet-wallet.lataris.com](url:testnetwallet)の背後にある**ウォレットサービス**は、ウェブウォレットが照会したアドレスを確認し、そのコインと履歴を返します。これらのリクエストのログは保持しません。",
   "faq.keeps.language": "**言語ヒント**は、ローカルファイルで訪問者のアドレスの国を照会し、情報を保持しません。[IP Geolocation by DB-IP](https://db-ip.com)（CC BY 4.0）。",
   "faq.updates.q": "デスクトップアプリは更新を確認しますか？",
-  "faq.updates.a": "1日に1回、最新バージョンの名前を記した小さな署名付きファイルをlataris.comに問い合わせます。リクエストにはCookieも汎用User-Agentも含まれず、アドレス、鍵、識別子などの情報も送信されません。新しいバージョンがある場合、アプリは[ダウンロードページ](/download)へのリンクを含む通知を表示します。アプリが自動でインストールすることはありません。アプリの「設定」で確認をオフにできます。",
+  "faq.updates.a": "1日に1回、最新バージョンの名前を記した小さな署名付きファイルをlataris.comに問い合わせます。リクエストにはCookieも汎用User-Agentも含まれず、アドレス、鍵、識別子などの情報も送信されません。新しいバージョン、またはお使いのバージョンの修正済みビルドがある場合、アプリは[ダウンロードページ](/download)へのリンクを含む通知を表示します。アプリが自動でインストールすることはありません。アプリの「設定」で確認をオフにできます。",
   "faq.report.q": "セキュリティ上の問題はどのように報告できますか？",
   "faq.report.a": "公開イシューではなく、[GitHubの非公開脆弱性報告](url:report)を通じて非公開で報告してください。記載する内容は[セキュリティ](/security#report)をご覧ください。",
   "faq.code.q": "コードはどこにありますか？",

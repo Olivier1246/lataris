@@ -120,7 +120,7 @@ export const enBrowser = {
   "dashboard.recent_activity_lower": "recent activity",
   "dashboard.send": "Send",
   "dashboard.swap": "Swap",
-  "dashboard.swaps_run_in_the_lataris_desktop_and_android_apps": "Swaps run in the Lataris desktop and Android apps.",
+  "dashboard.swaps_run_in_the_lataris_desktop_and_android_apps": "Swaps run in the Lataris desktop and Android apps, on Testnet.",
   "dashboard.test_coins_arrive_in_about_a_minute": "Test coins arrive in about a minute. They are for trying Lataris and have no value.",
   "dashboard.today": "Today",
   "dashboard.yesterday": "Yesterday",
@@ -267,5 +267,7 @@ export const enBrowser = {
   "vaultsettings.this_browser_cannot_verify_releases": "This browser cannot verify releases.",
   "vaultsettings.the_release_check_runs_once_this": "The release check runs once this site's service worker is installed.",
   "vaultsettings.the_desktop_app_verifies_its_own": "The desktop app verifies its own downloads. The web wallet runs the code this site serves.",
-  "vaultsettings.update_signed": "Update (signed)",
+  "vaultsettings.the_release_this_site_serves_is_signed_version": "The release this site serves is signed: version {version}.",
+  "vaultsettings.the_release_this_site_serves_is_signed": "The release this site serves is signed.",
+  "vaultsettings.update": "Update",
 } as const;

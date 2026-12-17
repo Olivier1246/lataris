@@ -38,6 +38,9 @@ pub enum Lie {
     Outspend([u8; 32]),
     /// Its chain has other blocks than the others' at every height.
     Fork,
+    /// It lists as unspent an output that only a transaction in the mempool spends, as Bitcoin
+    /// Core's `scantxoutset` does (it reads the chain's UTXO set alone).
+    MempoolSpendsUnseen,
 }
 
 struct Block {
@@ -547,7 +550,13 @@ impl BitcoinSource for SimSource {
         }
         Ok(s.outputs
             .iter()
-            .filter(|(op, o)| o.script_pubkey == script_pubkey && !s.spent_by.contains_key(op))
+            .filter(|(op, o)| {
+                let spent = s.spent_by.get(op).is_some_and(|by| {
+                    self.lie != Lie::MempoolSpendsUnseen
+                        || s.txs.get(by).is_some_and(|(_, h)| h.is_some())
+                });
+                o.script_pubkey == script_pubkey && !spent
+            })
             .map(|(op, o)| ScriptUtxo {
                 outpoint: *op,
                 value: o.value,

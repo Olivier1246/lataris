@@ -244,6 +244,57 @@ pub fn refund_vsize(htlc_in: &HtlcSpend, dest_script: &[u8]) -> u64 {
     )
 }
 
+/// A transaction moving every `utxo` (a P2WPKH of `key`) to `dest_script` at `rate`: what it pays
+/// and its fee. Refused when what is left after the fee is dust.
+pub fn sweep(
+    utxos: &[DepositUtxo],
+    key: &BtcKey,
+    dest_script: &[u8],
+    rate: FeeRate,
+) -> Result<(Tx, u64)> {
+    if utxos.is_empty() {
+        return Err(SwapError::Range("nothing to move".into()));
+    }
+    let total = utxos
+        .iter()
+        .try_fold(0u64, |s, u| s.checked_add(u.value))
+        .ok_or_else(|| SwapError::overflow("deposits"))?;
+    let mut tx = Tx {
+        version: TX_VERSION,
+        inputs: utxos.iter().map(|u| input(u.outpoint)).collect(),
+        outputs: vec![TxOut {
+            value: 0,
+            script_pubkey: dest_script.to_vec(),
+        }],
+        lock_time: 0,
+    };
+    for i in &mut tx.inputs {
+        i.witness = vec![MAX_SIG.to_vec(), key.public().to_vec()];
+    }
+    let fee = rate
+        .fee_for(tx.vsize())
+        .ok_or_else(|| SwapError::overflow("fee"))?;
+    let value = total
+        .checked_sub(fee)
+        .filter(|v| *v >= dust(dest_script))
+        .ok_or_else(|| {
+            SwapError::Range(format!(
+                "{total} sats less a fee of {fee} would be dust: nothing worth moving"
+            ))
+        })?;
+    if let Some(o) = tx.outputs.get_mut(0) {
+        o.value = value;
+    }
+    let code = p2wpkh_script_code(key.public());
+    for (index, u) in utxos.iter().enumerate() {
+        let digest = bip143_all(&tx, index, &code, u.value)?;
+        if let Some(i) = tx.inputs.get_mut(index) {
+            i.witness = vec![sign_low_s(key.secret(), &digest), key.public().to_vec()];
+        }
+    }
+    Ok((tx, fee))
+}
+
 /// A child spending output `vout` of `parent` (a P2WPKH of `key`) to `dest_script` with `fee`:
 /// child pays for parent when the parent is stuck.
 pub fn cpfp(parent: &Tx, vout: u32, key: &BtcKey, dest_script: &[u8], fee: u64) -> Result<Tx> {

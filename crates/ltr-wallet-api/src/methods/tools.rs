@@ -11,8 +11,11 @@ use ltr_wallet::{
 };
 use serde_json::{Value, json};
 
-use super::{Params, R, key_pool_warnings, lock, required, status_json, wallet_err};
-use crate::host::{Host, SyncStatus};
+use super::{
+    Params, R, key_pool_warnings, lock, refuse_unlocked_elsewhere, required, status_json,
+    wallet_err,
+};
+use crate::host::{Host, SyncStatus, UnlockOrigin};
 
 /// What every health answer says first: it looks, it does not promise.
 pub const HEALTH_NOTE: &str = "A health check is not a guarantee: it reports what this wallet \
@@ -21,11 +24,13 @@ pub const HEALTH_NOTE: &str = "A health check is not a guarantee: it reports wha
 
 /// `signmessage` (`address`, `message`): a [WAL-11] signature, base64. The wallet must be
 /// unlocked; the address must be one of its own single-key addresses.
-pub(super) fn sign_message(svc: &dyn Host, p: &Params<'_>) -> R {
+pub(super) fn sign_message(svc: &dyn Host, p: &Params<'_>, own: Option<&UnlockOrigin>) -> R {
     let address = p.str(0, "address")?;
     let message = p.str(1, "message")?;
     let w = required(svc)?;
-    let proof = lock(&w)
+    let mut g = lock(&w);
+    refuse_unlocked_elsewhere(&mut g, own)?;
+    let proof = g
         .sign_message(address, message)
         .map_err(|e| wallet_err(&e))?;
     Ok(json!(proof.to_base64()))

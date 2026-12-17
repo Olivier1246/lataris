@@ -28,6 +28,7 @@ from .errors import (
     LtrError,
     NoWalletError,
     PaymentUriError,
+    RequestIdUnsupportedError,
     ResponseError,
     RpcError,
     TextError,

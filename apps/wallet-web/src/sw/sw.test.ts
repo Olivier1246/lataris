@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sumLine, testSigner } from "../../e2e-browser/sshsign";
 import { PAGE_HEADERS, REPAIR_MAX_BYTES } from "./repair";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/wallet/${name}`, import.meta.url));
@@ -574,8 +575,9 @@ describe("messages", () => {
 
   it("checks the release files and answers signed, with the version, then looks for the update", async () => {
     serveRelease();
-    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "signed", version: "0.2.0" }]);
+    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "signed", version: "0.2.0", running: false }]);
     expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual([
+      "/build.json",
       "/release/SHA256SUMS",
       "/release/SHA256SUMS.k1.sig",
       "/release/SHA256SUMS.k2.sig",
@@ -587,43 +589,43 @@ describe("messages", () => {
 
   it("answers release without looking for the update", async () => {
     serveRelease();
-    expect(await message({ type: "release" })).toEqual([{ type: "release", status: "signed", version: "0.2.0" }]);
+    expect(await message({ type: "release" })).toEqual([{ type: "release", status: "signed", version: "0.2.0", running: false }]);
     expect(scope.registration.update).not.toHaveBeenCalled();
   });
 
   it("answers unsigned with one signature, without a version, and looks for no update", async () => {
     serveRelease();
     server["/release/SHA256SUMS.k2.sig"] = undefined;
-    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned" }]);
+    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned", running: false }]);
     expect(scope.registration.update).not.toHaveBeenCalled();
   });
 
   it("answers unsigned when the served /sw.js is not the one listed", async () => {
     serveRelease();
     server["/sw.js"] = { body: "self.evil = 1" };
-    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned" }]);
+    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned", running: false }]);
   });
 
   it("answers unsigned when the network fails", async () => {
     serveRelease();
     offline = true;
-    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned" }]);
+    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned", running: false }]);
   });
 
   it("answers unsigned for a notice that is not the signed one, so its version and build are not believed", async () => {
     serveRelease();
     server["/release/current.json"] = { body: JSON.stringify({ version: "9.9.9", build: BUILD + 1 }) };
-    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned" }]);
+    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned", running: false }]);
   });
 
   it("refuses a signed release older than the running build, and takes an equal or newer one", async () => {
     serveRelease();
     try {
       PIN.number = BUILD + 1;
-      expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned" }]);
+      expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned", running: false }]);
       expect(scope.registration.update).not.toHaveBeenCalled();
       PIN.number = BUILD - 1;
-      expect(await message({ type: "check" })).toEqual([{ type: "release", status: "signed", version: "0.2.0" }]);
+      expect(await message({ type: "check" })).toEqual([{ type: "release", status: "signed", version: "0.2.0", running: false }]);
     } finally {
       PIN.number = BUILD;
     }
@@ -634,7 +636,63 @@ describe("messages", () => {
     server["/release/SHA256SUMS"] = { body: new Uint8Array(fixture("SHA256SUMS.website")) };
     server["/release/SHA256SUMS.k1.sig"] = { body: fixture("SHA256SUMS.website.k1.sig").toString() };
     server["/release/SHA256SUMS.k2.sig"] = { body: fixture("SHA256SUMS.website.k2.sig").toString() };
-    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned" }]);
+    expect(await message({ type: "check" })).toEqual([{ type: "release", status: "unsigned", running: false }]);
+  });
+
+  describe("whether the running build is the signed release", () => {
+    const g1 = testSigner("g1");
+    const g2 = testSigner("g2");
+    const SW = "self.genuine = 1";
+    const CURRENT = JSON.stringify({ version: "0.3.0", build: BUILD });
+    const buildJson = (hash: string) => JSON.stringify({ hash, number: BUILD, files: PIN.files });
+
+    /** A release signed by g1 and g2 whose sums list `sw`, current.json and `listed` as wallet/build.json; the
+     * site serves `served` as /build.json and SW as /sw.js to the worker's fetch. */
+    function signedSite(listed: string, served = listed): void {
+      const sums = sumLine(SW, "wallet/sw.js") + sumLine(CURRENT, "wallet/release/current.json") + sumLine(listed, "wallet/build.json");
+      server["/sw.js"] = { body: SW };
+      server["/release/current.json"] = { body: CURRENT };
+      server["/build.json"] = { body: served };
+      server["/release/SHA256SUMS"] = { body: sums };
+      server["/release/SHA256SUMS.g1.sig"] = { body: g1.sign(sums) };
+      server["/release/SHA256SUMS.g2.sig"] = { body: g2.sign(sums) };
+    }
+
+    async function answer(): Promise<unknown> {
+      const signers = PIN.signers;
+      PIN.signers = [g1, g2].map(({ name, key }) => ({ name, key }));
+      try {
+        return (await message({ type: "check" }))[0];
+      } finally {
+        PIN.signers = signers;
+      }
+    }
+
+    it("is answered true when the signed sums list the served build.json and it names this worker's build", async () => {
+      signedSite(buildJson(PIN.build));
+      expect(await answer()).toEqual({ type: "release", status: "signed", version: "0.3.0", running: true });
+    });
+
+    it("is answered false when the site serves a signed release of another build: this worker is not it", async () => {
+      // What a server that sends the browser another worker than it shows the worker's fetch leads to: the
+      // worker the browser installed (this one, build b1) finds the release signed, but not its own build.
+      signedSite(buildJson("another-build"));
+      expect(await answer()).toEqual({ type: "release", status: "signed", version: "0.3.0", running: false });
+    });
+
+    it("is answered false when the served build.json is not the listed one, or missing", async () => {
+      signedSite(buildJson("another-build"), buildJson(PIN.build));
+      expect(await answer()).toEqual({ type: "release", status: "signed", version: "0.3.0", running: false });
+      signedSite(buildJson(PIN.build));
+      server["/build.json"] = undefined;
+      expect(await answer()).toEqual({ type: "release", status: "signed", version: "0.3.0", running: false });
+    });
+
+    it("is answered false when the release is not signed, even with this build listed", async () => {
+      signedSite(buildJson(PIN.build));
+      server["/release/SHA256SUMS.g2.sig"] = undefined;
+      expect(await answer()).toEqual({ type: "release", status: "unsigned", running: false });
+    });
   });
 
   it("ignores other messages", async () => {

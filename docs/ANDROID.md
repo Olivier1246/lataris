@@ -54,7 +54,7 @@ The app has no listener at all: the page's calls reach the service as function c
 
 | | |
 |---|---|
-| A new install | **Main.** Its light client connects through the DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com` (P2P port 47333), checks proof of work under main's own RandomX key schedule (a key every 4,096 blocks, announced 128 ahead) and starts from main's launch block (`83826e4b…de06`). At launch the release names no light checkpoint and the minimum chain work is 0, so only genesis is trusted ([LIGHT.md](LIGHT.md), "The main network"). |
+| A new install | **Main.** Its light client connects through the DNS seeds `seed1.lataris.com`, `seed2.lataris.com` and `seed3.lataris.com` (P2P port 47333), checks proof of work under main's own RandomX key schedule (a key every 4,096 blocks, announced 128 ahead) and starts from main's launch block (`83826e4b…de06`). The release names no light checkpoint, so only genesis is trusted, and nothing is decided for the wallet before the header chain has main's minimum chain work (that of block 2,500) ([LIGHT.md](LIGHT.md), "The main network"). |
 | Testnet | Chosen in Settings, "Network": Main and Testnet as two choices, as on the desktop app's first-run and Settings screens, the same words for each. The page shows the network's badge (a small "Testnet" plate beside the logo) on a test network only, and "Get test coins" (the faucet) on testnet only; main shows neither. |
 | An existing install | Keeps its network. An install made before the choice existed has `wallet/devnet/` or `light/devnet/` and no `network.json`, and reads as testnet; nothing moves its wallet. |
 | Where the choice is kept | `network.json` in the app's private storage (`{"network":"main"}` or `{"network":"devnet"}`; `testnet` is read as `devnet`), written aside and renamed, read at every start. Regtest is never a choice. |
@@ -363,7 +363,7 @@ other call, and the Swap tab shown where `getswapinfo` says swaps are available.
   (`https://mempool.space/signet/api`, `https://blockstream.info/signet/api`) and three Sepolia operators
   (`https://ethereum-sepolia-rpc.publicnode.com`, `https://sepolia.gateway.tenderly.co`, `https://1rpc.io/sepolia`). The
   `SwapLock` deployment is the one the release pins on each network (`ltr_swap::eth::release`): **none is pinned on
-  main yet, so the Ethereum pairs show as not open there**, as on the desktop; Bitcoin swaps are open on main. Regtest
+  main yet, so the Ethereum pairs show as not open there**, as on the desktop; new swaps are closed on main for every pair (docs/SWAPS.md), while swaps already started finish, refund and can be swept. Regtest
   has none. A test compares each of the four lists with the desktop's `config.rs`, so the two apps cannot drift apart.
   The app has no Settings screen for them: a change comes with a release. The user's Ethereum address is asked on the
   Swap screen when an Ethereum-pair swap starts, as on the desktop.

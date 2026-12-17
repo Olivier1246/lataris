@@ -309,6 +309,33 @@ impl EthQuorum {
         matches!(source.block(BlockTag::Number(n)), Ok(Some(b)) if b.hash == *hash)
     }
 
+    /// Whether any answering source shows the taker acting on a swap: a `Locked` event of
+    /// `hash_lock` locking `amount` (from block `from`), or a transaction of `address` waiting in
+    /// its mempool (its pending nonce above its mined one). One source is enough; an error unless
+    /// enough sources answer, so silence is never taken for "nothing there".
+    pub fn taker_trace(
+        &self,
+        hash_lock: &[u8; 32],
+        amount: u128,
+        address: &Address,
+        from: u64,
+    ) -> Result<bool> {
+        let topics = [Some(LOCKED_TOPIC), None, Some(*hash_lock)];
+        let to = self.tip_view()?.height_max;
+        let seen = self.each("trace", |s| {
+            if s.nonce(address, true)? > s.nonce(address, false)? {
+                return Ok(true);
+            }
+            Ok(self
+                .logs_from(s, &topics, from, to)?
+                .iter()
+                .filter(|l| l.address == self.deployment.contract)
+                .filter_map(parse_locked)
+                .any(|e| e.params.hash_lock == *hash_lock && e.params.amount == amount))
+        })?;
+        Ok(seen.into_iter().any(|b| b))
+    }
+
     /// The locks of `hash_lock` seen by enough sources (design §6), searched from the deployment.
     pub fn locks(&self, hash_lock: &[u8; 32]) -> Result<Vec<LockFact>> {
         self.locks_from(hash_lock, self.from_block)

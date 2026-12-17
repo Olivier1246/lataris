@@ -6,9 +6,13 @@ SHA-256 hash; revealing the secret to take one coin lets the other side take the
 each side takes its own coins back after a timeout. The protocol is `docs/lips/draft-swaps.md`; this page is
 how the code is laid out, how to run it, and what is tested.
 
-Swaps run in the desktop and Android apps (the browser wallet only links to them), on main as on the testnet.
-The build-time gate that refused main until a legal opinion was recorded (`LTR_SWAP_LEGAL_OPINION_REF`) is
-removed: the owner decided on 2026-12-12 that everything goes live. Main pairs with Bitcoin's and Ethereum's main
+Swaps run in the desktop and Android apps (the browser wallet only links to them), on the testnet. **On the main
+network new swaps are closed** (`ltr_swap::engine::check_main_open`): the maker refuses to quote or accept, the
+taker refuses before it asks a maker to accept, an accepted swap not yet funded is abandoned, and `getswapinfo`
+shows every pair with the reason `not_active`. Restores, claims, refunds and `sweepswapdeposit` of swaps that exist
+go on. What must hold before main opens is in docs/lips/draft-swaps.md ("Before swaps open on main"). The
+build-time gate that refused main until a legal opinion was recorded (`LTR_SWAP_LEGAL_OPINION_REF`) is removed;
+main pairs with Bitcoin's and Ethereum's main
 networks; the desktop app starts there with three Bitcoin Esplora APIs (mempool.space, Blockstream and Emzy's) and three
 Ethereum JSON-RPC operators (Allnodes' PublicNode, Tenderly and dRPC), and the Ethereum pairs stay closed until a
 `SwapLock` deployment exists for main (`crates/ltr-swap/src/eth/release.rs` has no main pin yet), exactly as on the
@@ -37,7 +41,7 @@ testnet (docs/DESKTOP.md, "Swaps").
    them; nothing is locked yet.
 2. The taker funds C1 with the memo beside the lock (I1 first). Selling BTC, the user sends BTC to the swap's
    deposit address from any wallet; the app then moves it into the HTLC and pre-signs the refund ladder.
-3. After K confirmations of an exact match, the maker checks I2 and locks C2.
+3. After K confirmations of an exact match, the maker checks I2 and locks C2 (by `lock_by`; "Deadlines and timeouts").
 4. After K confirmations of the maker's lock, and only if I3 holds, the taker claims C2, revealing `x`.
 5. The maker reads `x` (mempool or chain) and claims C1.
 
@@ -45,10 +49,60 @@ States (`record::State`): `accepted` → `locked` → `claiming` → `done`; `re
 `refunded`; `abandoned` when nothing was or will be locked. Every transaction is stored before it is sent and
 sent again after a restart, never rebuilt differently.
 
+## Deadlines and timeouts
+One table (`crates/ltr-swap/src/timeouts.rs`, `schedule`; `eth::terms::evm_schedule` for the Ethereum pairs) gives
+each pair of networks and direction its time to fund (`fund_by`), the maker's time to lock (`lock_by`) and D1, M,
+D2, R. The maker signs terms from it, the taker bounds them by it (`bounded`, `bounded_evm`) and I1–I3 check by it.
+
+| Network, direction | To fund | To lock | D1 | M | D2 | R |
+|---|---|---|---|---|---|---|
+| Testnet and regtest, LTR → BTC | 10 min | 30 min | 12 h | 6 h | 6 h | 3 h |
+| Testnet and regtest, BTC → LTR | 10 min | 30 min | 12 h | 8 h | 4 h | 1 h |
+| Testnet and regtest, Ethereum pairs | 10 min | 30 min | 7 h | 4 h | 3 h | 1 h |
+| Main, LTR → BTC | 10 min | 4 h 10 min | 17 h 10 min | 6 h | 9 h 40 min | 3 h |
+| Main, BTC → LTR | 2 h | 6 h | 19 h | 8 h | 9 h 30 min | 1 h |
+| Main, LTR → ETH or a token | 10 min | 4 h 10 min | 10 h 40 min | 4 h | 6 h 40 min | 1 h |
+| Main, ETH or a token → LTR | 10 min | 1 h 1 min 12 s | 7 h 31 min 12 s | 4 h | 3 h 31 min 12 s | 1 h |
+
+- **Why main differs.** The maker locks only after K confirmations of the taker's lock: on main 60 Lataris blocks
+  (1 minute each), 6 Bitcoin blocks (10 minutes each) or Ethereum's `finalized` block (64 slots of 12 s). With the
+  test networks' 30 minutes to lock, no swap could finish there. On main the maker may wait 4 times the expected time
+  of K blocks after `fund_by`. The time of K blocks is a sum of K exponential gaps; the chance that it passes 4 K mean
+  gaps is P(Poisson(4K) < K): 3.1 × 10⁻⁶ for Bitcoin's 6 blocks (1.3 × 10⁻⁵ when the lock waits one more block to be
+  mined; its fee aims at 2 blocks), 1.5 × 10⁻⁴⁴ for Lataris's 60 (5 × 10⁻¹⁰ at half the hash rate). A late lock is not
+  a loss: the maker does not lock and the taker refunds at T1.
+- **Bitcoin's lag.** Bitcoin's median time past runs about an hour behind its tip, with a spread of about 25
+  minutes drawn afresh at each read; hours apart, the lag at acceptance (where T1 and T2 are taken) and at the
+  maker's lock are independent, and with I2's 30 minutes alone 19 to 26 % of honest swaps were refused. On main,
+  with Bitcoin on either side, D1 is 1 h 30 min longer (M and every margin kept; only the taker's refund comes
+  later) and I1 allows 1 h 30 min of drift (I3 alone guards the reveal). Simulated on Poisson blocks with the lag
+  drawn at each check, at most 0.75 % of honest swaps are refused at any one check, funding at the end of the time
+  to fund and locking at the end of the time to lock (`honest_main_swaps_pass_i1_i2_i3_whatever_the_bitcoin_lag`);
+  a refused swap refunds, nothing is lost.
+- **D1 and D2** grow by exactly what `lock_by` grew past the base 30 minutes, so a maker locking as late as allowed
+  leaves the taker every margin the design gave one locking at 30 minutes: M between the refunds, R + 30 min at I2,
+  1.5 to 2.5 times K blocks' expected time for the maker's lock to be confirmed before the taker must reveal. A
+  property test runs every row and direction (`the_table_agrees_with_bounded_i1_i2_i3`). I1's slack is the time to
+  fund and 5 minutes more (15 minutes on the test networks).
+- **The deposit when selling BTC.** The taker funds only from confirmed deposits, so a lock is only ever built on
+  coins that cannot be replaced: a deposit that is double-spent, replaced by fee, or whose transaction id changes
+  (legacy inputs) never leaves a lock or a pre-signed refund that spends nothing, and a deposit that confirms too late
+  simply stays at the deposit address (`sweepswapdeposit`). On main the deposit has 2 hours to confirm (sent within
+  10 minutes, the chance of no block in the 110 that are left is e⁻¹¹, 1.7 × 10⁻⁵). Funding from an unconfirmed
+  deposit would save about one block but would need the engine to detect a lock that vanished with its parent, and a
+  low-fee parent would keep the lock from confirming before `lock_by`, locking the coins until T1. A maker can give
+  less time to fund (`risk.fund_by`), which shortens the taker's free option during the deposit.
+- **Mixed versions.** A taker of this version refuses terms whose time to lock is shorter than the table's wait
+  ("the maker's time to lock is shorter than the confirmations it waits for"), and an older taker refuses this
+  version's main terms (their refund times are later than it allows): both at acceptance, before anything is
+  locked. Records stored before keep their signed times; on main an older record not yet funded is abandoned at I1,
+  and one already funded refunds as before. The test networks' times are unchanged.
+
 ## When something goes wrong
 | What | What happens |
 |---|---|
 | The maker never locks, or locks late or the wrong amount | The taker never reveals; it refunds at T1, or earlier through the joint leaf if the maker co-signs (`taker_abort`) |
+| The taker never funds | 15 minutes after `fund_by` with no lock of the taker for the agreed amount visible on any source (mempool included), the maker drops the acceptance; a payment of another amount (dust) keeps nothing, a source that cannot be read drops nothing |
 | The taker is offline after the maker locks | Back before `T2 − R`: it claims. Later: it refunds at T1; the maker refunds at T2 |
 | The maker is offline after the reveal | It claims C1 when back, before T1 (else its loss) |
 | A chain stalls or a tip is stale | I1–I3 refuse; nothing is revealed; a stalled chain opens no refund |
@@ -75,7 +129,10 @@ bounded by the relay floor and the wallet's cap (docs/LIGHT.md, "Fee rates"; doc
 - The wallet funds its lock with a PSLT of its own (`Wallet::create_tree_funding_pslt`: the tree output and the
   memo), under the service's send lock, and records it as sent before the engine stores and broadcasts it.
   Claims and refunds pay a receive address of the wallet (Lataris) or, selling LTR, the Bitcoin address the
-  user gave; Bitcoin refunds pay the swap's deposit address.
+  user gave; Bitcoin refunds pay the swap's deposit address. What that address holds (a refund, the funding's
+  change, a deposit that came late or short) shows in `getswap` as `deposit_left`, and `sweepswapdeposit` moves
+  what the swap does not need to an address the user gives (`crates/ltr-swap/src/engine/sweep.rs`; docs/WALLET.md,
+  "Swaps"): stored in the record before it is sent, like every other transaction.
 - Records are swap rows of `wallet.redb` ([WAL-13] kind 8; 6 and 7 are the browser vault's kinds): sealed
   with the rest of an encrypted database. They hold no secret, so when such a database seals at a lock the
   open swaps' records stay in memory (`Wallet::hold_swap_rows`, `WalletStore::hold_open_swaps`): those swaps
@@ -148,7 +205,8 @@ keccak256(memo)))`. Anyone may claim it with `x` (`sha256(x) = hashlock`; the cl
 refund it once the block timestamp reaches `timelock` (the refund pays `refundTo`); a payment that fails is
 credited and withdrawn later, so a revealed `x` never strands a claim.
 
-- Timeouts, both directions: D1 7 h, M 4 h, D2 3 h, R 1 h; Ethereum's time is its latest block's timestamp.
+- Timeouts, both directions: D1 7 h, M 4 h, D2 3 h, R 1 h on the test networks, longer on main ("Deadlines and
+  timeouts"); Ethereum's time is its latest block's timestamp.
 - Taker selling LTR: its swap address must hold the claim's gas (estimate × 3) before it funds the Lataris
   lock; the app shows the address and the amount. Taker selling ETH or USDC: the amount and the gas are
   deposited to the swap address, which approves exactly (`approve(0)` first when an allowance is left) and
@@ -161,7 +219,7 @@ credited and withdrawn later, so a revealed `x` never strands a claim.
 - USDT exists only on the main network's list; the testnet's USDC is Circle's Sepolia token.
 - The same protections as the Bitcoin pairs: one writer per swap (versioned records, a lock per swap); the taker
   refuses terms whose refund times lie more than D + 1 h past each chain's time, whose confirmations are not the
-  networks' K, or whose `fund_by`/`lock_by` are late; fees are the median of the operators' base fee and tip, at most
+  networks' K, or whose `fund_by`/`lock_by` are late or leave too little time to lock; fees are the median of the operators' base fee and tip, at most
   1,000 gwei per gas and a 100 gwei tip, and a lock of ETH (or, selling LTR for ETH, the claim it will need) waits
   while its gas would pass 10 % of the amount; nothing ends a swap on one operator's word (statuses identical on every
   answering operator, a nonce counts as used only when all show it, the next nonce is a median), and the tip must be

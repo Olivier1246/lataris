@@ -72,12 +72,21 @@ Instead:
    almost nothing on a fast machine: it slows down floods, it does not stop them. The limits below are what
    bound the faucet's losses.
 
-   **The difficulty rises with the hour's claims.** The faucet adds up what the claims of the last hour took
-   (the same sum the hourly budget counts) and sets the difficulty from it: the base (`--pow-bits`, 22) while
+   The stamp is checked first; only a claim whose proof of work is valid is checked against the limits
+   below, and only a claim they allow uses its challenge up. A claim refused by a limit leaves its challenge
+   unused (it can still pay at most once) and takes none of the faucet's slots for used challenges. One IPv4
+   /24 or IPv6 /48 may hold at most 10,000 of those slots until they expire, a million in all; past that its
+   claims are answered `503` `busy`. Two claims with the same stamp at once are paid once: the other is
+   refused with `stamp_reused`.
+
+   **The difficulty rises with the hour's load.** The faucet adds up what the claims of the last hour took
+   (the same sum the hourly budget counts), and counts the valid stamps it checked in that hour, paid or
+   refused by a limit, each once however often it is sent, as a claim's amount each; the larger of the two
+   sets the difficulty: the base (`--pow-bits`, 22) while
    that is under a quarter of the hourly budget, then 2 bits more for each further quarter (24, 26, 28 with
    the defaults), never above `--pow-max-bits` (28). Each bit doubles the work, so 28 bits is 64 times the
-   quiet cost. A claim that crosses a quarter raises it for the next challenge at once; as claims age out of
-   the hour it falls back (read again at most every 5 seconds). A challenge carries its difficulty under the
+   quiet cost. A claim or a checked stamp that crosses a quarter raises it for the next challenge at once; as
+   they age out of the hour it falls back (read again at most every 5 seconds). A challenge carries its difficulty under the
    tag, so a client cannot lower it, and a claim whose challenge asks for less than the difficulty in force
    when the claim arrives is refused with `stamp_raised`: challenges collected while the faucet was quiet
    cannot be spent cheaply once it is busy. A client that gets `stamp_raised` fetches a new challenge and
@@ -105,7 +114,7 @@ times per batch (below).
 | Request | Answer |
 |---|---|
 | `GET /api/challenge` | `{challenge, bits, expires_at, expires_in}` |
-| `POST /api/claim` `{address, challenge, nonce}`, with `Content-Type: application/json` | `202 {id, status: "queued", address, amount, …}`; `400 {error, reason}` for a bad address or stamp (`stamp_difficulty`, `stamp_expired`, `stamp_reused`, `stamp_unknown`, `stamp_malformed`, and `stamp_raised` when the difficulty rose after the challenge was issued: fetch a new challenge and solve again); `403 {error, reason: "cross_site"}` when a browser says the request comes from another site's page (`Sec-Fetch-Site`); `415 {error, reason: "content_type"}` for any other content type; `429 {error, reason, retry_after}` for a limit (`limit_address`, `limit_network` for the client's network or its IPv6 /48, `limit_share` for its IPv4 /24 or IPv6 /40 or /32 once that has taken its share of the hour's budget, `limit_budget`, `rate` also when the visitor already has its fill of requests open); `408 {error, reason: "timeout"}` for a body that takes more than 10 seconds to arrive; `413 {error, reason: "too_large"}` for a body over 4 KiB; `503 {error, reason: "busy"}` when a million unexpired challenges have been used |
+| `POST /api/claim` `{address, challenge, nonce}`, with `Content-Type: application/json` | `202 {id, status: "queued", address, amount, …}`; `400 {error, reason}` for a bad address or stamp (`stamp_difficulty`, `stamp_expired`, `stamp_reused`, `stamp_unknown`, `stamp_malformed`, and `stamp_raised` when the difficulty rose after the challenge was issued: fetch a new challenge and solve again); `403 {error, reason: "cross_site"}` when a browser says the request comes from another site's page (`Sec-Fetch-Site`); `415 {error, reason: "content_type"}` for any other content type; `429 {error, reason, retry_after}` for a limit (`limit_address`, `limit_network` for the client's network or its IPv6 /48, `limit_share` for its IPv4 /24 or IPv6 /40 or /32 once that has taken its share of the hour's budget, `limit_budget`, `rate` also when the visitor already has its fill of requests open); `408 {error, reason: "timeout"}` for a body that takes more than 10 seconds to arrive; `413 {error, reason: "too_large"}` for a body over 4 KiB; `503 {error, reason: "busy"}` when a million unexpired challenges have been used, or 10,000 from the client's IPv4 /24 or IPv6 /48 |
 | `GET /api/claim/{id}` | `{id, status, address, amount, created, txid}`; `status` is `queued`, `sending` (in a transaction no block holds yet) or `paid` (in a block) |
 | `GET /api/status` | network, amount; the difficulty: `pow_bits` (in force now), `pow_bits_base` and `pow_bits_max`; `limits` (`per_address`, `per_network`, `per_ipv6_48`, the window, the hourly budget, and the claims per hour one IPv4 /24, IPv6 /40 and IPv6 /32 may make: `per_ipv4_24_hour`, `per_ipv6_40_hour`, `per_ipv6_32_hour`) and what was claimed in the last hour; the queue, the faucet's confirmed balance and an address that pays it back; `explorer_url`, `wallet_url` and `download_url` (the explorer, the web wallet and the desktop wallet's download page that the page links to; `null` when not set: `--explorer-url`, `--web-wallet-url`, `--download-url`) |
 | `GET /api/health` | `{ok: true}` |
@@ -304,7 +313,10 @@ for everyone. The total connection cap still applies.
   cover the stamp (valid, below the difficulty, bound to its address, reused, expired, forged, issued before a
   restart, from an easier faucet, issued before the difficulty rose, the bounded set of used challenges, a
   vector shared with the web app), the difficulty (rising by quarters of the budget to its cap, falling back
-  as claims age out of the hour), the limits (per address, per network with IPv6 by /64 and IPv4-mapped
+  as claims age out of the hour, rising with stamps checked and refused by a limit, each counted once), the
+  order of the checks (20 claims refused by a network's limit leave another network's claim accepted; one
+  /24 flooding with claims its limits allow fills only its own share of the used-challenge slots; the same
+  stamp sent twice at once is paid once), the limits (per address, per network with IPv6 by /64 and IPv4-mapped
   addresses, per IPv6 /48, the hourly budget, the share of it one IPv4 /24, IPv6 /40 or /32 may take: a /24's
   254 addresses or a /40's 256 /48s get a tenth of it), the settings (`--pow-max-bits` below `--pow-bits`
   refused, `--fee-rate` above `--max-fee-rate` refused), batching,

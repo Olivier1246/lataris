@@ -271,6 +271,8 @@ fn world() -> World {
     config.data_dir = dir.path().join("maker");
     config.behind_proxy = false;
     config.risk.per_ip_per_min = 1_000;
+    // Every swap of the test comes from this one machine: more than one may wait for its deposit.
+    config.risk.max_reserved_per_client = 10;
     config.risk.btc_fee_reserve = 10_000;
     std::fs::create_dir_all(&config.data_dir).unwrap();
     let maker = Arc::new(
@@ -294,6 +296,7 @@ fn world() -> World {
         evm: None,
         config,
         limiter: Mutex::new(RateLimiter::default()),
+        clients: Arc::new(ltr_maker::store::MemClients::default()),
         clock: Arc::new(SystemClock),
     });
     let listener = rt

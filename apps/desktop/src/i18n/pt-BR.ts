@@ -366,6 +366,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "panels.checking": "Verificando…",
   "panels.close": "Fechar",
   "panels.version_available": "A versão {version} está disponível",
+  "panels.corrected_build_available": "Uma compilação corrigida da sua versão, {version}, está disponível",
   "panels.update_detail": "Baixe-a em {url}. O aplicativo nunca instala nada sozinho.",
   "panels.download": "Abrir a página de download",
   "panels.preferences": "Preferências",

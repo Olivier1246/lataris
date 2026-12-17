@@ -117,6 +117,9 @@ pub struct SendResult {
     pub vsize: u64,
     /// Units per virtual byte.
     pub fee_rate: u64,
+    /// A repeat of a payment already made under its `request_id`: this is the first payment, and
+    /// nothing new was sent.
+    pub repeated: bool,
 }
 
 /// One fee choice of `estimatefees`.
@@ -309,6 +312,31 @@ impl SpendOptions {
     }
 }
 
+/// The longest `request_id` (docs/WALLET.md, "Paying once").
+pub const MAX_REQUEST_ID: usize = 64;
+
+/// How long a payment may take to answer: longer than the wallet service's own wait for its node
+/// (60 s), so a slow broadcast is answered rather than cut off here. A payment that still times
+/// out may or may not have been sent: repeat it with the same `request_id`.
+pub const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// A payment's `request_id` as the service checks it: 1 to [`MAX_REQUEST_ID`] characters of
+/// `A-Z a-z 0-9 . _ : -`.
+pub fn check_request_id(id: &str) -> Result<&str, Error> {
+    let ok = (1..=MAX_REQUEST_ID).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b));
+    if ok {
+        Ok(id)
+    } else {
+        Err(Error::Invalid(format!(
+            "request_id must be 1 to {MAX_REQUEST_ID} characters of A-Z, a-z, 0-9, '.', '_', ':' \
+             and '-'"
+        )))
+    }
+}
+
 /// A payment to one address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendRequest {
@@ -320,6 +348,10 @@ pub struct SendRequest {
     pub fee_rate: Option<u64>,
     /// The spending options.
     pub options: SpendOptions,
+    /// Your name for this one payment: a repeat with the same id and parameters answers the
+    /// first payment ([`SendResult::repeated`]) and pays nothing new. Repeat a payment that timed
+    /// out with the same id, never with a new one.
+    pub request_id: Option<String>,
 }
 
 fn check_fee_rate(rate: Option<u64>) -> Result<Option<u64>, Error> {
@@ -361,6 +393,7 @@ fn read_send(value: Value, what: &str) -> Result<SendResult, Error> {
         fee: units(&o, "fee", what)?,
         vsize: int(&o, "vsize", what)?,
         fee_rate: int(&o, "fee_rate", what)?,
+        repeated: o.get("repeated").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -487,6 +520,8 @@ pub struct WalletClient {
     rpc: JsonRpcClient,
     network: Option<Network>,
     active: ActiveVersions,
+    /// Set once the service said it keeps request ids.
+    request_ids: std::sync::OnceLock<()>,
 }
 
 impl WalletClient {
@@ -497,7 +532,23 @@ impl WalletClient {
             rpc,
             network,
             active: ActiveVersions::NONE,
+            request_ids: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Before the first payment with a `request_id`: refuse ([`Error::RequestIdUnsupported`]),
+    /// sending nothing, unless the service says it keeps them (`getwalletinfo`'s `request_ids`).
+    /// An older service ignores the id and would pay at every repeat.
+    fn require_request_ids(&self) -> Result<(), Error> {
+        if self.request_ids.get().is_some() {
+            return Ok(());
+        }
+        let info = obj(self.call("getwalletinfo", json!({}))?, "getwalletinfo")?;
+        if info.get("request_ids") != Some(&Value::Bool(true)) {
+            return Err(Error::RequestIdUnsupported);
+        }
+        let _ = self.request_ids.set(());
+        Ok(())
     }
 
     /// A client for the local `ltr-walletd` of `network`, authenticated by its cookie file
@@ -659,7 +710,15 @@ impl WalletClient {
             params.insert("fee_rate".into(), json!(r));
         }
         request.options.put(&mut params)?;
-        read_send(self.call("send", Value::Object(params))?, "send")
+        if let Some(id) = &request.request_id {
+            params.insert("request_id".into(), json!(check_request_id(id)?));
+            self.require_request_ids()?;
+        }
+        read_send(
+            self.rpc
+                .call_with_timeout("send", Value::Object(params), SEND_TIMEOUT)?,
+            "send",
+        )
     }
 
     /// Pay several addresses in one transaction (`sendmany`). The service takes an object keyed by
@@ -670,6 +729,17 @@ impl WalletClient {
         outputs: &[(String, AmountInput)],
         fee_rate: Option<u64>,
         options: &SpendOptions,
+    ) -> Result<SendResult, Error> {
+        self.send_many_with_request_id(outputs, fee_rate, options, None)
+    }
+
+    /// [`Self::send_many`] under the caller's `request_id` (as [`SendRequest::request_id`]).
+    pub fn send_many_with_request_id(
+        &self,
+        outputs: &[(String, AmountInput)],
+        fee_rate: Option<u64>,
+        options: &SpendOptions,
+        request_id: Option<&str>,
     ) -> Result<SendResult, Error> {
         if outputs.is_empty() {
             return Err(Error::Invalid("no outputs".into()));
@@ -690,7 +760,15 @@ impl WalletClient {
             params.insert("fee_rate".into(), json!(r));
         }
         options.put(&mut params)?;
-        read_send(self.call("sendmany", Value::Object(params))?, "sendmany")
+        if let Some(id) = request_id {
+            params.insert("request_id".into(), json!(check_request_id(id)?));
+            self.require_request_ids()?;
+        }
+        read_send(
+            self.rpc
+                .call_with_timeout("sendmany", Value::Object(params), SEND_TIMEOUT)?,
+            "sendmany",
+        )
     }
 
     /// `estimatefees`: rates for about 1, 6 and 144 blocks.

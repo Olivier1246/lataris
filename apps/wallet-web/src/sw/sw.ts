@@ -36,8 +36,15 @@
 // Messages from the page (an answer goes to the MessageChannel port sent with the message, else to the
 // sender):
 //   {type:"build"}    -> {type:"build", hash}
-//   {type:"release"}  -> {type:"release", status, version?}: is the /sw.js the site serves now a signed
-//                        release? (manifest.ts). It fetches, never cached:
+//   {type:"release"}  -> {type:"release", status, version?, running}: is the /sw.js the site serves now a
+//                        signed release? (`status`, `version`: manifest.ts checkRelease). And is THIS worker's
+//                        build that release? (`running`: true only when the signed sums also list
+//                        wallet/build.json with the hash of the /build.json served now, and that file names
+//                        PIN.build; manifest.ts runningIsListed). The first answer is only what the server
+//                        shows this worker's fetches: it may send the browser's own fetch of /sw.js another
+//                        script, so a worker that is waiting is never called signed by it. Workers of older
+//                        releases answer without `running`, which the page reads as false. It fetches, never
+//                        cached:
 //                          /release/current.json            {"version": "…", "build": N}: listed in SHA256SUMS,
 //                                                           so signed with it; N must not be below this
 //                                                           worker's own number (manifest.ts)
@@ -46,11 +53,13 @@
 //                          /release/SHA256SUMS.<name>.sig   one per embedded signer, <name> from
 //                                                           contrib/release-signers (docs/RELEASE.md)
 //                          /sw.js                           hashed with SHA-256
+//                          /build.json                      hashed with SHA-256; its `hash` is compared with
+//                                                           PIN.build
 //   {type:"check"}    -> the same answer; when signed it also asks the browser to fetch /sw.js now
 //                        (registration.update()), so a signed update waits for the user's tap.
 //   {type:"activate"} -> skipWaiting(), on the waiting worker the page posts it to.
 
-import { checkRelease, parseCurrent, type ReleaseStatus } from "./manifest";
+import { checkRelease, parseBuildJson, parseCurrent, type ReleaseStatus, runningIsListed } from "./manifest";
 import { REPAIR_MAX_BYTES, repairHeaders } from "./repair";
 
 /** What the build embeds (vite/pinned-sw.ts, `PinData`). */
@@ -98,8 +107,12 @@ declare const self: SwScope;
 
 export interface ReleaseAnswer {
   type: "release";
+  /** The release the site serves now, as this worker's fetches see it. */
   status: ReleaseStatus;
+  /** That release's version, when signed. */
   version?: string;
+  /** Whether this worker's own build is that signed release. */
+  running: boolean;
 }
 
 const PIN: Pin = __LTR_PIN__;
@@ -309,13 +322,14 @@ async function textOf(path: string): Promise<string | null> {
 
 async function release(): Promise<ReleaseAnswer> {
   const keys = PIN.signers.map((s) => s.key);
-  if (keys.length === 0) return { type: "release", status: "no-keys" };
-  const [sums, sw, current, ...sigs] = await Promise.all([
+  if (keys.length === 0) return { type: "release", status: "no-keys", running: false };
+  const [sums, sw, current, buildJson, ...sigs] = await Promise.all([
     bytesOf("/release/SHA256SUMS"),
-    // The header the browser sends when it fetches a worker's script, so the server answers as it would
-    // the browser's own update check.
+    // The header the browser sends when it fetches a worker's script, so an honest server answers as it
+    // would the browser's own update check (a hostile one may still tell the two apart: `running`).
     bytesOf("/sw.js", { headers: { "Service-Worker": "script" } }),
     bytesOf("/release/current.json"),
+    bytesOf("/build.json"),
     ...PIN.signers.map((s) => textOf(`/release/SHA256SUMS.${s.name}.sig`)),
   ]);
   const notice = current === null ? null : parseCurrent(current);
@@ -329,9 +343,20 @@ async function release(): Promise<ReleaseAnswer> {
     minBuild: PIN.number,
     dir: PIN.dir,
   });
+  const running =
+    status === "signed" &&
+    sums !== null &&
+    buildJson !== null &&
+    runningIsListed({
+      sums,
+      buildJsonHash: hex(await crypto.subtle.digest("SHA-256", buildJson)),
+      buildJsonBuild: parseBuildJson(buildJson),
+      build: PIN.build,
+      dir: PIN.dir,
+    });
   return status === "signed" && notice?.version !== undefined
-    ? { type: "release", status, version: notice.version }
-    : { type: "release", status };
+    ? { type: "release", status, version: notice.version, running }
+    : { type: "release", status, running };
 }
 
 /** One check at a time: messages that arrive during a check share its answer. */
@@ -339,7 +364,7 @@ let pending: Promise<ReleaseAnswer> | null = null;
 
 async function answerRelease(update: boolean): Promise<ReleaseAnswer> {
   pending ??= release()
-    .catch((): ReleaseAnswer => ({ type: "release", status: "unsigned" }))
+    .catch((): ReleaseAnswer => ({ type: "release", status: "unsigned", running: false }))
     .finally(() => {
       pending = null;
     });

@@ -5,14 +5,37 @@
 use ltr_rpc::error::{INVALID_PARAMETER, RpcError};
 use ltr_rpc::json::set;
 use ltr_wallet_api::UnlockOrigin;
-use ltr_wallet_api::methods as api;
 pub use ltr_wallet_api::methods::*;
 use serde_json::{Value, json};
 
 use crate::service::Service;
 
+#[cfg(test)]
+thread_local! {
+    /// Run on this thread between a browser call's own checks and the method it calls: the tests
+    /// of finding W-1 change the unlock there.
+    pub(crate) static BEFORE_METHOD: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+        std::cell::RefCell::new(None);
+}
+
+/// [`BEFORE_METHOD`], when a test set one.
+fn before_method() {
+    #[cfg(test)]
+    BEFORE_METHOD.with(|h| {
+        if let Some(f) = h.borrow().as_ref() {
+            f();
+        }
+    });
+}
+
 /// Run `method` for the command line (and, through [`web_call`], for a browser session).
 pub fn call(svc: &Service, method: &str, params: &Value) -> R {
+    run_as(svc, method, params, None)
+}
+
+/// [`call`] for a caller who may use the wallet's keys only with an unlock of its own, `own`
+/// ([`call_as`]).
+fn run_as(svc: &Service, method: &str, params: &Value, own: Option<&UnlockOrigin>) -> R {
     match method {
         "stop" => {
             svc.shutdown.notify_one();
@@ -27,58 +50,28 @@ pub fn call(svc: &Service, method: &str, params: &Value) -> R {
             refuse_while_db_locked(svc, method)?;
             crate::webhook::secret(svc)
         }
-        _ => api::call(svc, method, params),
-    }
-}
-
-/// Refuse browser session `session` the wallet's keys unless that session unlocked it: a
-/// browser signs and spends only with an unlock of its own (at most
-/// [`crate::web::MAX_WEB_UNLOCK_SECS`], with the password typed in it), never with the command
-/// line's nor with another browser session's (review finding M1: browsers hand a host's cookies to
-/// every port of it). A locked wallet is left to the method, which says so (-13).
-fn refuse_keys_unlocked_elsewhere(svc: &Service, session: &str) -> Result<(), RpcError> {
-    let Some(w) = svc.wallet() else {
-        return Ok(());
-    };
-    if lock(&w).is_locked() {
-        return Ok(());
-    }
-    match svc.unlock_origin() {
-        Some(UnlockOrigin::Web(id))
-            if ltr_rpc::auth::constant_time_eq(id.as_bytes(), session.as_bytes()) =>
-        {
-            Ok(())
-        }
-        Some(UnlockOrigin::Web(_)) => Err(RpcError::new(
-            WALLET_UNLOCK_NEEDED,
-            "unlock the wallet in this browser first: another browser session unlocked it, and a \
-             browser signs only with an unlock of its own",
-        )
-        .with_reason("unlocked_elsewhere")),
-        _ => Err(RpcError::new(
-            WALLET_UNLOCK_NEEDED,
-            "unlock the wallet in this browser first: it was unlocked from the command line, and a \
-             browser signs only with an unlock of its own",
-        )
-        .with_reason("unlocked_elsewhere")),
+        _ => call_as(svc, method, params, own),
     }
 }
 
 /// Whether browser session `session` made the current unlock.
 fn unlocked_by(svc: &Service, session: &str) -> bool {
-    matches!(svc.unlock_origin(), Some(UnlockOrigin::Web(id)) if ltr_rpc::auth::constant_time_eq(id.as_bytes(), session.as_bytes()))
+    svc.unlock_origin()
+        .is_some_and(|o| o.is(&UnlockOrigin::Web(session.to_owned())))
 }
 
 /// Lock the wallet if a browser session unlocked it (signing out ends every browser session, so
-/// no browser could use that unlock any more). Returns whether it locked.
+/// no browser could use that unlock any more). Returns whether it locked. Who unlocked is read
+/// under the same lock as the lock, so a command-line unlock made meanwhile stays.
 pub fn lock_web_unlock(svc: &Service) -> bool {
     let Some(w) = svc.wallet() else {
         return false;
     };
-    if !matches!(svc.unlock_origin(), Some(UnlockOrigin::Web(_))) {
+    let mut g = lock(&w);
+    if !matches!(g.unlock_origin(), Some(UnlockOrigin::Web(_))) {
         return false;
     }
-    lock(&w).lock();
+    g.lock();
     svc.note_lock();
     true
 }
@@ -87,42 +80,35 @@ pub fn lock_web_unlock(svc: &Service) -> bool {
 /// handler of its own: signing (`signpslt`, `signmessage`, a `migrate` run) and the swap methods
 /// that use the wallet's keys (`startswap`, `restoreswaps`, `cancelswap`) need an unlock made by
 /// this same browser session (in the Android app, the page's session: its biometric unlock is
-/// made there too), and `getwalletinfo` shows the wallet locked unless this session unlocked it,
-/// so the page asks for the password.
+/// made there too), checked by each method under the same wallet lock as its use of the keys
+/// (finding W-1: an unlock made in between is never used); and `getwalletinfo` shows the wallet
+/// locked unless this session unlocked it, so the page asks for the password.
 pub fn web_call(svc: &Service, session: &str, method: &str, params: &Value) -> R {
-    let p = Params(params);
-    match method {
-        // Starting a swap signs its lock; a restore and an early abort derive and use its keys.
-        "signpslt" | "signmessage" | "startswap" | "restoreswaps" | "cancelswap" => {
-            refuse_keys_unlocked_elsewhere(svc, session)?;
-        }
-        "migrate"
-            if p.opt_bool(0, "dry_run")? == Some(false)
-                && p.opt_bool(7, "cancel")? != Some(true) =>
+    if method == "getwalletinfo" {
+        let mut v = wallet_info(svc);
+        if v.get("loaded") == Some(&json!(true))
+            && v.get("locked") == Some(&json!(false))
+            && !unlocked_by(svc, session)
         {
-            refuse_keys_unlocked_elsewhere(svc, session)?;
+            set(&mut v, "locked", json!(true));
+            set(&mut v, "unlocked_for", Value::Null);
         }
-        "getwalletinfo" => {
-            let mut v = wallet_info(svc);
-            if v.get("loaded") == Some(&json!(true))
-                && v.get("locked") == Some(&json!(false))
-                && !unlocked_by(svc, session)
-            {
-                set(&mut v, "locked", json!(true));
-                set(&mut v, "unlocked_for", Value::Null);
-            }
-            return Ok(v);
-        }
-        _ => {}
+        return Ok(v);
     }
-    call(svc, method, params)
+    before_method();
+    run_as(
+        svc,
+        method,
+        params,
+        Some(&UnlockOrigin::Web(session.to_owned())),
+    )
 }
 
 /// A browser's `rescan` (Settings, "Look further for payments", [WAL-5]): only with `gap`, and
-/// only with the wallet unlocked by this browser session (-13 otherwise), so a browser session
-/// without the password cannot make the wallet forget its synced blocks (every confirmed payment
-/// pending again, invoice webhooks paused, no address handed out until the scan is back at the
-/// tip). A plain rescan is the command line's.
+/// only with the wallet unlocked by this browser session (-13 otherwise, checked under the same
+/// wallet lock as the rescan), so a browser session without the password cannot make the wallet
+/// forget its synced blocks (every confirmed payment pending again, invoice webhooks paused, no
+/// address handed out until the scan is back at the tip). A plain rescan is the command line's.
 pub fn web_rescan(svc: &Service, session: &str, params: &Value) -> R {
     let p = Params(params);
     if p.get(0, "gap").is_none() {
@@ -141,8 +127,13 @@ pub fn web_rescan(svc: &Service, session: &str, params: &Value) -> R {
         )
         .with_reason("wallet_locked"));
     }
-    refuse_keys_unlocked_elsewhere(svc, session)?;
-    call(svc, "rescan", params)
+    before_method();
+    run_as(
+        svc,
+        "rescan",
+        params,
+        Some(&UnlockOrigin::Web(session.to_owned())),
+    )
 }
 
 /// A browser's `revealmnemonic` (R-11, [`crate::web::WEB_REVEAL_RULE`]): only for a wallet

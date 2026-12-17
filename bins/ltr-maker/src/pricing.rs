@@ -1,6 +1,7 @@
 //! What the maker gives for what the taker locks: a rate in satoshis per LTR, less a spread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use ltr_primitives::COIN;
 use ltr_swap::terms::Direction;
@@ -9,6 +10,40 @@ use ltr_swap::{Result, SwapError};
 use ltr_swap::eth::terms::EvmDirection;
 
 use crate::config::{EvmPairConfig, PairConfig};
+
+/// The most a rate file's time may lie ahead of the clock (seconds): the feed writes it on this
+/// machine, so more means a clock that jumped or a file that is not the feed's.
+pub const RATE_CLOCK_TOLERANCE: u64 = 30;
+
+/// The text of the rate file `p`, if it was written at most `max_age` seconds before `now` (and
+/// not more than [`RATE_CLOCK_TOLERANCE`] after it). A feed that stopped, a time from the future,
+/// or a time that cannot be read means no rate: the maker never quotes at a price it cannot date.
+fn fresh_rate_file(p: &Path, now: u64, max_age: u64) -> Result<String> {
+    let modified = std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .ok_or_else(|| {
+            SwapError::Config(format!(
+                "{}: the time it was written is unknown",
+                p.display()
+            ))
+        })?;
+    if modified > now.saturating_add(RATE_CLOCK_TOLERANCE) {
+        return Err(SwapError::Config(format!(
+            "{}: written in the future",
+            p.display()
+        )));
+    }
+    if now.saturating_sub(modified) > max_age {
+        return Err(SwapError::Config(format!(
+            "{}: older than rate_max_age ({max_age} s): no quotes until the feed writes it again",
+            p.display()
+        )));
+    }
+    std::fs::read_to_string(p).map_err(|e| SwapError::Config(format!("{}: {e}", p.display())))
+}
 
 /// Where the rate comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,13 +74,12 @@ impl RateSource {
         )))
     }
 
-    /// The rate now.
-    pub fn rate(&self) -> Result<u64> {
+    /// The rate at `now`; a file's only while it is at most `max_age` seconds old.
+    pub fn rate(&self, now: u64, max_age: u64) -> Result<u64> {
         match self {
             Self::Fixed(n) => Ok(*n),
             Self::File(p) => {
-                let s = std::fs::read_to_string(p)
-                    .map_err(|e| SwapError::Config(format!("{}: {e}", p.display())))?;
+                let s = fresh_rate_file(p, now, max_age)?;
                 match s.trim().parse::<u64>() {
                     Ok(n) if n > 0 => Ok(n),
                     _ => Err(SwapError::Config(format!("{}: not a rate", p.display()))),
@@ -109,13 +143,12 @@ impl EvmRate {
         )))
     }
 
-    /// The rate now.
-    pub fn rate(&self) -> Result<u128> {
+    /// The rate at `now`; a file's only while it is at most `max_age` seconds old.
+    pub fn rate(&self, now: u64, max_age: u64) -> Result<u128> {
         match self {
             Self::Fixed(n) => Ok(*n),
             Self::File(p) => {
-                let s = std::fs::read_to_string(p)
-                    .map_err(|e| SwapError::Config(format!("{}: {e}", p.display())))?;
+                let s = fresh_rate_file(p, now, max_age)?;
                 match s.trim().parse::<u128>() {
                     Ok(n) if n > 0 => Ok(n),
                     _ => Err(SwapError::Config(format!("{}: not a rate", p.display()))),
@@ -242,16 +275,39 @@ mod tests {
         assert_eq!(
             EvmRate::parse("fixed:1000000000000000000000")
                 .unwrap()
-                .rate()
+                .rate(0, 120)
                 .unwrap(),
             1_000_000_000_000_000_000_000
         );
         assert!(EvmRate::parse("fixed:0").is_err());
     }
 
+    /// The wall clock, as the server reads it.
+    fn now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    fn set_age(p: &Path, secs: i64) {
+        let t = std::time::SystemTime::now();
+        let d = std::time::Duration::from_secs(secs.unsigned_abs());
+        let at = if secs >= 0 { t - d } else { t + d };
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
     #[test]
     fn sources() {
-        assert_eq!(RateSource::parse("fixed:5").unwrap().rate().unwrap(), 5);
+        assert_eq!(
+            RateSource::parse("fixed:5").unwrap().rate(0, 120).unwrap(),
+            5
+        );
         assert!(RateSource::parse("fixed:0").is_err());
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("rate");
@@ -259,7 +315,7 @@ mod tests {
         assert_eq!(
             RateSource::parse(&format!("file:{}", p.display()))
                 .unwrap()
-                .rate()
+                .rate(now(), 120)
                 .unwrap(),
             1_234
         );
@@ -267,8 +323,36 @@ mod tests {
         assert!(
             RateSource::parse(&format!("file:{}", p.display()))
                 .unwrap()
-                .rate()
+                .rate(now(), 120)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn an_old_rate_file_gives_no_rate() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("rate");
+        std::fs::write(&p, "1234\n").unwrap();
+        set_age(&p, 3_600);
+        let src = format!("file:{}", p.display());
+        let ltr = RateSource::parse(&src).unwrap();
+        let evm = EvmRate::parse(&src).unwrap();
+        assert!(ltr.rate(now(), 120).is_err(), "an hour old");
+        assert!(evm.rate(now(), 120).is_err(), "an hour old");
+        // At the bound and inside it: quoted.
+        set_age(&p, 100);
+        assert_eq!(ltr.rate(now(), 120).unwrap(), 1_234);
+        assert_eq!(evm.rate(now(), 120).unwrap(), 1_234);
+        set_age(&p, 121);
+        assert!(ltr.rate(now(), 120).is_err(), "just past rate_max_age");
+        // From the future beyond the tolerance: refused; within it: quoted.
+        set_age(&p, -10);
+        assert!(ltr.rate(now(), 120).is_ok(), "a clock a few seconds apart");
+        set_age(&p, -3_600);
+        assert!(ltr.rate(now(), 120).is_err(), "an hour in the future");
+        assert!(evm.rate(now(), 120).is_err(), "an hour in the future");
+        // A file that cannot be read (gone): no rate.
+        std::fs::remove_file(&p).unwrap();
+        assert!(ltr.rate(now(), 120).is_err());
     }
 }

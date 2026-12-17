@@ -340,9 +340,9 @@ describe("the browser wallet", () => {
   });
 
   it("gets a Swap card that sends it to the app; the app's card opens a new swap where swaps run", () => {
-    const render = (available?: boolean) => {
+    const render = (available?: boolean, network = "regtest", open = true) => {
       const client = new QueryClient();
-      if (available !== undefined) client.setQueryData(["swapinfo"], { available });
+      if (available !== undefined) client.setQueryData(["swapinfo"], { available, network, pairs: [{ id: "btc", available: open, reason: open ? null : "not_active" }] });
       return renderToStaticMarkup(
         createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(SwapCard))),
       );
@@ -361,6 +361,11 @@ describe("the browser wallet", () => {
     expect(app).toContain('href="/swap"');
     expect(app).toContain(en["swap.new_swap"]);
     expect(app).not.toContain(DOWNLOAD_URL);
+    // On the main network every pair is closed: the card says so and leads to the swaps already started, not to a new one.
+    const closed = render(true, "main", false);
+    expect(closed).toContain(en["swap.swaps_are_closed_on_the_main_network"]);
+    expect(closed).toContain('href="/swaps"');
+    expect(closed).not.toContain('href="/swap"');
     // Where the service runs no swaps (or has not answered), the app shows no card.
     expect(render(false)).toBe("");
     expect(render()).toBe("");

@@ -106,6 +106,11 @@ jobs:
           test -n "$identity"
           echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
           security lock-keychain "$keychain"
+      # The commit's time, as scripts/release.sh's release_epoch gives it to the Linux and Windows builds: the app
+      # embeds it (apps/desktop/src-tauri/build.rs), and the update notice compares its UTC day with latest.json's
+      # date, so the macOS app of a release knows its build as the others do (docs/RELEASE.md, "The update notice").
+      - name: SOURCE_DATE_EPOCH, the commit's time
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" >> "$GITHUB_ENV"
       - name: Rust toolchain from rust-toolchain.toml, and the target
         run: rustup toolchain install && rustup target add ${{ matrix.target }} && rustc -vV
       # The crates' sources only (each checked against Cargo.lock when used); no build output.

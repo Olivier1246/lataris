@@ -35,6 +35,7 @@ wallet.send(&SendRequest {
     amount: AmountInput::from("0.25"),
     fee_rate: Some(2),
     options: SpendOptions::default(),
+    request_id: Some("order-4711".into()),       // a repeat after a timeout pays once
 })?;
 ```
 

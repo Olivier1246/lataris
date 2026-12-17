@@ -45,7 +45,7 @@ use ltr_swap::lataris::node::NodeLataris;
 use ltr_swap::lataris::{LatarisChain, NodeTreeRules};
 use ltr_swap::net::SwapNetworks;
 use ltr_swap::protocol::{MakerApi, QuoteRequest};
-use ltr_swap::record::{LockOutPoint, RawTx, State, SwapRecord};
+use ltr_swap::record::{LockOutPoint, RawTx, Role, State, SwapRecord};
 use ltr_swap::store::{SwapStore, WalletStore};
 use ltr_swap::terms::{Direction, Quote, Signed};
 use ltr_swap::{Result, SwapError};
@@ -58,7 +58,7 @@ use super::glue::{HostNode, WalletFunds, host, wallet_err};
 use super::quotes::{self, Fees, Maker, MakerSource};
 use super::revoke::Revocable;
 use super::status::{ChainFacts, StatusContext, can_cancel, status_json};
-use crate::host::Host;
+use crate::host::{Host, UnlockOrigin};
 use crate::methods::lock;
 
 /// The wallet's swap setting holding the makers the user added.
@@ -70,7 +70,7 @@ const RESTORE_CHECKED_EVM: &str = "restore-checked-evm";
 /// Seconds between attempts to reach the Ethereum operators while they do not answer.
 const EVM_RETRY_SECS: u64 = 60;
 /// Fee target (blocks) of a Bitcoin funding, as the engine uses it.
-const FUND_TARGET: u16 = 6;
+const FUND_TARGET: u16 = 2;
 /// Fee target (blocks) of a Bitcoin claim.
 const CLAIM_TARGET: u16 = 2;
 
@@ -190,7 +190,13 @@ pub fn rpc_err(e: &SwapError) -> RpcError {
         }
         _ => ltr_json::error::MISC_ERROR,
     };
-    RpcError::new(code, e.to_string()).with_reason(e.reason())
+    let reason = match e {
+        SwapError::Locked(t) if t.starts_with(ltr_wallet::UNLOCKED_ELSEWHERE) => {
+            "unlocked_elsewhere"
+        }
+        _ => e.reason(),
+    };
+    RpcError::new(code, e.to_string()).with_reason(reason)
 }
 
 /// Raise `rec`'s version for its next store (the stores refuse a write that is not newer).
@@ -382,6 +388,14 @@ impl SwapRuntime {
     /// The engine for the loaded wallet with the keys its lock state allows: built for a new
     /// wallet, rebuilt when the wallet locks (keeping only open swaps' keys) or unlocks.
     fn refresh(&self) -> Result<Option<Arc<Live>>> {
+        self.refresh_as(None)
+    }
+
+    /// [`Self::refresh`] for a caller who may use the keys only with an unlock of its own, `own`
+    /// (a browser session; `None`: any unlock, as the owner's calls and the background steps):
+    /// refused when someone else made the unlock, read under the same wallet lock that decides
+    /// whether the engine gets every key (finding W-1).
+    fn refresh_as(&self, own: Option<&UnlockOrigin>) -> Result<Option<Arc<Live>>> {
         if self.unavailable().is_some() {
             *guard(&self.live) = None;
             return Ok(None);
@@ -390,7 +404,14 @@ impl SwapRuntime {
         let Some(wallet) = h.wallet() else {
             return Ok(None);
         };
-        let locked = lock(&wallet).is_locked();
+        let locked = {
+            let mut g = lock(&wallet);
+            if let Some(o) = own {
+                g.refuse_unlocked_elsewhere(o)
+                    .map_err(|e| SwapError::Locked(e.to_string()))?;
+            }
+            g.is_locked()
+        };
         let mut slot = guard(&self.live);
         if slot
             .as_ref()
@@ -642,7 +663,12 @@ impl SwapRuntime {
 
     /// The engine, or why swaps cannot run.
     fn live(&self) -> Result<Arc<Live>> {
-        self.refresh()?.ok_or_else(|| {
+        self.live_as(None)
+    }
+
+    /// [`Self::live`] for `own` ([`Self::refresh_as`]).
+    fn live_as(&self, own: Option<&UnlockOrigin>) -> Result<Arc<Live>> {
+        self.refresh_as(own)?.ok_or_else(|| {
             SwapError::Config(format!(
                 "swaps are not available here: {}",
                 self.unavailable().unwrap_or("no wallet")
@@ -887,6 +913,12 @@ impl SwapRuntime {
             }
             None => (None, None),
         };
+        // Every coin at the swap's deposit address (late, short, change, a refund, a claim paid
+        // there): `sweepswapdeposit` moves what the swap does not need.
+        let deposit_left = (rec.role == Role::Taker)
+            .then(|| live.engine.deposit_holdings(rec).ok())
+            .flatten()
+            .map(|h| (h.address, h.total, h.sweepable, h.held));
         ChainFacts {
             own_lock,
             maker_lock,
@@ -903,6 +935,7 @@ impl SwapRuntime {
             mtp_c2: mtp(terms.direction.c2()),
             deposit,
             funding_fee,
+            deposit_left,
             read_at: self.clock.now(),
         }
     }
@@ -1099,6 +1132,16 @@ impl SwapRuntime {
         let usdc = evm_deployment(&self.config, evm_network_for(self.networks.lataris))
             .is_some_and(|(d, _)| d.token(ltr_swap::eth::Asset::Usdc).is_ok());
         let usdc_reason = evm_reason.or((!usdc).then_some("no_ethereum_deployment"));
+        // New swaps are closed on main ([`ltr_swap::engine::check_main_open`]): each pair says so
+        // with the existing reason; open swaps, restores and sweeps go on.
+        let closed = ltr_swap::engine::check_main_open(self.networks.lataris)
+            .is_err()
+            .then_some("not_active");
+        let (btc_reason, evm_reason, usdc_reason) = (
+            reason.or(closed),
+            evm_reason.or(closed),
+            usdc_reason.or(closed),
+        );
         json!({
             "available": reason.is_none(),
             "reason": reason,
@@ -1107,7 +1150,7 @@ impl SwapRuntime {
             "btc_hrp": self.networks.bitcoin.hrp(),
             "ethereum_network": evm_network_for(self.networks.lataris),
             "pairs": [
-                { "id": "btc", "asset": "BTC", "chain": "bitcoin", "available": reason.is_none(), "reason": reason },
+                { "id": "btc", "asset": "BTC", "chain": "bitcoin", "available": btc_reason.is_none(), "reason": btc_reason },
                 { "id": "eth", "asset": "ETH", "chain": "ethereum", "available": evm_reason.is_none(), "reason": evm_reason },
                 { "id": "usdc", "asset": "USDC", "chain": "ethereum", "available": usdc_reason.is_none(), "reason": usdc_reason },
             ],
@@ -1120,6 +1163,7 @@ impl SwapRuntime {
     /// `getswapquotes`: every maker's quote for locking `amount` (C1 units) in `direction`,
     /// best first, and the makers that gave none.
     pub fn quotes(&self, direction: Direction, amount: u64) -> Result<Value> {
+        ltr_swap::engine::check_bitcoin_open(self.networks)?;
         let http = self.revocable();
         let live = self.live()?;
         let fees = self.fees(&live, direction)?;
@@ -1222,6 +1266,7 @@ impl SwapRuntime {
 
     /// `getswapquotes` of an Ethereum pair: `amount` in C1's base units.
     pub fn quotes_evm(&self, pair: ltr_swap::eth::terms::EvmPair, amount: u128) -> Result<Value> {
+        ltr_swap::engine::check_main_open(self.networks.lataris)?;
         self.evm_quotes(pair, amount)
     }
 
@@ -1268,8 +1313,21 @@ impl SwapRuntime {
         btc_address: Option<&str>,
         eth_address: Option<&str>,
     ) -> Result<Value> {
+        self.start_as(quote, maker_url, btc_address, eth_address, None)
+    }
+
+    /// [`Self::start`] for a caller who may use the keys only with an unlock of its own, `own`
+    /// ([`Self::refresh_as`]).
+    pub fn start_as(
+        &self,
+        quote: &Signed,
+        maker_url: &str,
+        btc_address: Option<&str>,
+        eth_address: Option<&str>,
+        own: Option<&UnlockOrigin>,
+    ) -> Result<Value> {
         let http = self.revocable();
-        let live = self.live()?;
+        let live = self.live_as(own)?;
         if live.keys != KeysHeld::Full {
             return Err(SwapError::Locked(
                 "unlock the wallet to start a swap".into(),
@@ -1419,8 +1477,17 @@ impl SwapRuntime {
     /// and before the maker's, take the LTR back early through the joint leaf (the maker
     /// co-signs).
     pub fn cancel(&self, id: &str) -> std::result::Result<Value, RpcError> {
+        self.cancel_as(id, None)
+    }
+
+    /// [`Self::cancel`] for `own` ([`Self::refresh_as`]).
+    pub fn cancel_as(
+        &self,
+        id: &str,
+        own: Option<&UnlockOrigin>,
+    ) -> std::result::Result<Value, RpcError> {
         let id = parse_id(id)?;
-        let live = self.live().map_err(|e| rpc_err(&e))?;
+        let live = self.live_as(own).map_err(|e| rpc_err(&e))?;
         let stepping = guard(&self.step_lock);
         let store = &live.parts.store;
         let found = store.get(&id).map_err(|e| rpc_err(&e))?;
@@ -1515,6 +1582,55 @@ impl SwapRuntime {
         Ok(json!({ "state": state }))
     }
 
+    /// `sweepswapdeposit`: move what swap `id`'s Bitcoin deposit address holds and the swap does
+    /// not need to `btc_address` (an address of this network), at `fee_rate` (sat/vB; default the
+    /// sources' estimate for 6 blocks). Needs the wallet unlocked (by `own`, for a browser
+    /// session: finding W-1); stored before it is sent, and sent again rather than built anew.
+    pub fn sweep_deposit_as(
+        &self,
+        id: &str,
+        btc_address: &str,
+        fee_rate: Option<FeeRate>,
+        own: Option<&UnlockOrigin>,
+    ) -> std::result::Result<Value, RpcError> {
+        let id = parse_id(id)?;
+        let live = self.live_as(own).map_err(|e| rpc_err(&e))?;
+        if live.keys != KeysHeld::Full {
+            return Err(rpc_err(&SwapError::Locked(
+                "unlock the wallet to move a swap's deposit".into(),
+            )));
+        }
+        let _g = guard(&self.step_lock);
+        let Some(rec) = live.parts.store.get(&id).map_err(|e| rpc_err(&e))? else {
+            let evm = self.evm_engine(&live);
+            if let Some(e) = evm
+                && e.store().get(&id).map_err(|e| rpc_err(&e))?.is_some()
+            {
+                return Err(rpc_err(&SwapError::Refused(
+                    "an Ethereum-pair swap sends what its address holds on by itself".into(),
+                )));
+            }
+            return Err(RpcError::params("no swap with this id").with_reason("swap_not_found"));
+        };
+        let s = live
+            .engine
+            .sweep_deposit(&id, btc_address, fee_rate)
+            .map_err(|e| rpc_err(&e))?;
+        if let Ok(Some(rec)) = live.parts.store.get(&rec.id) {
+            let f = self.read_facts(&live, &rec);
+            guard(&self.facts).insert(id, f);
+        }
+        let mut v = json!({
+            "txid": s.txid,
+            "sent": s.not_sent.is_none(),
+            "again": s.again,
+            "not_sent": s.not_sent,
+        });
+        ltr_json::json::put_amount(&mut v, "amount", Amount::from_units(s.amount));
+        ltr_json::json::put_amount(&mut v, "fee", Amount::from_units(s.fee));
+        Ok(v)
+    }
+
     /// `withdrawswap`: withdraw now what the contract owes an ended Ethereum-pair swap (a payment
     /// that failed and was credited); the service also does it by itself.
     pub fn withdraw_now(&self, id: &str) -> std::result::Result<Value, RpcError> {
@@ -1537,7 +1653,12 @@ impl SwapRuntime {
 
     /// `restoreswaps`: rebuild every swap of this wallet from its words and the chains.
     pub fn restore(&self) -> Result<Value> {
-        let live = self.live()?;
+        self.restore_as(None)
+    }
+
+    /// [`Self::restore`] for `own` ([`Self::refresh_as`]).
+    pub fn restore_as(&self, own: Option<&UnlockOrigin>) -> Result<Value> {
+        let live = self.live_as(own)?;
         if live.keys != KeysHeld::Full {
             return Err(SwapError::Locked(
                 "unlock the wallet to look for swaps in its recovery words".into(),

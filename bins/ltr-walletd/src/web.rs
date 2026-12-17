@@ -138,6 +138,7 @@ pub const WEB_METHODS: &[&str] = &[
     "signmessage",
     "signpslt",
     "startswap",
+    "sweepswapdeposit",
     "unfreezecoins",
     "unlock",
     "validateaddress",
@@ -157,6 +158,7 @@ pub const WEB_SIGNING_METHODS: &[&str] = &[
     "signmessage",
     "signpslt",
     "startswap",
+    "sweepswapdeposit",
 ];
 
 /// How the web side is configured.

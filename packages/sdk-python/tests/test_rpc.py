@@ -172,6 +172,30 @@ class Client(unittest.TestCase):
             w.send(A, "0.5")
         self.assertEqual(self.svc.requests[-1]["params"], {"address": A, "amount": "0.5"})
 
+    def test_a_payment_carries_its_request_id_and_waits_past_the_services_node_timeout(self) -> None:
+        from lataris_sdk.clients import SEND_TIMEOUT
+
+        from lataris_sdk.errors import RequestIdUnsupportedError
+
+        # An older service (no request_ids in getwalletinfo): refused before anything is sent.
+        self.svc.methods["getwalletinfo"] = {"loaded": False, "network": "regtest"}
+        self.svc.methods["sendmany"] = {"txid": "00" * 32, "repeated": True}
+        w = WalletClient(JsonRpcClient(self.svc.url, cookie_auth(self.cookie)), "regtest")
+        with self.assertRaises(RequestIdUnsupportedError):
+            w.send_many([(A, 1)], request_id="payout-2026-12-17:7")
+        self.assertNotIn("sendmany", [r["method"] for r in self.svc.requests])
+        self.assertTrue(w.send_many([(A, 1)])["repeated"], "without an id, as before")
+        self.svc.methods["getwalletinfo"] = {"loaded": False, "network": "regtest", "request_ids": True}
+        self.assertTrue(w.send_many([(A, 1)], request_id="payout-2026-12-17:7")["repeated"])
+        self.assertEqual(self.svc.requests[-1]["params"]["request_id"], "payout-2026-12-17:7")
+        n = len(self.svc.requests)
+        for bad in ("", "x" * 65, "with space", "é"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    w.send(A, 1, request_id=bad)
+        self.assertEqual(len(self.svc.requests), n, "nothing sent")
+        self.assertGreater(SEND_TIMEOUT, 60)
+
 
 class Cookies(unittest.TestCase):
     def test_parse(self) -> None:

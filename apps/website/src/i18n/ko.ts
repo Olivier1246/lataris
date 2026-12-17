@@ -46,9 +46,9 @@ export const ko: Readonly<Record<string, string>> = {
   "route.wallets.h1": "지갑",
   "route.wallets.title": "지갑",
   "route.wallets.label": "지갑",
-  "route.wallets.description": "데스크톱 앱, 웹 지갑, 스왑, 결제 요청, 코인 제어, 복구 단어, 오프라인 서명, 멀티시그.",
+  "route.wallets.description": "데스크톱 앱, 웹 지갑, 테스트넷의 스왑, 결제 요청, 코인 제어, 복구 단어, 오프라인 서명, 멀티시그.",
   "route.wallets.seo.title": "Lataris 지갑: 데스크톱, 웹, Android",
-  "route.wallets.seo.description": "Lataris 지갑: 데스크톱 앱, 웹 지갑, Android 앱. 스왑, 결제 요청, 코인 제어, 복구 단어, 오프라인 서명, 멀티시그를 지원합니다.",
+  "route.wallets.seo.description": "Lataris 지갑: 데스크톱 앱, 웹 지갑, Android 앱. 테스트넷의 스왑, 결제 요청, 코인 제어, 복구 단어, 오프라인 서명, 멀티시그를 지원합니다.",
   "route.run-a-node.h1": "노드 실행",
   "route.run-a-node.title": "노드 실행",
   "route.run-a-node.label": "노드 실행",
@@ -151,7 +151,7 @@ export const ko: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "AppImage 다운로드",
   "dd.all": "[모든 다운로드와 확인 방법](/download)",
   "dd.check.title": "다운로드 확인",
-  "dd.check.text": "각 릴리스는 메인테이너가 서명한 SHA256SUMS에 모든 파일의 SHA-256을 나열합니다. [다운로드 페이지](/download#check)에 시스템별 명령이 있습니다. 값이 일치하면 메인테이너가 빌드한 파일을 받은 것입니다.",
+  "dd.check.text": "각 릴리스는 메인테이너가 서명한 SHA256SUMS에 파일의 SHA-256을 나열합니다. [다운로드 페이지](/download#check)에 시스템별 명령이 있습니다. 값이 일치하면 메인테이너가 빌드한 파일을 받은 것입니다.",
   "dd.check.more": "릴리스 서명을 검증하는 방법",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "격자 수학에 기반한 서명으로, 양자 컴퓨터에 견디도록 설계되었습니다.",
@@ -624,6 +624,7 @@ export const ko: Readonly<Record<string, string>> = {
   "download.lede": "데스크톱 앱은 내 컴퓨터에서 Lataris 노드와 지갑을 실행합니다. 메인 네트워크에는 스스로 참여하고, 설정에서 선택하면 테스트넷에 참여하며, 키는 이 기기 밖으로 나가지 않습니다.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "버전 {version}. [릴리스 노트]({url})",
+  "download.corrected": "데스크톱 앱은 사용 중인 버전의 수정된 빌드가 나오면 알려 줍니다.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**휴대폰에서는 브라우저의 지갑을 사용하세요.** 이 페이지의 앱은 Windows, macOS, Linux 컴퓨터용입니다.",
@@ -651,13 +652,14 @@ export const ko: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "다운로드 확인",
-  "download.check.p1": "각 릴리스는 메인테이너가 서명한 [{file}]({url})에 모든 파일의 SHA-256을 나열합니다. 이것을 내 파일이 있는 폴더에 내려받고, 파일의 해시를 계산한 뒤, {file}의 해당 파일 줄과 비교하세요. 일치하면 메인테이너가 빌드한 파일을 받은 것입니다.",
+  "download.check.p1": "각 릴리스는 메인테이너가 서명한 [{file}]({url})에 파일의 SHA-256을 나열합니다. 이것을 내 파일이 있는 폴더에 내려받고, 파일의 해시를 계산한 뒤, {file}의 해당 파일 줄과 비교하세요. 일치하면 메인테이너가 빌드한 파일을 받은 것입니다.",
   "download.check.p2": "내 컴퓨터용 명령은 이 글 옆에 있습니다. 긴 글자와 숫자 줄이 출력되며, 앞의 8자와 뒤의 8자만 눈으로 비교해도 충분합니다.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, PowerShell에서",
   "download.check.mac": "macOS, 터미널에서",
   "download.check.linux": "Linux",
   "download.check.android": "Android, 컴퓨터 또는 터미널 앱에서",
+  "download.check.mac.note": "macOS 파일은 메인테이너가 같은 방식으로 서명하는 [{file}]({url})에 나열되어 있습니다. .dmg 파일에는 SHA256SUMS 대신 이것을 사용하세요.",
   "download.check.android.note": "Android 파일은 메인테이너가 같은 방식으로 서명하는 [{file}]({url})에 나열되어 있습니다. .apk 파일에는 SHA256SUMS 대신 이것을 사용하세요.",
   "download.check.caption": "버전 {version}의 파일",
   "download.check.col.file": "파일",
@@ -712,7 +714,7 @@ export const ko: Readonly<Record<string, string>> = {
   "wallets.web.li5": "브라우저는 지갑을 최대 5분 동안만 잠금 해제할 수 있으며, 복구 단어가 만들어진 뒤에는 다시 보지 못합니다.",
   "wallets.web.li6": "모든 변경에는 세션 쿠키, CSRF 토큰, 동일 출처 요청이 필요합니다. 다른 출처의 페이지, DNS 리바인딩, 프레임 삽입은 거부됩니다.",
   "wallets.swaps.title": "스왑",
-  "wallets.swaps.p1": "데스크톱 앱(메인 네트워크와 테스트넷)과 Android 앱에서 LTR 코인을 Bitcoin, Ether 또는 USDC 코인으로, 또는 그 반대로 스왑할 수 있습니다. 두 코인은 하나의 해시에 잠기며, 양쪽 모두를 보유하는 사람은 없습니다. 한쪽 코인을 가져가면 상대편이 다른 코인을 가져가는 데 필요한 비밀이 공개되며, 중단되는 일이 생기면 타임아웃 후 양쪽이 각자 코인을 돌려받습니다.",
+  "wallets.swaps.p1": "스왑은 메인 네트워크에서 닫혀 있으며, 메인 네트워크에서 LTR 코인은 채굴로 얻습니다. 테스트넷에서는 데스크톱 앱과 Android 앱에서 LTR 코인을 Bitcoin, Ether 또는 USDC 코인으로, 또는 그 반대로 스왑할 수 있습니다. 이전에 시작한 스왑은 여전히 완료하거나 환불할 수 있습니다. 두 코인은 하나의 해시에 잠기며, 양쪽 모두를 보유하는 사람은 없습니다. 한쪽 코인을 가져가면 상대편이 다른 코인을 가져가는 데 필요한 비밀이 공개되며, 중단되는 일이 생기면 타임아웃 후 양쪽이 각자 코인을 돌려받습니다.",
   "wallets.swaps.li1": "앱에서 메이커에게 {seconds}초 동안 유효한 견적을 요청하고, 이를 수락합니다.",
   "wallets.swaps.li2": "스왑 탭에 거래 쌍이 나열됩니다. 네트워크에서 열려 있지 않은 거래 쌍은 열려 있지 않은 것으로 표시됩니다.",
   "wallets.swaps.li3": "스왑 키는 24개의 복구 단어에서 파생됩니다. 기기를 초기화해도 앱은 복구 단어와 체인을 사용해 스왑을 다시 구성합니다.",
@@ -1039,7 +1041,7 @@ export const ko: Readonly<Record<string, string>> = {
   "faq.get.q": "어떻게 얻을 수 있습니까?",
   "faq.get.a": "Windows, macOS 또는 Linux용 [데스크톱 앱](/download)을 다운로드하세요. 이 앱은 컴퓨터에서 노드와 지갑을 실행하고 기본적으로 메인 네트워크에 참여합니다. [브라우저에서 지갑을 열 수도 있습니다](url:wallet). 프로젝트는 LTR 코인을 판매하지 않습니다. 모든 코인은 채굴됩니다.",
   "faq.ltr.q": "LTR 코인은 어디서 얻습니까?",
-  "faq.ltr.a": "채굴하거나 스왑으로 얻을 수 있습니다. 컴퓨터의 프로세서에서 단독으로 또는 풀을 통해 [채굴](/mining)하세요. 또는 데스크톱 앱에서 Bitcoin, Ether 또는 USDC 코인을 LTR 코인으로 스왑하세요. [스왑](/wallets#swaps)을 참조하세요. 프로젝트는 LTR 코인을 판매하지 않으며, 프리마인, 토큰 판매 또는 할당도 없습니다. 모든 코인은 채굴됩니다.",
+  "faq.ltr.a": "채굴로 얻을 수 있습니다. 컴퓨터의 프로세서에서 단독으로 또는 풀을 통해 [채굴](/mining)하세요. Bitcoin, Ether 또는 USDC 코인을 LTR 코인으로 스왑하는 것은 메인 네트워크에서 닫혀 있고, 코인에 가치가 없는 테스트넷에서 진행됩니다. [스왑](/wallets#swaps)을 참조하세요. 프로젝트는 LTR 코인을 판매하지 않으며, 프리마인, 토큰 판매 또는 할당도 없습니다. 모든 코인은 채굴됩니다.",
   "faq.live.q": "메인 네트워크는 언제 시작했습니까?",
   "faq.live.a": "메인 네트워크는 {date}에 시작했습니다. 제네시스 블록은 코드에 고정되어 해당 시각을 담고 있습니다. 처음 {blocks}개 블록에는 보조금이 지급되지 않으므로 시작 시 난이도 경쟁에 대한 보상이 없습니다. [채굴](/mining#launch)을 참조하세요.",
   "faq.live.provisional": "메인 네트워크는 출시 시 공개되는 제네시스 블록에서 시작하며, 노드는 그 시각보다 두 시간 전부터 메인 블록을 받습니다. 처음 {blocks}개 블록에는 보조금이 지급되지 않으므로 시작 시 난이도 경쟁에 대한 보상이 없습니다. [채굴](/mining#launch)을 참조하세요.",
@@ -1066,7 +1068,7 @@ export const ko: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "[wallet.lataris.com](url:wallet) 및 [testnet-wallet.lataris.com](url:testnetwallet)을 지원하는 **지갑 서비스**는 웹 지갑이 코인과 내역을 확인하도록 요청한 주소를 봅니다. 해당 요청의 로그는 보관하지 않습니다.",
   "faq.keeps.language": "**언어 힌트**는 로컬 파일에서 방문자 주소의 국가를 조회하며 아무것도 보관하지 않습니다. [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0).",
   "faq.updates.q": "데스크톱 앱은 업데이트를 확인합니까?",
-  "faq.updates.a": "하루에 한 번 lataris.com에 요청해 최신 버전을 표시하는 작은 서명 파일을 가져옵니다. 요청에는 쿠키가 포함되지 않으며 일반 User-Agent를 사용하고, 사용자의 주소, 키, 식별자 등은 전송되지 않습니다. 새 버전이 있으면 앱에 [다운로드 페이지](/download)로 연결되는 알림이 표시됩니다. 앱은 업데이트를 직접 설치하지 않습니다. 앱의 설정에서 업데이트 확인을 끄십시오.",
+  "faq.updates.a": "하루에 한 번 lataris.com에 요청해 최신 버전을 표시하는 작은 서명 파일을 가져옵니다. 요청에는 쿠키가 포함되지 않으며 일반 User-Agent를 사용하고, 사용자의 주소, 키, 식별자 등은 전송되지 않습니다. 새 버전이나 사용 중인 버전의 수정된 빌드가 있으면 앱에 [다운로드 페이지](/download)로 연결되는 알림이 표시됩니다. 앱은 업데이트를 직접 설치하지 않습니다. 앱의 설정에서 업데이트 확인을 끄십시오.",
   "faq.report.q": "보안 문제를 어떻게 보고합니까?",
   "faq.report.a": "공개 이슈가 아니라 [GitHub 비공개 취약점 신고](url:report)를 통해 비공개로 보고하십시오. 포함할 내용은 [보안](/security#report)을 참조하십시오.",
   "faq.code.q": "코드는 어디에 있습니까?",

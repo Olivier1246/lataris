@@ -184,6 +184,10 @@ pub struct SwapRecord {
     /// rebroadcast, replacement and child ([`crate::lataris::bump`]).
     #[serde(default)]
     pub ltr_fees: LtrFees,
+    /// Transactions moving what the swap's deposit address holds elsewhere (`sweepswapdeposit`),
+    /// each stored before it is sent, oldest first ([`crate::engine::Engine::sweep_deposit`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sweeps: Vec<RawTx>,
 }
 
 impl SwapRecord {

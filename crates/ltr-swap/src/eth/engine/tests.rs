@@ -1139,3 +1139,86 @@ fn a_stuck_ltr_refund_of_the_taker_is_replaced_before_t1_plus_r() {
         ]
     );
 }
+
+#[test]
+fn an_unpaid_acceptance_is_dropped_shortly_after_fund_by() {
+    for (direction, amount) in [(EvmDirection::SellLtr, LTR), (EvmDirection::BuyLtr, WEI)] {
+        let w = world();
+        let id = w.accept(Asset::Eth, direction, amount);
+        let t = w.maker_store.get(&id).unwrap().unwrap().terms().unwrap();
+        w.clock.set(t.fund_by + crate::engine::FUND_GRACE);
+        assert_eq!(w.maker.step(&id).unwrap(), State::Accepted, "{direction:?}");
+        w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 1);
+        assert!(w.clock.now() < t.lock_by);
+        assert_eq!(
+            w.maker.step(&id).unwrap(),
+            State::Abandoned,
+            "{direction:?}"
+        );
+    }
+    // A lock of the swap on the chain keeps it, under K confirmations; so does a silent source.
+    let w = world();
+    let id = w.accept(Asset::Eth, EvmDirection::BuyLtr, WEI);
+    let t = w.maker_store.get(&id).unwrap().unwrap().terms().unwrap();
+    taker_eth_lock(&w, &id, 100, &[&w.a, &w.b]);
+    w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 60);
+    assert_eq!(
+        w.maker.step(&id).unwrap(),
+        State::Accepted,
+        "a lock is there"
+    );
+    let w = world();
+    let id = w.accept(Asset::Eth, EvmDirection::BuyLtr, WEI);
+    let t = w.maker_store.get(&id).unwrap().unwrap().terms().unwrap();
+    w.a.with(|st| st.down = true);
+    w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 60);
+    assert_ne!(
+        w.maker_store.get(&id).unwrap().unwrap().state,
+        State::Abandoned,
+        "before"
+    );
+    let _ = w.maker.step(&id);
+    assert_eq!(
+        w.maker_store.get(&id).unwrap().unwrap().state,
+        State::Accepted,
+        "the maker's node does not answer: not dropped"
+    );
+}
+
+#[test]
+fn new_swaps_are_refused_on_main_whatever_the_deployment() {
+    // Even with a deployment set by hand, a maker on main quotes and accepts nothing, and a taker
+    // asks no maker (`check_main_open`).
+    let nets = SwapNetworks {
+        lataris: Network::Main,
+        bitcoin: BtcNetwork::Main,
+    };
+    let genesis = *ltr_wallet::genesis_hash(Network::Main).as_bytes();
+    let ltr = SimLataris::new(genesis, T0 - 12 * 60, 60);
+    ltr.mine(12).unwrap();
+    let clock = Arc::new(ManualClock::new(T0 + 5));
+    let a = Arc::new(FakeSource::new("a", 1, CODE, 100, T0 - 1_200));
+    let mut dep = deployment();
+    dep.network = EvmNetwork::Mainnet;
+    dep.tokens = vec![(Asset::Usdc, crate::eth::MAINNET_USDC)];
+    let maker = EvmEngine::new_unpinned(EvmEngineParts {
+        keys: SwapKeys::from_seed(&[22; 64], nets).unwrap(),
+        eth_keys: EthKeys::from_seed(&[22; 64]).unwrap(),
+        counter: Arc::new(MemStore::default()),
+        store: Arc::new(EvmMemStore::default()),
+        eth: Arc::new(EthQuorum::own_node(a, dep)),
+        ltr: Arc::new(ltr.wallet("maker")),
+        rules: Arc::new(SpecTreeRules),
+        clock,
+    });
+    for direction in [EvmDirection::SellLtr, EvmDirection::BuyLtr] {
+        let pair = EvmPair {
+            asset: Asset::Eth,
+            direction,
+        };
+        match maker.maker_quote(pair, LTR, WEI, 60) {
+            Err(crate::SwapError::Refused(why)) => assert!(why.contains("main network"), "{why}"),
+            other => panic!("not refused: {:?}", other.map(|_| ())),
+        }
+    }
+}

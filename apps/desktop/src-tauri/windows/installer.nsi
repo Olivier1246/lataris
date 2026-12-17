@@ -1,7 +1,7 @@
 ; The desktop app's Windows installer (NSIS), a Handlebars template the Tauri CLI fills in and compiles
 ; (src-tauri/tauri.windows.conf.json, bundle.windows.nsis.template; apps/desktop/scripts/bundle-windows.sh).
 ; It is the template of tauri-bundler 2.11.0 (the bundler of @tauri-apps/cli 2.13.0; MIT or Apache-2.0, The
-; Tauri Programme within The Commons Conservancy), changed in five places, each marked "Lataris:":
+; Tauri Programme within The Commons Conservancy), changed in six places, each marked "Lataris:":
 ;   1. SetDateSave off: the installer stores no file dates, so two builds of one commit are the same bytes;
 ;      installed files are dated by the installation.
 ;   2. A per-user installation goes to %LOCALAPPDATA%\Programs\Lataris (where Windows puts per-user programs),
@@ -12,7 +12,8 @@
 ;      HashSet order (resources_dirs), which differs from run to run.
 ;   5. The uninstaller also deletes bin\ltr-miner.exe and bin\ltr-miner.exe.part: the installer carries no miner, but the app
 ;      copies the one the person chose into bin\ (docs/DESKTOP.md, "Mining"), and the folder cannot go while it is there.
-; When the Tauri CLI is upgraded, take its bundler's installer.nsi again and repeat the five changes.
+;   6. An install folder outside the user's own folders is refused or made private (SecureInstallDir).
+; When the Tauri CLI is upgraded, take its bundler's installer.nsi again and repeat the six changes.
 
 Target {{installer_target}}
 Unicode {{unicode}}
@@ -418,7 +419,304 @@ Var InstalledSize
 Var InstalledFileCount
 Var InstalledDirCount
 
+; Lataris: an install folder chosen outside the user's own folders (C:\Lataris, D:\Apps\Lataris) would inherit the
+; access of the folder above it, which on a drive's root lets every signed-in user change the programs the app runs.
+; Outside %LOCALAPPDATA% and the user's profile:
+;   - a drive's root, the Windows folder and a Program Files folder are refused;
+;   - an existing folder that holds files is refused, and left exactly as it is, unless it is an earlier Lataris
+;     installation (its uninstall.exe is there and the registry's InstallLocation names this folder);
+;   - a new or empty folder is judged once it exists: it must belong to this user, the Administrators or SYSTEM,
+;     it is protected before anything is written into it, and it must then still be empty;
+;   - an earlier installation in which anything belongs to another account (TrustedInstaller aside), or that holds
+;     a link, is refused and left as it is: uninstall, delete the folder, install again. No owner is ever changed,
+;     so an installation made as administrator (owner Administrators) stays updatable;
+;   - a folder taken is protected: full control for this user, SYSTEM (S-1-5-18) and the Administrators
+;     (S-1-5-32-544) and no entry for anyone else, on the folder and on everything in it; then that is checked, by
+;     SID, and the installation stops if anything else is left.
+; The work and the check are a PowerShell script the installer writes to its own temporary folder; the user's SID
+; comes from whoami.exe; both by their full path. Nothing is copied before this has passed.
+Function SecureInstallDir
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  Push $R5
+  Push $R6
+  ; Inside the user's own folders: as it is. (StrCmp ignores case, as Windows paths do.)
+  StrCpy $R0 "$INSTDIR\"
+  StrCpy $R1 "$LOCALAPPDATA\"
+  StrLen $R2 $R1
+  StrCpy $R3 $R0 $R2
+  StrCmp $R3 $R1 secure_done
+  StrCpy $R1 "$PROFILE\"
+  StrLen $R2 $R1
+  StrCpy $R3 $R0 $R2
+  StrCmp $R3 $R1 secure_done
+  ; The folder without a trailing backslash; never a drive's root, Windows or a Program Files folder.
+  StrCpy $R6 $INSTDIR
+  StrCpy $R3 $R6 1 -1
+  StrCmp $R3 "\" 0 +2
+    StrCpy $R6 $R6 -1
+  StrCpy $R0 "Lataris is not installed directly in $INSTDIR (a drive, the Windows folder or a Program Files folder). Choose a folder of its own, such as the default one."
+  StrLen $R2 $R6
+  IntCmp $R2 3 secure_refused secure_refused
+  StrCmp $R6 $WINDIR secure_refused
+  StrCmp $R6 $PROGRAMFILES secure_refused
+  StrCmp $R6 $PROGRAMFILES32 secure_refused
+  StrCmp $R6 $PROGRAMFILES64 secure_refused
+  ; What is there already: nothing or an empty folder (fresh: judged by the script once it exists), or files.
+  StrCpy $R5 "fresh"
+  IfFileExists "$R6\*.*" 0 secure_take
+  FindFirst $R3 $R4 "$R6\*"
+  secure_next_entry:
+    StrCmp $R4 "" secure_scanned
+    StrCmp $R4 "." secure_skip_entry
+    StrCmp $R4 ".." secure_skip_entry
+    StrCpy $R5 "full"
+    Goto secure_scanned
+  secure_skip_entry:
+    FindNext $R3 $R4
+    Goto secure_next_entry
+  secure_scanned:
+  FindClose $R3
+  StrCmp $R5 "full" 0 secure_take
+  ; Files there: only an earlier installation of Lataris is taken.
+  StrCpy $R0 "The folder $INSTDIR already holds other files. The installer does not change who may open them, so it does not install there. Choose an empty folder or a new one, such as the default one."
+  IfFileExists "$R6\uninstall.exe" 0 secure_refused
+  ReadRegStr $R3 SHCTX "${UNINSTKEY}" "InstallLocation"
+  StrCmp $R3 '"$R6"' secure_earlier
+  StrCmp $R3 '"$R6\"' secure_earlier
+  Goto secure_refused
+  secure_earlier:
+  StrCpy $R5 "earlier"
+  secure_take:
+  ; This user's SID: `whoami /user /fo csv /nh` prints "name","S-1-5-21-…".
+  StrCpy $R0 "The install folder $INSTDIR is outside your user folder, and the installer could not limit who may change it to your account, SYSTEM and the Administrators. Other users of this computer could change the app's programs there. Choose another folder, such as the default one."
+  nsExec::ExecToStack '"$SYSDIR\whoami.exe" /user /fo csv /nh'
+  Pop $R1
+  Pop $R2
+  StrCmp $R1 "0" 0 secure_refused
+  StrCpy $R3 0
+  secure_find_sid:
+    StrCpy $R4 $R2 5 $R3
+    StrCmp $R4 '"S-1-' secure_sid_start
+    StrCmp $R4 "" secure_refused
+    IntOp $R3 $R3 + 1
+    Goto secure_find_sid
+  secure_sid_start:
+    IntOp $R3 $R3 + 1
+    StrCpy $R2 $R2 "" $R3
+    StrCpy $R3 0
+  secure_find_end:
+    StrCpy $R4 $R2 1 $R3
+    StrCmp $R4 '"' secure_sid_end
+    StrCmp $R4 "" secure_refused
+    IntOp $R3 $R3 + 1
+    Goto secure_find_end
+  secure_sid_end:
+    StrCpy $R2 $R2 $R3
+  CreateDirectory "$R6"
+  InitPluginsDir
+  FileOpen $R4 "$PLUGINSDIR\lataris-folder.ps1" w
+  FileWrite $R4 "param([string]$$d, [string]$$sid, [string]$$mode)$\r$\n"
+  FileWrite $R4 "# Written by the Lataris installer (installer.nsi, SecureInstallDir): makes an install folder outside the user's$\r$\n"
+  FileWrite $R4 "# folders private, then checks it. Exit 0: done and checked; 3: the check failed; 4: a folder another account owns;$\r$\n"
+  FileWrite $R4 "# 5: a link; 6: something in an earlier installation another account owns; 7: a new folder that is not empty;$\r$\n"
+  FileWrite $R4 "# 2: an error. Nothing is changed before 4, 5 and 6 are ruled out.$\r$\n"
+  FileWrite $R4 "$$ErrorActionPreference = 'Stop'$\r$\n"
+  FileWrite $R4 "try {$\r$\n"
+  FileWrite $R4 "  $$S = [Security.Principal.SecurityIdentifier]$\r$\n"
+  FileWrite $R4 "  $$me = New-Object Security.Principal.SecurityIdentifier($$sid)$\r$\n"
+  FileWrite $R4 "  $$ok = @($$me.Value, 'S-1-5-18', 'S-1-5-32-544')$\r$\n"
+  FileWrite $R4 "  # Owners accepted inside: these three, and TrustedInstaller, which owns what Windows itself puts in place.$\r$\n"
+  FileWrite $R4 "  $$owners = $$ok + @('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')$\r$\n"
+  FileWrite $R4 "  $$link = [IO.FileAttributes]::ReparsePoint$\r$\n"
+  FileWrite $R4 "  $$root = Get-Item -LiteralPath $$d -Force$\r$\n"
+  FileWrite $R4 "  if ($$root.Attributes -band $$link) { exit 5 }$\r$\n"
+  FileWrite $R4 "  if ($$ok -notcontains $$root.GetAccessControl('Owner').GetOwner($$S).Value) {$\r$\n"
+  FileWrite $R4 "    if ($$mode -eq 'fresh') { exit 4 } else { exit 6 }$\r$\n"
+  FileWrite $R4 "  }$\r$\n"
+  FileWrite $R4 "  if ($$mode -ne 'fresh') {$\r$\n"
+  FileWrite $R4 "    # An earlier installation: nothing in it may be a link or another account's.$\r$\n"
+  FileWrite $R4 "    foreach ($$i in @(Get-ChildItem -LiteralPath $$d -Recurse -Force)) {$\r$\n"
+  FileWrite $R4 "      if ($$i.Attributes -band $$link) { exit 5 }$\r$\n"
+  FileWrite $R4 "      if ($$owners -notcontains $$i.GetAccessControl('Owner').GetOwner($$S).Value) { exit 6 }$\r$\n"
+  FileWrite $R4 "    }$\r$\n"
+  FileWrite $R4 "  }$\r$\n"
+  FileWrite $R4 "  # The folder, before anything is written into it: protected, these three with full control, nothing else.$\r$\n"
+  FileWrite $R4 "  $$a = $$root.GetAccessControl('Access')$\r$\n"
+  FileWrite $R4 "  $$a.SetAccessRuleProtection($$true, $$false)$\r$\n"
+  FileWrite $R4 "  foreach ($$r in @($$a.GetAccessRules($$true, $$false, $$S))) { [void]$$a.RemoveAccessRuleSpecific($$r) }$\r$\n"
+  FileWrite $R4 "  foreach ($$s in $$ok) {$\r$\n"
+  FileWrite $R4 "    $$who = New-Object Security.Principal.SecurityIdentifier($$s)$\r$\n"
+  FileWrite $R4 "    $$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($$who, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))$\r$\n"
+  FileWrite $R4 "  }$\r$\n"
+  FileWrite $R4 "  $$root.SetAccessControl($$a)$\r$\n"
+  FileWrite $R4 "  # A new or empty folder must still be empty: nothing got in before it was protected.$\r$\n"
+  FileWrite $R4 "  if ($$mode -eq 'fresh' -and @(Get-ChildItem -LiteralPath $$d -Force).Count -gt 0) { exit 7 }$\r$\n"
+  FileWrite $R4 "  # What is in an earlier installation: no entry of its own for anyone else.$\r$\n"
+  FileWrite $R4 "  foreach ($$i in @(Get-ChildItem -LiteralPath $$d -Recurse -Force)) {$\r$\n"
+  FileWrite $R4 "    $$b = $$i.GetAccessControl('Access')$\r$\n"
+  FileWrite $R4 "    $$changed = $$false$\r$\n"
+  FileWrite $R4 "    foreach ($$r in @($$b.GetAccessRules($$true, $$false, $$S))) {$\r$\n"
+  FileWrite $R4 "      if ($$ok -notcontains $$r.IdentityReference.Value) { [void]$$b.RemoveAccessRuleSpecific($$r); $$changed = $$true }$\r$\n"
+  FileWrite $R4 "    }$\r$\n"
+  FileWrite $R4 "    if ($$changed) { $$i.SetAccessControl($$b) }$\r$\n"
+  FileWrite $R4 "  }$\r$\n"
+  FileWrite $R4 "  # The check, by SID: the folder protected, and it and everything in it owned by these and open to these only.$\r$\n"
+  FileWrite $R4 "  if (-not (Get-Item -LiteralPath $$d -Force).GetAccessControl('Access').AreAccessRulesProtected) { exit 3 }$\r$\n"
+  FileWrite $R4 "  foreach ($$i in @(Get-Item -LiteralPath $$d -Force) + @(Get-ChildItem -LiteralPath $$d -Recurse -Force)) {$\r$\n"
+  FileWrite $R4 "    $$x = $$i.GetAccessControl('Owner,Access')$\r$\n"
+  FileWrite $R4 "    if ($$owners -notcontains $$x.GetOwner($$S).Value) { exit 3 }$\r$\n"
+  FileWrite $R4 "    foreach ($$r in @($$x.GetAccessRules($$true, $$true, $$S))) {$\r$\n"
+  FileWrite $R4 "      if ($$r.AccessControlType -eq 'Allow' -and $$ok -notcontains $$r.IdentityReference.Value) { exit 3 }$\r$\n"
+  FileWrite $R4 "    }$\r$\n"
+  FileWrite $R4 "  }$\r$\n"
+  FileWrite $R4 "  exit 0$\r$\n"
+  FileWrite $R4 "} catch { exit 2 }$\r$\n"
+  FileClose $R4
+  DetailPrint "The install folder is outside your user folder: only your account ($R2), SYSTEM and the Administrators may change it"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\lataris-folder.ps1" -d "$R6" -sid "$R2" -mode "$R5"'
+  Pop $R1
+  StrCmp $R1 "0" secure_done
+  StrCmp $R1 "4" 0 +2
+    StrCpy $R0 "The folder $INSTDIR belongs to another account of this computer, so the installer does not install there. Choose another folder, such as the default one."
+  StrCmp $R1 "5" 0 +2
+    StrCpy $R0 "The folder $INSTDIR is, or holds, a link to another place, so the installer does not install there. Choose another folder, such as the default one."
+  StrCmp $R1 "6" 0 +2
+    StrCpy $R0 "The folder $INSTDIR holds files that another account of this computer owns, so the installer changes nothing there. Uninstall Lataris, delete the folder, and install again."
+  StrCmp $R1 "7" 0 +2
+    StrCpy $R0 "The folder $INSTDIR already holds other files. The installer does not change who may open them, so it does not install there. Choose an empty folder or a new one, such as the default one."
+  secure_refused:
+    ${If} ${Silent}
+      !insertmacro WriteErrorToConsole "$R0"
+    ${Else}
+      MessageBox MB_ICONSTOP "$R0"
+    ${EndIf}
+    SetErrorLevel 2
+    Pop $R6
+    Pop $R5
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+    Abort
+  secure_done:
+  Pop $R6
+  Pop $R5
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
+Section Install`
+!include "webview2.nsh"
+
+; Size of the installation in KB and the amount of files and directories
+; it contains, only the size is used but `${GetSize}` needs all three
+Var InstalledSize
+Var InstalledFileCount
+Var InstalledDirCount
+
+; Lataris: an install folder chosen outside the user's own folders (C:\Lataris, D:\Apps\Lataris) inherits the
+; access of the folder above it, which on a drive's root lets every signed-in user change the programs the app
+; runs. Such a folder becomes this user's and gets a protected ACL: full control for this user, SYSTEM (S-1-5-18)
+; and the Administrators (S-1-5-32-544), nobody else, named by SID so that Windows in any language reads them the
+; same, with the system's own icacls.exe and whoami.exe. What is already in it (an update) takes the folder's
+; access again. The default folder, under %LOCALAPPDATA%, keeps what it inherits from the user's profile. If any
+; step fails, the installation stops with a message before a file is copied.
+Function SecureInstallDir
+  Push $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  ; Inside the user's own folders: as it is. (StrCmp ignores case, as Windows paths do.)
+  StrCpy $R0 "$INSTDIR\"
+  StrCpy $R1 "$LOCALAPPDATA\"
+  StrLen $R2 $R1
+  StrCpy $R3 $R0 $R2
+  StrCmp $R3 $R1 secure_done
+  StrCpy $R1 "$PROFILE\"
+  StrLen $R2 $R1
+  StrCpy $R3 $R0 $R2
+  StrCmp $R3 $R1 secure_done
+  ; This user's SID: `whoami /user /fo csv /nh` prints "name","S-1-5-21-…".
+  nsExec::ExecToStack '"$SYSDIR\whoami.exe" /user /fo csv /nh'
+  Pop $R1
+  Pop $R2
+  StrCmp $R1 "0" 0 secure_failed
+  StrCpy $R3 0
+  secure_find_sid:
+    StrCpy $R4 $R2 5 $R3
+    StrCmp $R4 '"S-1-' secure_sid_start
+    StrCmp $R4 "" secure_failed
+    IntOp $R3 $R3 + 1
+    Goto secure_find_sid
+  secure_sid_start:
+    IntOp $R3 $R3 + 1
+    StrCpy $R2 $R2 "" $R3
+    StrCpy $R3 0
+  secure_find_end:
+    StrCpy $R4 $R2 1 $R3
+    StrCmp $R4 '"' secure_sid_end
+    StrCmp $R4 "" secure_failed
+    IntOp $R3 $R3 + 1
+    Goto secure_find_end
+  secure_sid_end:
+    StrCpy $R2 $R2 $R3
+  DetailPrint "The install folder is outside your user folder: only your account ($R2), SYSTEM and the Administrators may change it"
+  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /setowner *$R2 /Q'
+  Pop $R1
+  StrCmp $R1 "0" 0 secure_failed
+  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /inheritance:r /grant:r *$R2:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /Q'
+  Pop $R1
+  StrCmp $R1 "0" 0 secure_failed
+  ; An update: what is in the folder already gets the folder's access, and none of its own.
+  FindFirst $R3 $R4 "$INSTDIR\*"
+  secure_next_entry:
+    StrCmp $R4 "" secure_empty
+    StrCmp $R4 "." secure_skip_entry
+    StrCmp $R4 ".." secure_skip_entry
+    FindClose $R3
+    nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR\*" /reset /T /C /Q'
+    Pop $R1
+    StrCmp $R1 "0" secure_done secure_failed
+  secure_skip_entry:
+    FindNext $R3 $R4
+    Goto secure_next_entry
+  secure_empty:
+    FindClose $R3
+    Goto secure_done
+  secure_failed:
+    StrCpy $R0 "The install folder $INSTDIR is outside your user folder, and the installer could not limit who may change it to your account, SYSTEM and the Administrators. Other users of this computer could change the app's programs there. Choose another folder, such as the default one, or one that only your account can change."
+    ${If} ${Silent}
+      !insertmacro WriteErrorToConsole "$R0"
+    ${Else}
+      MessageBox MB_ICONSTOP "$R0"
+    ${EndIf}
+    SetErrorLevel 2
+    Pop $R4
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+    Abort
+  secure_done:
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
 Section Install
+  ; Lataris: an install folder outside the user's own folders is refused or made private before it is used.
+  Call SecureInstallDir
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL

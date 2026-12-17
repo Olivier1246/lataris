@@ -66,7 +66,7 @@ Do not edit by hand: run `python3 -I scripts/trace.py --write`.
 | BLK-13 | 1 | rules_check.py |  |
 | SUBSIDY-1 | 2 | consensus_ref.py, rules_check.py |  |
 | CHAIN-1 | 3 | rules_check.py |  |
-| DIFF-1 | 5 | consensus_ref.py, rules_check.py |  |
+| DIFF-1 | 6 | consensus_ref.py, rules_check.py |  |
 | GEN-1 | 3 | consensus_ref.py, rules_check.py |  |
 | P2P-1 | 2 | n/a (not consensus) |  |
 | P2P-2 | 3 | n/a (not consensus) |  |
@@ -108,7 +108,7 @@ Do not edit by hand: run `python3 -I scripts/trace.py --write`.
 | POL-7 | 1 | n/a (not consensus) |  |
 | POL-8 | 2 | n/a (not consensus) |  |
 | POL-9 | 2 | n/a (not consensus) |  |
-| POL-10 | 5 | n/a (not consensus) |  |
+| POL-10 | 6 | n/a (not consensus) |  |
 | POL-11 | 2 | n/a (not consensus) |  |
 | POL-12 | 3 | n/a (not consensus) |  |
 | POL-13 | 2 | n/a (not consensus) |  |

@@ -398,8 +398,7 @@ impl VaultCore {
 
     fn install_unlocked(&mut self, w: Wallet) {
         self.host.install(Some(w));
-        self.host
-            .note_unlock(ltr_wallet_api::UnlockOrigin::Cli, None);
+        self.host.note_unlock(None);
     }
 
     /// Open the stored vault `image`, sealed: nothing in its rows is read before
@@ -415,8 +414,7 @@ impl VaultCore {
     /// the keys again (from `view`). The worker counts wrong tries before calling this.
     pub fn unlock(&mut self, password: &str) -> Result<()> {
         self.wallet(|w| w.unlock(password, None))??;
-        self.host
-            .note_unlock(ltr_wallet_api::UnlockOrigin::Cli, None);
+        self.host.note_unlock(None);
         Ok(())
     }
 

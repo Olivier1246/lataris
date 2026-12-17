@@ -46,9 +46,9 @@ export const zhCN: Readonly<Record<string, string>> = {
   "route.wallets.h1": "钱包",
   "route.wallets.title": "钱包",
   "route.wallets.label": "钱包",
-  "route.wallets.description": "桌面应用、网页钱包、兑换、付款请求、币控制、恢复助记词、离线签名和多重签名。",
+  "route.wallets.description": "桌面应用、网页钱包、测试网上的兑换、付款请求、币控制、恢复助记词、离线签名和多重签名。",
   "route.wallets.seo.title": "Lataris 钱包：桌面、网页和 Android",
-  "route.wallets.seo.description": "Lataris 钱包：桌面应用、网页钱包和 Android 应用，支持兑换、付款请求、币控制、恢复助记词、离线签名和多重签名。",
+  "route.wallets.seo.description": "Lataris 钱包：桌面应用、网页钱包和 Android 应用，支持测试网上的兑换、付款请求、币控制、恢复助记词、离线签名和多重签名。",
   "route.run-a-node.h1": "运行节点",
   "route.run-a-node.title": "运行节点",
   "route.run-a-node.label": "运行节点",
@@ -151,7 +151,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "下载 AppImage",
   "dd.all": "[全部下载及校验方法](/download)",
   "dd.check.title": "校验下载文件",
-  "dd.check.text": "每个发布版本都在 SHA256SUMS 中列出每个文件的 SHA-256，并由维护者签名。[下载页面](/download#check)给出了各系统的命令。数值一致，就说明你得到的是维护者构建的文件。",
+  "dd.check.text": "每个发布版本都在 SHA256SUMS 中列出其文件的 SHA-256，并由维护者签名。[下载页面](/download#check)给出了各系统的命令。数值一致，就说明你得到的是维护者构建的文件。",
   "dd.check.more": "如何验证发布版本的签名",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "基于格数学的签名，旨在抵御量子计算机。",
@@ -624,6 +624,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "download.lede": "桌面应用在你的电脑上运行 Lataris 节点和钱包。它会自行加入主网；当你在设置中选择测试网时，它会加入测试网。你的密钥始终不会离开这台机器。",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "版本 {version}。[发布说明]({url})",
+  "download.corrected": "你所用版本有修正构建时，桌面应用会通知你。",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**在手机上，请使用浏览器中的钱包。** 此页面上的应用适用于 Windows、macOS 和 Linux 电脑。",
@@ -651,13 +652,14 @@ export const zhCN: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "校验你的下载文件",
-  "download.check.p1": "每个发布版本都在 [{file}]({url}) 中列出每个文件的 SHA-256，并由维护者签名。把它下载到存放你的文件的文件夹中，计算该文件的哈希，并与 {file} 中对应该文件的那一行比较。如果一致，你得到的就是维护者构建的文件。",
+  "download.check.p1": "每个发布版本都在 [{file}]({url}) 中列出其文件的 SHA-256，并由维护者签名。把它下载到存放你的文件的文件夹中，计算该文件的哈希，并与 {file} 中对应该文件的那一行比较。如果一致，你得到的就是维护者构建的文件。",
   "download.check.p2": "适用于你电脑的命令就在这段文字旁边。它会输出一长串字母和数字；对比前八位和后八位，用肉眼就足够了。",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows，在 PowerShell 中",
   "download.check.mac": "macOS，在“终端”中",
   "download.check.linux": "Linux",
   "download.check.android": "Android，在电脑上或终端应用中",
+  "download.check.mac.note": "macOS 文件列在 [{file}]({url}) 中，维护者以同样的方式签名。对于 .dmg 文件，请用它代替 SHA256SUMS。",
   "download.check.android.note": "Android 文件列在 [{file}]({url}) 中，维护者也以相同方式对其签名。对于 .apk 文件，请使用它代替 SHA256SUMS。",
   "download.check.caption": "版本 {version} 的文件",
   "download.check.col.file": "文件",
@@ -712,7 +714,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "wallets.web.li5": "浏览器最多只能解锁钱包五分钟，并且在恢复助记词创建之后再也看不到它们。",
   "wallets.web.li6": "每次更改都需要会话 cookie、CSRF 令牌和同源请求。来自其他源的页面、DNS 重绑定和嵌入框架都会被拒绝。",
   "wallets.swaps.title": "兑换",
-  "wallets.swaps.p1": "在桌面应用（主网和测试网上）以及 Android 应用中，将 LTR 兑换为 Bitcoin、Ether 或 USDC，或反向兑换。两种币都锁定到同一个哈希上，没人持有两边的币。取走一种币会揭示一个秘密，使另一方能够取走另一种币；如果发生任何中断，双方都会在超时后取回各自的币。",
+  "wallets.swaps.p1": "主网上的兑换已关闭：在主网上，LTR 来自挖矿。在测试网上，你可以在桌面应用和 Android 应用中将 LTR 兑换为 Bitcoin、Ether 或 USDC，或反向兑换。更早开始的兑换仍可完成或退款。两种币都锁定到同一个哈希上，没人持有两边的币。取走一种币会揭示一个秘密，使另一方能够取走另一种币；如果发生任何中断，双方都会在超时后取回各自的币。",
   "wallets.swaps.li1": "应用会向 maker 索取一份有效期为 {seconds} 秒的报价，并由你接受。",
   "wallets.swaps.li2": "“兑换”选项卡会列出交易对。某个交易对未在你的网络上开放时，会显示为未开放。",
   "wallets.swaps.li3": "你的兑换密钥来自你的 24 个恢复助记词。如果设备被清除，应用会根据这些助记词和区块链重建你的兑换。",
@@ -1039,7 +1041,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "faq.get.q": "如何获取？",
   "faq.get.a": "下载适用于 Windows、macOS 或 Linux 的[桌面应用](/download)：它会在你的电脑上运行节点和钱包，默认加入主网。你也可以在[浏览器中打开钱包](url:wallet)。该项目不出售 LTR：每个币都通过挖矿产生。",
   "faq.ltr.q": "在哪里可以获取 LTR？",
-  "faq.ltr.a": "通过挖矿或兑换获取。你可以在自己的电脑处理器上[挖矿](/mining)，单独挖矿或通过矿池挖矿。也可以在桌面应用中将 Bitcoin、Ether 或 USDC 兑换为 LTR：见[兑换](/wallets#swaps)。该项目不出售 LTR，也没有预挖、代币销售或分配：每个币都通过挖矿产生。",
+  "faq.ltr.a": "通过挖矿获取。你可以在自己的电脑处理器上[挖矿](/mining)，单独挖矿或通过矿池挖矿。用 Bitcoin、Ether 或 USDC 兑换 LTR 在主网上已关闭，只在测试网上进行，那里的币没有价值：见[兑换](/wallets#swaps)。该项目不出售 LTR，也没有预挖、代币销售或分配：每个币都通过挖矿产生。",
   "faq.live.q": "主网是何时启动的？",
   "faq.live.a": "主网已于 {date} 启动。其创世区块已固定在代码中并包含该时间。最初的 {blocks} 个区块不支付补贴，因此启动时无需争抢难度奖励。见[挖矿](/mining#launch)。",
   "faq.live.provisional": "主网从其创世区块开始，该区块在启动时发布，节点只接受其时间前两小时起的主网区块。最初的 {blocks} 个区块不支付补贴，因此启动时无需争抢难度奖励。见[挖矿](/mining#launch)。",
@@ -1066,7 +1068,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "[wallet.lataris.com](url:wallet)和[testnet-wallet.lataris.com](url:testnetwallet)背后的**钱包服务**会看到网页钱包查询的地址，以便返回这些地址的币和历史记录。它不会保留这些请求的日志。",
   "faq.keeps.language": "**语言提示**会在本地文件中查询访客地址所属的国家，并且不保留任何信息。[DB-IP提供的IP地理定位](https://db-ip.com)（CC BY 4.0）。",
   "faq.updates.q": "桌面应用会检查更新吗？",
-  "faq.updates.a": "每天一次，应用会向lataris.com请求一个小型签名文件，其中列有最新版本。请求不带cookie，使用通用User-Agent，也不包含你的任何信息：没有地址、密钥或标识符。有新版本时，应用会显示通知并链接到[下载页面](/download)；它绝不会自行安装任何内容。你可以在应用的设置中关闭更新检查。",
+  "faq.updates.a": "每天一次，应用会向lataris.com请求一个小型签名文件，其中列有最新版本。请求不带cookie，使用通用User-Agent，也不包含你的任何信息：没有地址、密钥或标识符。有新版本或你所用版本的修正构建时，应用会显示通知并链接到[下载页面](/download)；它绝不会自行安装任何内容。你可以在应用的设置中关闭更新检查。",
   "faq.report.q": "如何报告安全问题？",
   "faq.report.a": "请通过[GitHub的私密漏洞报告](url:report)私下报告，绝不要在公开的问题单中报告。请参阅[安全](/security#report)，了解需要提供哪些信息。",
   "faq.code.q": "代码在哪里？",

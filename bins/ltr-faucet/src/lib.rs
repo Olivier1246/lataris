@@ -126,10 +126,13 @@ impl Faucet {
         })
     }
 
-    /// Set the stamp difficulty from the units claimed in the hour that ends at `now`
-    /// ([`stamp::bits_for_load`]). Blocking: it reads the store.
+    /// Set the stamp difficulty from the load of the hour that ends at `now`: the units claimed
+    /// in it, or the stamps checked in it (paid or refused) counted as a claim each, whichever
+    /// is more ([`stamp::bits_for_load`]). Blocking: it reads the store.
     pub fn update_difficulty(&self, now: u64) -> Result<u8, StoreError> {
-        let used = self.store.claimed_last_hour(now)?;
+        let claimed = self.store.claimed_last_hour(now)?;
+        let checked = self.stamps.checked_last_hour(now);
+        let used = claimed.max(checked.saturating_mul(self.limits.amount));
         let before = self.stamps.bits();
         let bits = self.stamps.set_load(used, self.limits.hourly_budget);
         *self
@@ -140,7 +143,8 @@ impl Faucet {
             tracing::info!(
                 bits,
                 before,
-                claimed_last_hour = used,
+                claimed_last_hour = claimed,
+                stamps_checked_last_hour = checked,
                 hourly_budget = self.limits.hourly_budget,
                 "proof-of-work difficulty changed"
             );

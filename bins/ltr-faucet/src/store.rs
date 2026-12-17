@@ -414,12 +414,10 @@ pub struct Store {
     db: Database,
 }
 
-type Limit<'t> = redb::Table<'t, &'static [u8], &'static [u8]>;
-
 /// The times in `key`'s list still inside `window` at `now`, and whether one more fits under
 /// `max`; when it does not, also the seconds until the oldest leaves the window.
-fn check_limit(
-    table: &Limit<'_>,
+fn check_limit<T: ReadableTable<&'static [u8], &'static [u8]>>(
+    table: &T,
     key: &[u8],
     max: u32,
     window: u64,
@@ -435,6 +433,68 @@ fn check_limit(
             .max(1)
     });
     Ok((list, retry))
+}
+
+/// The limit lists a claim extends: each key with its times still inside its window.
+struct Lists {
+    address: (Vec<u8>, Vec<u64>),
+    network: (Vec<u8>, Vec<u64>),
+    wide: Option<(Vec<u8>, Vec<u64>)>,
+    shares: Vec<(Vec<u8>, Vec<u64>)>,
+}
+
+/// Check a claim for `address` from `ip` against `limits` at `now`: the lists it would extend,
+/// or the limit that refuses it.
+fn limits_for<L, C>(
+    lim: &L,
+    claims: &C,
+    address: &str,
+    ip: IpAddr,
+    limits: &Limits,
+    now: u64,
+) -> Result<std::result::Result<Lists, Refusal>>
+where
+    L: ReadableTable<&'static [u8], &'static [u8]>,
+    C: ReadableTable<u64, &'static [u8]>,
+{
+    let akey = address_key(address);
+    let (a_list, a_full) = check_limit(lim, &akey, limits.per_address, limits.window, now)?;
+    if let Some(retry_after) = a_full {
+        return Ok(Err(Refusal::Address { retry_after }));
+    }
+    let nkey = network_limit_key(ip);
+    let (n_list, n_full) = check_limit(lim, &nkey, limits.per_ip, limits.window, now)?;
+    if let Some(retry_after) = n_full {
+        return Ok(Err(Refusal::Network { retry_after }));
+    }
+    let wide = match wide_network_key(ip).map(wide_network_limit_key) {
+        Some(wkey) => {
+            let (list, full) = check_limit(lim, &wkey, limits.per_ip48, limits.window, now)?;
+            if let Some(retry_after) = full {
+                return Ok(Err(Refusal::Network { retry_after }));
+            }
+            Some((wkey, list))
+        }
+        None => None,
+    };
+    if let Some(retry_after) = budget_wait(claims, limits, now)? {
+        return Ok(Err(Refusal::Budget { retry_after }));
+    }
+    // Within the budget, a wider network's share of it.
+    let mut shares = Vec::new();
+    for (skey, max) in limits.share_keys(ip) {
+        let (list, full) = check_limit(lim, &skey, max, BUDGET_WINDOW, now)?;
+        if let Some(retry_after) = full {
+            return Ok(Err(Refusal::Share { retry_after }));
+        }
+        shares.push((skey, list));
+    }
+    Ok(Ok(Lists {
+        address: (akey, a_list),
+        network: (nkey, n_list),
+        wide,
+        shares,
+    }))
 }
 
 impl Store {
@@ -462,8 +522,23 @@ impl Store {
         Ok(Self { db })
     }
 
+    /// The limit that would refuse a claim for `address` from `ip` at `now`, if one would;
+    /// read only. [`Store::claim`] checks again when it records.
+    pub fn check(
+        &self,
+        address: &str,
+        ip: IpAddr,
+        limits: &Limits,
+        now: u64,
+    ) -> Result<Option<Refusal>> {
+        let tx = self.db.begin_read()?;
+        let lim = tx.open_table(LIMITS)?;
+        let claims = tx.open_table(CLAIMS)?;
+        Ok(limits_for(&lim, &claims, address, ip, limits, now)?.err())
+    }
+
     /// Check `address` and `ip` against `limits` at `now` and, if they allow it, record a claim
-    /// of `limits.amount` and queue it.
+    /// of `limits.amount` and queue it, in one write transaction.
     pub fn claim(
         &self,
         address: &str,
@@ -477,41 +552,10 @@ impl Store {
             let mut claims = tx.open_table(CLAIMS)?;
             let mut queue = tx.open_table(QUEUE)?;
             let mut lim = tx.open_table(LIMITS)?;
-
-            let akey = address_key(address);
-            let (mut a_list, a_full) =
-                check_limit(&lim, &akey, limits.per_address, limits.window, now)?;
-            if let Some(retry_after) = a_full {
-                return Ok(Err(Refusal::Address { retry_after }));
-            }
-            let nkey = network_limit_key(ip);
-            let (mut n_list, n_full) = check_limit(&lim, &nkey, limits.per_ip, limits.window, now)?;
-            if let Some(retry_after) = n_full {
-                return Ok(Err(Refusal::Network { retry_after }));
-            }
-            let wide = match wide_network_key(ip).map(wide_network_limit_key) {
-                Some(wkey) => {
-                    let (list, full) =
-                        check_limit(&lim, &wkey, limits.per_ip48, limits.window, now)?;
-                    if let Some(retry_after) = full {
-                        return Ok(Err(Refusal::Network { retry_after }));
-                    }
-                    Some((wkey, list))
-                }
-                None => None,
+            let lists = match limits_for(&lim, &claims, address, ip, limits, now)? {
+                Ok(lists) => lists,
+                Err(refusal) => return Ok(Err(refusal)),
             };
-            if let Some(retry_after) = budget_wait(&claims, limits, now)? {
-                return Ok(Err(Refusal::Budget { retry_after }));
-            }
-            // Within the budget, a wider network's share of it.
-            let mut shares = Vec::new();
-            for (skey, max) in limits.share_keys(ip) {
-                let (list, full) = check_limit(&lim, &skey, max, BUDGET_WINDOW, now)?;
-                if let Some(retry_after) = full {
-                    return Ok(Err(Refusal::Share { retry_after }));
-                }
-                shares.push((skey, list));
-            }
 
             let id = meta
                 .get(NEXT_ID)?
@@ -528,17 +572,15 @@ impl Store {
             };
             claims.insert(id, claim.to_bytes().as_slice())?;
             queue.insert(id, ())?;
-            a_list.push(now);
-            n_list.push(now);
-            lim.insert(akey.as_slice(), times_bytes(&a_list).as_slice())?;
-            lim.insert(nkey.as_slice(), times_bytes(&n_list).as_slice())?;
-            if let Some((wkey, mut w_list)) = wide {
-                w_list.push(now);
-                lim.insert(wkey.as_slice(), times_bytes(&w_list).as_slice())?;
-            }
-            for (skey, mut s_list) in shares {
-                s_list.push(now);
-                lim.insert(skey.as_slice(), times_bytes(&s_list).as_slice())?;
+            let Lists {
+                address,
+                network,
+                wide,
+                shares,
+            } = lists;
+            for (key, mut list) in [address, network].into_iter().chain(wide).chain(shares) {
+                list.push(now);
+                lim.insert(key.as_slice(), times_bytes(&list).as_slice())?;
             }
             claim
         };

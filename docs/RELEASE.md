@@ -71,6 +71,7 @@ The build stops if `dist/` does not end up holding exactly these files. Added fr
 |---|---|
 | `Lataris_DVERSION_aarch64.dmg`, `Lataris_DVERSION_aarch64.app.zip` | The desktop app for Apple silicon Macs, as a disk image and as the zipped app, with the CPU miner; its `Info.plist` declares `lataris:` links |
 | `Lataris_DVERSION_x64.dmg`, `Lataris_DVERSION_x64.app.zip` | The same for Intel Macs |
+| `RELEASE.txt` | What this set of files is: `version`, `commit`, `date` (the commit's, UTC) and `patch`, a number that goes up each time the files are assembled again (below, "Assembling") |
 | `SHA256SUMS.macos` | SHA-256 of the four macOS files |
 | `SHA256SUMS.macos.<name>.sig` | One SSH signature of `SHA256SUMS.macos` per maintainer, namespace `lataris-release` |
 
@@ -252,10 +253,11 @@ apps/mobile/scripts/sign-release.sh --unsigned unsigned --out dist \
 **Replacing a release's Android files.** The Android apps can be corrected without a new version: start the
 workflow by hand on `main` (`gh workflow run release-android.yml --ref main`). Only the build job accepts that,
 and only when started by hand; it builds the version `main` declares and uploads `lataris-android-unsigned`.
-Sign it on the release machine as above, sign the new `SHA256SUMS.android` with both release keys, replace the
-APKs, `SHA256SUMS.android` and its signatures in the published release, and say in the release notes which
+Sign it on the release machine as above, sign the new `SHA256SUMS.android` with both release keys, assemble and sign
+`SHA256SUMS` again (below, "Assembling", step 4), replace the APKs, `SHA256SUMS.android`, `SHA256SUMS`, `RELEASE.txt`
+and their signatures in the published release, and say in the release notes which
 commit the APKs were built from. The app keeps its version and version code, so it installs over the copy it
-replaces. Nothing else of a published release is ever replaced.
+replaces. Nothing else of a published release is ever replaced (besides `SHA256SUMS`, `RELEASE.txt` and their signatures, assembled again).
 
 **Replacing a release's desktop installers.** The same can be done for the desktop app. The release
 Environment takes `v*` tags only, so the rebuild uses a helper tag on the corrected commit of `main` (for
@@ -302,9 +304,17 @@ first release that has the APKs.
 
 ## The update notice: latest.json
 The desktop app checks once a day whether a newer release exists: it reads `latest.json` from the website
-and shows a notice when the version there is newer than its own. It installs nothing and can be switched
-off. `latest.json` holds the release's version (the workspace's, `Cargo.toml`) and the commit's date (UTC),
-and nothing else, so a stolen key can neither send text nor a link to the app:
+and shows a notice when the version there is newer than its own, or when it is the same version with a later
+date than the app's own build: "a corrected build of your version", for fixes published in place without a new
+version number. It installs nothing and can be switched off. `latest.json` holds the release's version (the
+workspace's, `Cargo.toml`) and the commit's date (UTC), and nothing else, so a stolen key can neither send text
+nor a link to the app. Both dates compared are the release commit's time: `release.sh` writes the commit's UTC
+day as `date`, and the app embeds the same commit time (`SOURCE_DATE_EPOCH`, as its build sets it), so the app
+built from a commit never announces itself, although `latest.json` is written after it is built, while every
+build of an earlier day does. Two corrected builds committed on one UTC day cannot be told apart, and a
+development build (no `SOURCE_DATE_EPOCH`) announces no corrected build. An older `latest.json` served again
+after a later one (an earlier date and a version that is not higher) is refused. Apps installed before this
+rule announce only a higher version: they learn of a corrected build only from the release notes:
 ```json
 {
   "date": "2026-11-23",
@@ -372,7 +382,7 @@ host's compiler), `scripts/repro_containers.sh` (two distributions with one pinn
 scripts/release.sh --verify <dir>                  # [--signers FILE] [--min-signers N]
 ```
 `--verify` passes only if every file named in `SHA256SUMS` (and in `SHA256SUMS.macos` and `SHA256SUMS.android`, when
-they are there) is in `<dir>` with that hash, `<dir>` holds no other file (besides the sums files and the `.sig` files: an
+they are there, which `SHA256SUMS` itself must name, with `RELEASE.txt`: above, "Assembling") is in `<dir>` with that hash, `<dir>` holds no other file (besides the sums files and the `.sig` files: an
 unnamed file is covered by no signature), **and** the `SHA256SUMS.<name>.sig` files hold valid signatures
 (`ssh-keygen -Y verify`, namespace `lataris-release`) from **at least two distinct keys** listed in
 `contrib/release-signers`, as do the `SHA256SUMS.macos.<name>.sig` files for `SHA256SUMS.macos` and the `SHA256SUMS.android.<name>.sig` files
@@ -468,6 +478,57 @@ the first two fields of the `.pub` file. `release.sh --sign` refuses a key file 
 (`ssh-keygen -p -f <key>` sets one). Keep a copy of the private key and its passphrase on paper or on a
 second offline medium: a lost key cannot be recovered, only replaced (`contrib/release-signers-next`, above).
 
+## Assembling
+The macOS and Android files, with `SHA256SUMS.macos` and `SHA256SUMS.android`, come from GitHub's runners after the
+Linux and Windows build, and each list is signed on its own. So that an older list, validly signed, cannot be put
+beside a newer `SHA256SUMS` (finding R-1), `SHA256SUMS` names both lists with their hashes, and `RELEASE.txt`, also
+named in it, says which set this is:
+```
+version: 0.1.1
+commit: <the commit, 40 hex digits>
+date: <the commit's time, UTC, 2026-12-17T09:15:00Z>
+patch: 3
+desktop: <the commit every desktop installer here is built from>
+desktop-date: <its UTC day, 2026-12-17: latest.json's date>
+```
+`latest.json`'s date must be `desktop-date`: every installed app of the version announces a later date as a
+corrected build for its own platform, so a date for which not every platform (Linux, Windows, macOS) has an
+installer would be announced for ever. `--assemble` refuses such a `latest.json`, and `--verify` fails on one.
+`release.sh --verify` fails when a list is there that `SHA256SUMS` does not name or names with another hash, when
+`SHA256SUMS` names a list that is not there, and when there is no `RELEASE.txt`; it prints `RELEASE.txt`. A release
+assembled before this rule (0.1.1 as first published: its lists are unnamed and it has no `RELEASE.txt`) passes only
+with `--verify DIR --legacy`, which says so in a warning. Step by step:
+
+1. **A new release.** `release.sh --in-image` writes `RELEASE.txt` (patch 1, `desktop` the release's commit) and
+   names it in `SHA256SUMS`. The macOS installers come from `release-desktop.yml` on the same tagged commit, built
+   with the same `SOURCE_DATE_EPOCH` (the commit's time), so all three platforms know the same day.
+2. **The lists come in.** Put the macOS files and `SHA256SUMS.macos`, and the APKs and `SHA256SUMS.android`
+   (signed on the release machine, above), into the release directory. Then
+   `scripts/release.sh --assemble dist COMMIT` (the release's commit): it names both lists in `SHA256SUMS`, writes
+   `RELEASE.txt` with the next patch number, and removes the signatures of the old `SHA256SUMS`.
+3. **Sign** (below): `SHA256SUMS` again, and the lists, `SHA256SUMS.wallet`, `SHA256SUMS.wallet-testnet` and
+   `latest.json` as before. Then `release.sh --verify dist`.
+4. **Replacing some files of a published release** (the Android apps, the desktop installers; above). Download the
+   published release into a directory, `RELEASE.txt`, `latest.json` and their signatures included. Replace the
+   files, their lines in `SHA256SUMS` (for installers) or their list (`SHA256SUMS.macos`, `SHA256SUMS.android`) and
+   that list's signatures. Run `scripts/release.sh --assemble DIR COMMIT`, with the commit the new files were built
+   from: the patch number is the published one plus one. Sign `SHA256SUMS` again with both keys, run `--verify`, and
+   replace `SHA256SUMS`, `RELEASE.txt` and their signatures in the published release together with the files.
+   Whether `latest.json` is replaced:
+   - **The Android apps only**, or **the Linux installers only**, or any part of the desktop installers: `latest.json`
+     stays as published (and on the website). The apps already installed hear of nothing; say it in the release
+     notes. A new date here would tell Windows and macOS users of a build that does not exist.
+   - **Every desktop installer** (`.deb`, AppImage, Windows, macOS) rebuilt from one commit C: run
+     `--assemble DIR --desktop C C` with a `latest.json` made for C (`release_latest_json`, the date C's UTC day),
+     sign `latest.json` again with both keys (namespace `lataris-update`), and put it and its signatures on the
+     website with the files: the apps of earlier days announce "a corrected build of your version".
+5. **Replacing the whole set** from a later build of the same version: the build's own `RELEASE.txt` says patch 1,
+   so run `scripts/release.sh --assemble dist --previous <the published RELEASE.txt> --desktop COMMIT COMMIT` before
+   signing: the patch number counts on from the published one. Its `latest.json` (that commit's day) replaces the
+   published one, as in the second case above, once the macOS installers of that commit are in the directory.
+
+Run `--assemble` once per publication: each run adds one to the patch number of the `RELEASE.txt` it reads.
+
 ## Signing
 The keys never meet the build machine. After `release.sh --in-image` (and the macOS and Android artifacts added), copy
 the sums files and `latest.json` to the signing machine, on a USB stick for an offline one: `SHA256SUMS`,
@@ -484,7 +545,8 @@ done
 ssh-keygen -Y sign -f "$key" -n lataris-update latest.json && mv latest.json.sig "latest.json.$name.sig"
 ```
 `release.sh --sign` signs `SHA256SUMS`, the two wallet sums and `latest.json` of the build it has just made, but
-never `SHA256SUMS.macos` or `SHA256SUMS.android`, which are added after the build: those are signed as above.
+never `SHA256SUMS.macos` or `SHA256SUMS.android`, which are added after the build: those are signed as above,
+after `--assemble` has named them in `SHA256SUMS`, which is then signed again (above, "Assembling").
 Before signing `SHA256SUMS.android`, check that its two lines are the two APKs of the run you approved
 (`sha256sum -c SHA256SUMS.android` beside the artifact's files, and the certificate digest in the run's summary
 against the one in docs/ANDROID.md). Copy the `.sig` files back into the release directory; once two maintainers have,

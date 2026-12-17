@@ -1,7 +1,7 @@
 //! Errors.
 
 /// What can go wrong in the explorer.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum ExplorerError {
     /// The index database failed.
     #[error("index database: {0}")]
@@ -22,6 +22,10 @@ pub enum ExplorerError {
     /// Too many requests from one address.
     #[error("too many requests: slow down")]
     TooMany,
+    /// The explorer is reading as much from its node as it allows at once
+    /// ([`crate::Explorer::with_node_reads`]): try again shortly.
+    #[error("{0}")]
+    Busy(String),
     /// A malformed request.
     #[error("{0}")]
     BadRequest(String),

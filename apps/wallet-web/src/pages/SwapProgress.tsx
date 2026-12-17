@@ -6,6 +6,7 @@ import { usePageTitle } from "../layout";
 import { QrCode } from "../qr";
 import { errorText } from "./common";
 import { BrowserOnly, CoinAmount, Num, Rate, SwapsUnavailable, UnlockLink } from "./Swap";
+import { SweepDeposit } from "./SwapSweep";
 import {
   type Asset,
   assetName,
@@ -18,6 +19,7 @@ import {
   type Deposit,
   durationParts,
   durationText,
+  hasDepositLeft,
   headline,
   isBrowserBuild,
   isEvm,
@@ -143,7 +145,7 @@ function SwapRun({ s, readAt }: { s: SwapStatus; readAt: number }) {
           ))}
           {s.state === "abandoned" && (
             <div className="notice" role="note">
-              <p>{t("swap.this_swap_stopped_before_your_coins_were_locked")}</p>
+              <p>{hasDepositLeft(s) ? t("swap.this_swap_stopped_with_coins_at_the_deposit") : t("swap.this_swap_stopped_before_your_coins_were_locked")}</p>
             </div>
           )}
         </div>
@@ -220,6 +222,7 @@ function SwapRun({ s, readAt }: { s: SwapStatus; readAt: number }) {
           </dl>
           {!finished && <p className="hint">{t("swap.you_can_close_this_page")}</p>}
           <SwapActions s={s} />
+          <SweepDeposit s={s} />
         </aside>
       </div>
     </div>

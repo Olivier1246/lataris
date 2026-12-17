@@ -56,10 +56,21 @@ const NETS: SwapNetworks = SwapNetworks {
 const SATS: u64 = 100_000;
 const LTR: u64 = 1_000_000;
 
-/// A source whose broadcasts fail while `down` is set (an app that crashed after persisting).
+/// A source whose broadcasts fail while `down` is set (an app that crashed after persisting), and
+/// whose reads of scripts fail while `blind` is set (a server that does not answer).
 struct Flaky {
     inner: SimSource,
     down: Arc<AtomicBool>,
+    blind: Arc<AtomicBool>,
+}
+
+impl Flaky {
+    fn read<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+        if self.blind.load(Ordering::SeqCst) {
+            return Err(SwapError::Http("no answer".into()));
+        }
+        f()
+    }
 }
 
 impl BitcoinSource for Flaky {
@@ -85,10 +96,10 @@ impl BitcoinSource for Flaky {
         self.inner.merkle_proof(t)
     }
     fn script_utxos(&self, s: &[u8]) -> Result<Vec<crate::btc::source::ScriptUtxo>> {
-        self.inner.script_utxos(s)
+        self.read(|| self.inner.script_utxos(s))
     }
     fn script_history(&self, s: &[u8]) -> Result<Vec<[u8; 32]>> {
-        self.inner.script_history(s)
+        self.read(|| self.inner.script_history(s))
     }
     fn outspend(&self, o: &crate::btc::tx::OutPoint) -> Result<Option<[u8; 32]>> {
         self.inner.outspend(o)
@@ -200,6 +211,9 @@ struct World {
     down: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     taker_keys_seed: [u8; 64],
+    nets: SwapNetworks,
+    /// The maker's Bitcoin sources do not answer while set.
+    maker_blind: Arc<AtomicBool>,
 }
 
 fn engine(
@@ -211,25 +225,74 @@ fn engine(
     wallet: &str,
     clock: &Arc<ManualClock>,
 ) -> Engine {
+    engine_on(NETS, seed, store, btc, down, ltr, wallet, clock)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn engine_on(
+    nets: SwapNetworks,
+    seed: [u8; 64],
+    store: Arc<MemStore>,
+    btc: &SimBitcoin,
+    down: &Arc<AtomicBool>,
+    ltr: &SimLataris,
+    wallet: &str,
+    clock: &Arc<ManualClock>,
+) -> Engine {
+    engine_blind(
+        nets,
+        seed,
+        store,
+        btc,
+        (down, &Arc::default()),
+        ltr,
+        wallet,
+        clock,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn engine_blind(
+    nets: SwapNetworks,
+    seed: [u8; 64],
+    store: Arc<MemStore>,
+    btc: &SimBitcoin,
+    (down, blind): (&Arc<AtomicBool>, &Arc<AtomicBool>),
+    ltr: &SimLataris,
+    wallet: &str,
+    clock: &Arc<ManualClock>,
+) -> Engine {
     let sources: Vec<Arc<dyn BitcoinSource>> = vec![
         Arc::new(Flaky {
             inner: btc.source("a"),
             down: down.clone(),
+            blind: blind.clone(),
         }),
         Arc::new(Flaky {
             inner: btc.source("b"),
             down: down.clone(),
+            blind: blind.clone(),
         }),
     ];
-    Engine::new(EngineParts {
-        keys: SwapKeys::from_seed(&seed, NETS).unwrap(),
+    // The in-memory chain's headers carry regtest work, also under main's timings.
+    let quorum = BtcQuorum::new(sources, nets.bitcoin)
+        .unwrap()
+        .with_sim_work();
+    let e = Engine::new(EngineParts {
+        keys: SwapKeys::from_seed(&seed, nets).unwrap(),
         store,
-        btc: Arc::new(BtcQuorum::new(sources, BtcNetwork::Regtest).unwrap()),
+        btc: Arc::new(quorum),
         ltr: Arc::new(ltr.wallet(wallet)),
         rules: Arc::new(SpecTreeRules),
         clock: clock.clone(),
     })
-    .unwrap()
+    .unwrap();
+    // Main's timings are tested with new swaps allowed there (the release refuses them).
+    if nets.lataris == Network::Main {
+        e.opened_on_main()
+    } else {
+        e
+    }
 }
 
 fn world() -> World {
@@ -238,10 +301,19 @@ fn world() -> World {
 
 /// A world whose maker funds its Bitcoin lock through `wrap(SimFunder)`.
 fn world_with(wrap: impl FnOnce(SimFunder) -> Arc<dyn BtcFunder>) -> World {
-    let genesis = *ltr_wallet::genesis_hash(Network::Regtest).as_bytes();
+    world_on(NETS, 30, wrap)
+}
+
+/// A world on `nets` whose Lataris blocks are `ltr_spacing` seconds apart.
+fn world_on(
+    nets: SwapNetworks,
+    ltr_spacing: u64,
+    wrap: impl FnOnce(SimFunder) -> Arc<dyn BtcFunder>,
+) -> World {
+    let genesis = *ltr_wallet::genesis_hash(nets.lataris).as_bytes();
     let btc = SimBitcoin::new(T0 - 12 * 600).unwrap();
     btc.mine(12).unwrap();
-    let ltr = SimLataris::new(genesis, T0 - 12 * 30, 30);
+    let ltr = SimLataris::new(genesis, T0 - 12 * ltr_spacing, ltr_spacing);
     ltr.mine(12).unwrap();
     ltr.credit("taker", 10 * LTR).unwrap();
     ltr.credit("maker", 10 * LTR).unwrap();
@@ -250,7 +322,8 @@ fn world_with(wrap: impl FnOnce(SimFunder) -> Arc<dyn BtcFunder>) -> World {
     let paused = Arc::new(AtomicBool::new(false));
     let taker_store = Arc::new(MemStore::default());
     let taker_seed = [1u8; 64];
-    let taker = engine(
+    let taker = engine_on(
+        nets,
         taker_seed,
         taker_store.clone(),
         &btc,
@@ -259,16 +332,18 @@ fn world_with(wrap: impl FnOnce(SimFunder) -> Arc<dyn BtcFunder>) -> World {
         "taker",
         &clock,
     );
-    let maker_keys = SwapKeys::from_seed(&[2u8; 64], NETS).unwrap();
+    let maker_keys = SwapKeys::from_seed(&[2u8; 64], nets).unwrap();
     let funder_key = maker_keys.deposit_key(1_000).unwrap();
     btc.fund(&p2wpkh(funder_key.public()), 10 * SATS).unwrap();
     btc.mine(1).unwrap();
     let p = paused.clone();
-    let maker = engine(
+    let maker_blind = Arc::new(AtomicBool::new(false));
+    let maker = engine_blind(
+        nets,
         [2u8; 64],
         Arc::new(MemStore::default()),
         &btc,
-        &Arc::new(AtomicBool::new(false)),
+        (&Arc::new(AtomicBool::new(false)), &maker_blind),
         &ltr,
         "maker",
         &clock,
@@ -294,6 +369,8 @@ fn world_with(wrap: impl FnOnce(SimFunder) -> Arc<dyn BtcFunder>) -> World {
         down,
         paused,
         taker_keys_seed: taker_seed,
+        nets,
+        maker_blind,
     }
 }
 
@@ -337,7 +414,7 @@ impl World {
 
     fn deposit(&self, id: &[u8; 16], value: u64) {
         let rec = self.taker_store.get_sync(id);
-        let k = SwapKeys::from_seed(&self.taker_keys_seed, NETS)
+        let k = SwapKeys::from_seed(&self.taker_keys_seed, self.nets)
             .unwrap()
             .deposit_key(rec.n)
             .unwrap();
@@ -1412,4 +1489,693 @@ fn a_stuck_lock_gets_a_child_from_its_change_once_unlocked() {
     assert_eq!(w.taker_state(&id), State::Locked);
     assert_eq!(w.maker_state(&id), State::Locked, "the maker locks BTC");
     assert!(w.clock.now() < w.terms(&id).lock_by);
+}
+
+// ---------------------------------------------------------------------------------------------
+// New swaps on the main network stay refused (S-1, step A); main's timings are proven below
+// with engines opened for the test.
+// ---------------------------------------------------------------------------------------------
+
+/// A maker API that only counts acceptances.
+struct CountingMaker {
+    accepts: std::sync::atomic::AtomicUsize,
+}
+
+impl MakerApi for CountingMaker {
+    fn info(&self) -> Result<InfoResponse> {
+        Err(SwapError::Http("not used".into()))
+    }
+    fn quote(&self, _: &QuoteRequest) -> Result<Signed> {
+        Err(SwapError::Http("not used".into()))
+    }
+    fn accept(&self, _: &AcceptRequest) -> Result<Signed> {
+        self.accepts.fetch_add(1, Ordering::SeqCst);
+        Err(SwapError::Http("not used".into()))
+    }
+    fn status(&self, _: &[u8; 16]) -> Result<StatusResponse> {
+        Err(SwapError::Http("not used".into()))
+    }
+    fn abort(&self, _: &AbortRequest) -> Result<AbortResponse> {
+        Err(SwapError::Http("not used".into()))
+    }
+}
+
+#[test]
+fn bitcoin_on_main_is_refused_before_anyone_accepts() {
+    let nets = SwapNetworks {
+        lataris: Network::Main,
+        bitcoin: BtcNetwork::Main,
+    };
+    let genesis = *ltr_wallet::genesis_hash(Network::Main).as_bytes();
+    let btc = SimBitcoin::new(T0 - 12 * 600).unwrap();
+    btc.mine(12).unwrap();
+    let ltr = SimLataris::new(genesis, T0 - 12 * 60, 60);
+    ltr.mine(12).unwrap();
+    let clock = Arc::new(ManualClock::new(T0 + 60));
+    let engine = |seed: [u8; 64], wallet: &str| {
+        let sources: Vec<Arc<dyn BitcoinSource>> =
+            vec![Arc::new(btc.source("a")), Arc::new(btc.source("b"))];
+        Engine::new(EngineParts {
+            keys: SwapKeys::from_seed(&seed, nets).unwrap(),
+            store: Arc::new(MemStore::default()),
+            btc: Arc::new(BtcQuorum::new(sources, BtcNetwork::Main).unwrap()),
+            ltr: Arc::new(ltr.wallet(wallet)),
+            rules: Arc::new(SpecTreeRules),
+            clock: clock.clone(),
+        })
+        .unwrap()
+    };
+    let maker = engine([2u8; 64], "maker");
+    let taker = engine([1u8; 64], "taker");
+    let closed = |r: Result<Signed>| match r {
+        Err(SwapError::Refused(why)) => assert!(why.contains("main network"), "{why}"),
+        other => panic!("not refused: {:?}", other.map(|_| ())),
+    };
+    for d in [Direction::SellLtrForBtc, Direction::SellBtcForLtr] {
+        closed(maker.maker_quote(d, LTR, SATS, 60));
+        // A quote signed by hand: the maker refuses its acceptance, and the taker refuses it before
+        // it asks the maker to accept.
+        let tip = |t: u64| crate::chain::ChainTip {
+            height: 12,
+            hash: [0; 32],
+            time: t,
+            mtp: t - 300,
+        };
+        let q = crate::terms::Quote {
+            quote_id: [7; 16],
+            networks: nets,
+            direction: d,
+            amount_c1: SATS,
+            amount_c2: LTR,
+            expires: T0 + 120,
+            lataris_tip: tip(T0),
+            bitcoin_tip: tip(T0),
+        };
+        let id = SwapKeys::from_seed(&[2u8; 64], nets)
+            .unwrap()
+            .maker_identity()
+            .unwrap();
+        let quote = Signed::sign(&id, &genesis, q.encode()).unwrap();
+        let req = AcceptRequest {
+            quote: quote.clone(),
+            hash_lock: hex::encode([3u8; 32]),
+            taker_ltr_pk: hex::encode(
+                SwapKeys::from_seed(&[1u8; 64], nets)
+                    .unwrap()
+                    .lataris_key(0)
+                    .unwrap()
+                    .public_key()
+                    .as_bytes(),
+            ),
+            taker_btc_pk: hex::encode(
+                SwapKeys::from_seed(&[1u8; 64], nets)
+                    .unwrap()
+                    .htlc_key(0)
+                    .unwrap()
+                    .public(),
+            ),
+        };
+        closed(maker.maker_accept(&req));
+        assert!(maker.store().list().unwrap().is_empty(), "nothing stored");
+        let api = CountingMaker {
+            accepts: std::sync::atomic::AtomicUsize::new(0),
+        };
+        match taker.taker_accept(&api, &id.public_key(), &quote, None) {
+            Err(SwapError::Refused(why)) => assert!(why.contains("main network"), "{why}"),
+            other => panic!("not refused: {other:?}"),
+        }
+        assert_eq!(
+            api.accepts.load(Ordering::SeqCst),
+            0,
+            "the maker was never asked"
+        );
+        assert!(taker.store().list().unwrap().is_empty(), "nothing stored");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Main's timings on the in-memory chains (S-1): 60 Lataris blocks a minute apart, 6 Bitcoin
+// blocks ten minutes apart, and the main schedule's deadlines and timeouts.
+// ---------------------------------------------------------------------------------------------
+
+const MAIN: SwapNetworks = SwapNetworks {
+    lataris: Network::Main,
+    bitcoin: BtcNetwork::Main,
+};
+
+/// A clock that runs a minute at a time, both chains mining at their own pace.
+struct MainRun {
+    next_ltr: u64,
+    next_btc: u64,
+    ltr_every: u64,
+    btc_every: u64,
+}
+
+impl MainRun {
+    /// Blocks every `ltr_every` and `btc_every` seconds from now.
+    fn new(w: &World, ltr_every: u64, btc_every: u64) -> Self {
+        let now = w.clock.now();
+        Self {
+            next_ltr: now + ltr_every,
+            next_btc: now + btc_every,
+            ltr_every,
+            btc_every,
+        }
+    }
+
+    /// One minute: the clock, the blocks due, then both sides step `id`.
+    fn minute(&mut self, w: &World, id: &[u8; 16]) -> (State, State) {
+        w.clock.advance(60);
+        let now = w.clock.now();
+        while self.next_ltr <= now {
+            w.ltr.set_time(self.next_ltr).unwrap();
+            w.ltr.mine(1).unwrap();
+            self.next_ltr += self.ltr_every;
+        }
+        while self.next_btc <= now {
+            w.btc.set_time(self.next_btc).unwrap();
+            w.btc.mine(1).unwrap();
+            self.next_btc += self.btc_every;
+        }
+        (w.taker_state(id), w.maker_state(id))
+    }
+
+    /// Minutes until both sides are final (at most `hours`); the states then and the minute.
+    fn until_final(&mut self, w: &World, id: &[u8; 16], hours: u64) -> (State, State, u64) {
+        for m in 1..=hours * 60 {
+            let (t, k) = self.minute(w, id);
+            if t.is_final() && k.is_final() {
+                return (t, k, m);
+            }
+        }
+        let (t, k) = (w.taker_state(id), w.maker_state(id));
+        (t, k, hours * 60)
+    }
+}
+
+/// When the maker's record says it locked, in minutes after acceptance.
+fn maker_locked_at(w: &World, id: &[u8; 16], accepted: u64) -> Option<u64> {
+    let rec = w.maker.store().get(id).unwrap().unwrap();
+    rec.log
+        .iter()
+        .find(|l| l.event.starts_with("Locked"))
+        .map(|l| (l.time - accepted) / 60)
+}
+
+fn main_world() -> World {
+    world_on(MAIN, 60, |f| Arc::new(f))
+}
+
+#[test]
+fn main_timings_sell_ltr_both_sides_done() {
+    let w = main_world();
+    let accepted = w.clock.now();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    let t = w.terms(&id);
+    assert_eq!((t.confirmations_c1, t.confirmations_c2), (60, 6));
+    assert_eq!(t.lock_by - accepted, 15_000, "the main schedule's lock_by");
+    assert_eq!(w.taker_state(&id), State::Locked, "the taker funds at once");
+    let mut run = MainRun::new(&w, 60, 600);
+    let (taker, maker, minutes) = run.until_final(&w, &id, 6);
+    assert_eq!(
+        (taker, maker),
+        (State::Done, State::Done),
+        "after {minutes} min"
+    );
+    let at = maker_locked_at(&w, &id, accepted).unwrap();
+    assert!(
+        (60..=70).contains(&at),
+        "the maker locks after 60 blocks: {at} min"
+    );
+    let rec = w.taker_store.get_sync(&id);
+    let got = w.btc.confirmed_balance(&rec.payout.btc_script).unwrap();
+    assert!(got > SATS - 5_000 && got < SATS, "{got}");
+}
+
+#[test]
+fn main_timings_sell_btc_both_sides_done() {
+    let w = main_world();
+    let accepted = w.clock.now();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    let t = w.terms(&id);
+    assert_eq!((t.confirmations_c1, t.confirmations_c2), (6, 60));
+    assert_eq!(t.fund_by - accepted, 7_200, "two hours for the deposit");
+    let mut run = MainRun::new(&w, 60, 600);
+    // The user sends the deposit 15 minutes in; it waits in the mempool for the next block.
+    for _ in 0..15 {
+        assert_eq!(run.minute(&w, &id).0, State::Accepted);
+    }
+    let rec = w.taker_store.get_sync(&id);
+    let deposit = SwapKeys::from_seed(&w.taker_keys_seed, MAIN)
+        .unwrap()
+        .deposit_key(rec.n)
+        .unwrap();
+    w.btc.fund(&p2wpkh(deposit.public()), 150_000).unwrap();
+    let (taker, maker, minutes) = run.until_final(&w, &id, 8);
+    assert_eq!(
+        (taker, maker),
+        (State::Done, State::Done),
+        "after {minutes} min"
+    );
+    let at = maker_locked_at(&w, &id, accepted).unwrap();
+    assert!(at < (t.lock_by - accepted) / 60, "locked at {at} min");
+    assert!(w.ltr.balance("taker").unwrap() > 10 * LTR + LTR - 20_000);
+}
+
+#[test]
+fn main_timings_slow_lataris_the_maker_locks_late_and_both_finish() {
+    // Lataris blocks 3.5 times slower: 60 confirmations take 3 h 30 min, inside the 4 h 10 min to
+    // lock; the swap still completes with every margin.
+    let w = main_world();
+    let accepted = w.clock.now();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    let mut run = MainRun::new(&w, 210, 600);
+    let (taker, maker, minutes) = run.until_final(&w, &id, 8);
+    assert_eq!(
+        (taker, maker),
+        (State::Done, State::Done),
+        "after {minutes} min"
+    );
+    let at = maker_locked_at(&w, &id, accepted).unwrap();
+    assert!(at >= 200, "locked late: {at} min");
+}
+
+#[test]
+fn main_timings_too_slow_lataris_the_maker_never_locks_and_the_taker_refunds() {
+    // Lataris blocks five times slower: 60 confirmations take 5 h, after lock_by (4 h 10 min). The
+    // maker gives up without locking; the taker's LTR come back at T1.
+    let w = main_world();
+    let before = w.ltr.balance("taker").unwrap();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    let mut run = MainRun::new(&w, 300, 600);
+    let (taker, maker, minutes) = run.until_final(&w, &id, 20);
+    assert_eq!(
+        (taker, maker),
+        (State::Refunded, State::Abandoned),
+        "after {minutes} min"
+    );
+    assert!(
+        w.maker
+            .store()
+            .get(&id)
+            .unwrap()
+            .unwrap()
+            .own_lock
+            .is_none()
+    );
+    let after = w.ltr.balance("taker").unwrap();
+    assert!(
+        after > before - 20_000,
+        "{before} → {after}: the lock came back, less fees"
+    );
+}
+
+#[test]
+fn main_timings_slow_bitcoin_the_maker_never_locks_and_the_taker_refunds() {
+    // Bitcoin blocks an hour apart: the taker's lock is 6 deep after lock_by (6 h). The maker gives
+    // up without locking; the taker's BTC come back to the deposit address at T1.
+    let w = main_world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    let rec = w.taker_store.get_sync(&id);
+    let deposit = p2wpkh(
+        SwapKeys::from_seed(&w.taker_keys_seed, MAIN)
+            .unwrap()
+            .deposit_key(rec.n)
+            .unwrap()
+            .public(),
+    );
+    w.btc.fund(&deposit, 150_000).unwrap();
+    let mut run = MainRun::new(&w, 60, 3_600);
+    let (taker, maker, minutes) = run.until_final(&w, &id, 30);
+    assert_eq!(
+        (taker, maker),
+        (State::Refunded, State::Abandoned),
+        "after {minutes} min"
+    );
+    assert!(
+        w.maker
+            .store()
+            .get(&id)
+            .unwrap()
+            .unwrap()
+            .own_lock
+            .is_none()
+    );
+    let back = w.btc.confirmed_balance(&deposit).unwrap();
+    assert!(back > 150_000 - 10_000, "{back}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Unpaid acceptances (S-3).
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn an_unpaid_acceptance_is_dropped_shortly_after_fund_by() {
+    for d in [Direction::SellBtcForLtr, Direction::SellLtrForBtc] {
+        let w = world();
+        let id = w.accept(d, amount_for(d));
+        let t = w.terms(&id);
+        // Nothing funded: held until fund_by and its grace, then dropped well before lock_by.
+        w.clock.set(t.fund_by + crate::engine::FUND_GRACE);
+        assert_eq!(
+            w.maker_state(&id),
+            State::Accepted,
+            "{d:?}: within the grace"
+        );
+        w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 1);
+        assert!(w.clock.now() < t.lock_by);
+        assert_eq!(w.maker_state(&id), State::Abandoned, "{d:?}: dropped");
+    }
+}
+
+#[test]
+fn a_lock_in_the_mempool_or_a_silent_source_keeps_the_acceptance() {
+    // The taker's Lataris lock is sent but not mined: the maker waits for it.
+    let w = world();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    let t = w.terms(&id);
+    w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 60);
+    assert_eq!(w.maker_state(&id), State::Accepted, "a lock in the mempool");
+    // The Bitcoin sources do not answer: silence is not "nothing visible".
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    let t = w.terms(&id);
+    w.maker_blind.store(true, Ordering::SeqCst);
+    w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 60);
+    assert_eq!(w.maker_state(&id), State::Accepted, "sources silent");
+    let rec = w.maker.store().get(&id).unwrap().unwrap();
+    assert!(!rec.attention.is_empty(), "the record says why it waits");
+    w.maker_blind.store(false, Ordering::SeqCst);
+    assert_eq!(
+        w.maker_state(&id),
+        State::Abandoned,
+        "they answer: nothing there"
+    );
+}
+
+#[test]
+fn dust_at_the_lock_does_not_keep_an_unpaid_acceptance() {
+    // Somebody pays a few coins to the lock's address: not the taker's lock (another amount).
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    let t = w.terms(&id);
+    w.btc.fund(&t.btc_script_pubkey, 1_000).unwrap();
+    w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 60);
+    assert_eq!(w.maker_state(&id), State::Abandoned, "dust on Bitcoin");
+    let w = world();
+    let id = w.accept(Direction::SellLtrForBtc, LTR);
+    let t = w.terms(&id);
+    w.ltr.credit("someone", LTR).unwrap();
+    let other = w.ltr.wallet("someone");
+    let dust = other.build_fund_tree(&t.lataris_root, 1_000, None).unwrap();
+    other.broadcast(&dust).unwrap();
+    w.clock.set(t.fund_by + crate::engine::FUND_GRACE + 60);
+    assert_eq!(w.maker_state(&id), State::Abandoned, "dust on Lataris");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The deposit address's coins (S-2, `sweepswapdeposit`).
+// ---------------------------------------------------------------------------------------------
+
+/// A Bitcoin address of the user's own, outside the swap.
+fn elsewhere() -> (String, Vec<u8>) {
+    let k = SwapKeys::from_seed(&[7u8; 64], NETS)
+        .unwrap()
+        .deposit_key(0)
+        .unwrap();
+    let script = p2wpkh(k.public());
+    (
+        crate::btc::address::from_script(&script, BtcNetwork::Regtest).unwrap(),
+        script,
+    )
+}
+
+fn holdings(w: &World, id: &[u8; 16]) -> crate::engine::sweep::DepositHoldings {
+    w.taker
+        .deposit_holdings(&w.taker_store.get_sync(id))
+        .unwrap()
+}
+
+/// Sweep swap `id`'s deposit to [`elsewhere`] and mine it: what arrived.
+fn sweep_all(w: &World, id: &[u8; 16]) -> u64 {
+    let (to, script) = elsewhere();
+    let before = w.btc.confirmed_balance(&script).unwrap();
+    let s = w.taker.sweep_deposit(id, &to, None).unwrap();
+    assert_eq!(s.not_sent, None);
+    assert!(!s.again);
+    assert!(s.fee > 0 && s.fee < 1_000, "{}", s.fee);
+    w.btc.mine(1).unwrap();
+    let got = w.btc.confirmed_balance(&script).unwrap() - before;
+    assert_eq!(got, s.amount);
+    got
+}
+
+#[test]
+fn a_late_or_short_deposit_is_swept_to_zero() {
+    for (late, value) in [(true, 150_000), (false, SATS / 2)] {
+        let w = world();
+        let id = w.accept(Direction::SellBtcForLtr, SATS);
+        if !late {
+            w.deposit(&id, value);
+            assert_eq!(w.taker_state(&id), State::Accepted, "short: waits");
+        }
+        w.clock.set(w.terms(&id).fund_by + 1);
+        assert_eq!(w.taker_state(&id), State::Abandoned);
+        if late {
+            w.deposit(&id, value);
+        }
+        let h = holdings(&w, &id);
+        assert_eq!((h.total, h.sweepable), (value, value), "late {late}");
+        let got = sweep_all(&w, &id);
+        assert!(got > value - 1_000, "{got}");
+        assert_eq!(holdings(&w, &id).total, 0, "late {late}");
+        assert_eq!(w.taker_state(&id), State::Abandoned);
+    }
+}
+
+#[test]
+fn a_refund_and_the_funding_change_are_swept_to_zero() {
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.deposit(&id, 150_000);
+    // Before funding the deposit is the swap's: refused.
+    let (to, _) = elsewhere();
+    let e = w
+        .taker
+        .sweep_deposit(&id, &to, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("funds its lock"), "{e}");
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.btc.mine(1).unwrap();
+    // The funding's change is free while the swap is open.
+    let h = holdings(&w, &id);
+    assert!(h.sweepable > 40_000 && h.sweepable == h.total, "{h:?}");
+    sweep_all(&w, &id);
+    assert_eq!(holdings(&w, &id).total, 0);
+    // The maker never locks: the refund lands on the deposit address, then is swept.
+    w.pass(w.terms(&id).t1);
+    assert_eq!(w.taker_state(&id), State::Refunding);
+    w.btc.mine(1).unwrap();
+    assert_eq!(w.taker_state(&id), State::Refunded);
+    let h = holdings(&w, &id);
+    assert!(h.total > SATS - 5_000 && h.sweepable == h.total, "{h:?}");
+    sweep_all(&w, &id);
+    assert_eq!(holdings(&w, &id).total, 0);
+}
+
+#[test]
+fn a_sweep_is_stored_before_it_is_sent_and_sent_again_after_a_stop() {
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.clock.set(w.terms(&id).fund_by + 1);
+    assert_eq!(w.taker_state(&id), State::Abandoned);
+    w.deposit(&id, 80_000);
+    let (to, script) = elsewhere();
+    // The broadcast fails (the app stops before it): the sweep is in the record all the same.
+    w.down.store(true, Ordering::SeqCst);
+    let first = w.taker.sweep_deposit(&id, &to, None).unwrap();
+    assert!(first.not_sent.is_some());
+    let stored = w.taker_store.get_sync(&id).sweeps;
+    assert_eq!(stored.len(), 1);
+    assert_eq!(
+        stored[0].txid().unwrap(),
+        crate::btc::tx::txid_from_hex(&first.txid).unwrap()
+    );
+    // Back: the same transaction goes out, not a second one.
+    w.down.store(false, Ordering::SeqCst);
+    let again = w.taker.sweep_deposit(&id, &to, None).unwrap();
+    assert!(again.again);
+    assert_eq!(again.txid, first.txid);
+    assert_eq!(w.taker_store.get_sync(&id).sweeps.len(), 1);
+    // Called once more while it waits in the mempool: nothing more to move.
+    let e = w
+        .taker
+        .sweep_deposit(&id, &to, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("nothing to move"), "{e}");
+    w.btc.mine(1).unwrap();
+    assert_eq!(w.btc.confirmed_balance(&script).unwrap(), first.amount);
+    assert_eq!(holdings(&w, &id).total, 0);
+}
+
+#[test]
+fn a_sweep_refuses_another_network_a_fee_out_of_proportion_and_dust() {
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.clock.set(w.terms(&id).fund_by + 1);
+    assert_eq!(w.taker_state(&id), State::Abandoned);
+    w.deposit(&id, 5_000);
+    let main = crate::btc::address::from_script(&elsewhere().1, BtcNetwork::Main).unwrap();
+    let e = w
+        .taker
+        .sweep_deposit(&id, &main, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("not a Bitcoin address of this network"), "{e}");
+    let deposit = holdings(&w, &id).address;
+    let e = w
+        .taker
+        .sweep_deposit(&id, &deposit, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("deposit address itself"), "{e}");
+    let (to, _) = elsewhere();
+    // 20 sat/vB on 5,000 sats: about 2,200 sats of fee, above 10 %.
+    let e = w
+        .taker
+        .sweep_deposit(&id, &to, Some(FeeRate(20_000)))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("more than"), "{e}");
+    let e = w
+        .taker
+        .sweep_deposit(&id, &to, Some(FeeRate(600_000)))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("above the most"), "{e}");
+    // A deposit worth less than its own fee and the dust limit: nothing worth moving.
+    w.advance(1);
+    let id2 = w.accept(Direction::SellBtcForLtr, SATS);
+    w.clock.set(w.terms(&id2).fund_by + 1);
+    assert_eq!(w.taker_state(&id2), State::Abandoned);
+    w.deposit(&id2, 300);
+    let e = w
+        .taker
+        .sweep_deposit(&id2, &to, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("dust"), "{e}");
+    assert!(
+        w.taker_store.get_sync(&id2).sweeps.is_empty(),
+        "nothing stored"
+    );
+}
+
+/// The taker of `w` again, over `store`, reading Bitcoin through sources that list outputs spent
+/// in their mempool as unspent (Bitcoin Core's `scantxoutset`), its broadcasts failing while
+/// `down` is set.
+fn taker_like_a_node(w: &World, store: Arc<MemStore>, down: &Arc<AtomicBool>) -> Engine {
+    use crate::btc::sim::Lie;
+    let src = |name: &str| -> Arc<dyn BitcoinSource> {
+        Arc::new(Flaky {
+            inner: w.btc.lying_source(name, Lie::MempoolSpendsUnseen),
+            down: down.clone(),
+            blind: Arc::default(),
+        })
+    };
+    Engine::new(EngineParts {
+        keys: SwapKeys::from_seed(&w.taker_keys_seed, NETS).unwrap(),
+        store,
+        btc: Arc::new(BtcQuorum::new(vec![src("a"), src("b")], BtcNetwork::Regtest).unwrap()),
+        ltr: Arc::new(w.ltr.wallet("taker")),
+        rules: Arc::new(SpecTreeRules),
+        clock: w.clock.clone(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_lock_stored_but_not_sent_keeps_its_deposit() {
+    // The funding is stored, then its broadcast fails (the app stops): the deposit it spends stays
+    // the swap's until the lock confirms; the next step sends that same lock.
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.deposit(&id, 150_000);
+    w.down.store(true, Ordering::SeqCst);
+    assert_eq!(w.taker_state(&id), State::Locked, "stored, not sent");
+    assert_eq!(
+        w.btc.mempool().unwrap(),
+        Vec::<[u8; 32]>::new(),
+        "nothing sent"
+    );
+    let (to, _) = elsewhere();
+    let h = holdings(&w, &id);
+    assert_eq!((h.total, h.sweepable), (150_000, 0), "{h:?}");
+    assert_eq!(h.held, Some("swap_lock"));
+    let e = w
+        .taker
+        .sweep_deposit(&id, &to, None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("nothing to move"), "{e}");
+    w.down.store(false, Ordering::SeqCst);
+    assert_eq!(w.taker_state(&id), State::Locked);
+    w.btc.mine(1).unwrap();
+    // Confirmed: only the change is left, and it is free.
+    let h = holdings(&w, &id);
+    assert!(h.sweepable > 40_000 && h.sweepable == h.total, "{h:?}");
+}
+
+#[test]
+fn a_source_that_lists_mempool_spends_as_unspent_cannot_free_the_locks_inputs() {
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    w.deposit(&id, 150_000);
+    assert_eq!(w.taker_state(&id), State::Locked, "sent, in the mempool");
+    let node = taker_like_a_node(&w, w.taker_store.clone(), &Arc::default());
+    let h = node.deposit_holdings(&w.taker_store.get_sync(&id)).unwrap();
+    assert_eq!(h.sweepable, 0, "the lock's input is not free: {h:?}");
+    let (to, _) = elsewhere();
+    let e = node.sweep_deposit(&id, &to, None).unwrap_err().to_string();
+    assert!(e.contains("nothing to move"), "{e}");
+}
+
+#[test]
+fn a_lock_that_can_never_confirm_frees_the_rest_of_the_deposit() {
+    // The lock spent two deposits; one of them is spent elsewhere and confirmed (it can never
+    // confirm now): the other comes free.
+    let w = world();
+    let id = w.accept(Direction::SellBtcForLtr, SATS);
+    let rec = w.taker_store.get_sync(&id);
+    let key = SwapKeys::from_seed(&w.taker_keys_seed, NETS)
+        .unwrap()
+        .deposit_key(rec.n)
+        .unwrap();
+    let script = p2wpkh(key.public());
+    let a = w.btc.fund(&script, 60_000).unwrap();
+    w.btc.fund(&script, 90_000).unwrap();
+    w.btc.mine(1).unwrap();
+    w.down.store(true, Ordering::SeqCst);
+    assert_eq!(w.taker_state(&id), State::Locked, "stored, never sent");
+    // Coin `a` is spent by something else (an earlier sweep of another wallet with the words).
+    let (_, dest) = elsewhere();
+    let (other, _) = crate::btc::build::sweep(
+        &[DepositUtxo {
+            outpoint: a,
+            value: 60_000,
+        }],
+        &key,
+        &dest,
+        FeeRate(2_000),
+    )
+    .unwrap();
+    w.btc.source("x").broadcast(&other).unwrap();
+    w.btc.mine(1).unwrap();
+    let h = holdings(&w, &id);
+    assert_eq!((h.total, h.sweepable), (90_000, 90_000), "{h:?}");
 }

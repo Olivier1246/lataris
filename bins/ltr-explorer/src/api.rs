@@ -721,9 +721,13 @@ pub fn router_with(
     .layer(axum::middleware::map_response(security_headers))
 }
 
-/// An error as `{"error": …}` with its status.
+/// An error as `{"error": …}` with its status (and `Retry-After` when the explorer is busy).
 pub fn error_response(e: &ExplorerError) -> Response {
     let status = match e {
+        ExplorerError::Busy(m) => {
+            tracing::debug!("node reads at their limit");
+            return refused(StatusCode::SERVICE_UNAVAILABLE, m, BUSY_RETRY_SECS);
+        }
         ExplorerError::NotFound(_) => StatusCode::NOT_FOUND,
         ExplorerError::BadRequest(_) => StatusCode::BAD_REQUEST,
         ExplorerError::Node(_) | ExplorerError::Rejected(_) => StatusCode::SERVICE_UNAVAILABLE,

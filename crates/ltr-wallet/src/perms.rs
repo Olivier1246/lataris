@@ -108,6 +108,23 @@ pub fn create_private_file(path: &Path) -> io::Result<()> {
     tighten(path, FILE_MODE).map(|_| ())
 }
 
+/// Create an empty file at `path` with mode [`FILE_MODE`] (on Windows an owner-only ACL), failing
+/// with [`io::ErrorKind::AlreadyExists`] if anything is at that name, a symbolic link included.
+pub fn create_new_private_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    ltr_windows::private::create_file(path, ltr_windows::private::Create::New)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(FILE_MODE)
+            .open(path)?;
+    }
+    Ok(())
+}
+
 /// Tighten the wallet directory `dir` to [`DIR_MODE`] and each of `files` in it to
 /// [`FILE_MODE`]. Returns the paths whose modes were wider (empty when everything was private).
 pub fn tighten_wallet_dir(dir: &Path, files: &[&str]) -> io::Result<Vec<PathBuf>> {

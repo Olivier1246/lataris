@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { AddressError, AmountError, LtrError, PaymentUriError, ResponseError, TextError, WalletLockedError } from "./errors.js";
+import {
+  AddressError,
+  AmountError,
+  LtrError,
+  PaymentUriError,
+  RequestIdUnsupportedError,
+  ResponseError,
+  TextError,
+  WalletLockedError,
+} from "./errors.js";
 import { invoiceStatusText, isSettled, readInvoice } from "./invoice.js";
 import type { RpcParams, RpcTransport } from "./rpc.js";
 import { invoiceJson, json, mockFetch, rpcFailure, rpcResult, WAL8 } from "./test-util.js";
-import { invoiceParams, WalletClient } from "./wallet.js";
+import { invoiceParams, SEND_TIMEOUT_MS, WalletClient } from "./wallet.js";
 
 const A = WAL8.addresses.A;
 
@@ -87,6 +96,29 @@ describe("WalletClient", () => {
     await expect(w.send({ address: A, amount: "1", feeRate: 1_001 })).rejects.toBeInstanceOf(LtrError);
     await expect(w.send({ address: A, amount: "1", feeRate: 1.5 })).rejects.toBeInstanceOf(LtrError);
     expect(t.calls).toHaveLength(2);
+  });
+
+  it("sends a payment's request id, waits past the service's node timeout, and reads a repeat", async () => {
+    // covers: finding X-1 (a payout repeated after a timeout paid twice)
+    const send = { txid: "ab".repeat(32), fee: "0.00001234", fee_units: 1_234, vsize: 4_000, fee_rate: 2, repeated: true };
+    // An older service (no request_ids in getwalletinfo): refused before anything is sent.
+    const old = fake({ getwalletinfo: { loaded: false, network: "regtest" }, send });
+    await expect(
+      new WalletClient(old, "regtest").send({ address: A, amount: "1", requestId: "payout-1" }),
+    ).rejects.toBeInstanceOf(RequestIdUnsupportedError);
+    expect(old.calls.map((c) => c[0])).toEqual(["getwalletinfo"]);
+    const t = fake({ getwalletinfo: { loaded: false, network: "regtest", request_ids: true }, send });
+    const w = new WalletClient(t, "regtest");
+    const r = await w.send({ address: A, amount: "1", requestId: "payout-2026-12-17:7" });
+    expect(r.repeated).toBe(true);
+    expect(t.calls[1]).toEqual(["send", { address: A, amount: "1", request_id: "payout-2026-12-17:7" }]);
+    await w.send({ address: A, amount: "1", requestId: "payout-2" });
+    expect(t.calls.map((c) => c[0])).toEqual(["getwalletinfo", "send", "send"]);
+    for (const bad of ["", "with space", "é", "x".repeat(65)]) {
+      await expect(w.send({ address: A, amount: "1", requestId: bad })).rejects.toBeInstanceOf(LtrError);
+    }
+    expect(t.calls).toHaveLength(3);
+    expect(SEND_TIMEOUT_MS).toBeGreaterThan(60_000);
   });
 
   it("passes typed service errors through", async () => {

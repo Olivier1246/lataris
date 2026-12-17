@@ -82,6 +82,11 @@ class ResponseError(LtrError):
     """An answer that is not a well-formed JSON-RPC response, or whose amounts disagree."""
 
 
+class RequestIdUnsupportedError(LtrError):
+    """The wallet service does not keep ``request_id`` (its ``getwalletinfo`` has no ``request_ids``:
+    an older release, which would ignore the id and pay at every repeat). Nothing was sent."""
+
+
 class RpcError(LtrError):
     """A JSON-RPC error answer: ``code`` and ``message`` as the service sent them (docs/RPC.md,
     docs/WALLET.md). Subclasses name the wallet codes a caller usually handles."""

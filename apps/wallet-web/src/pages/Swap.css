@@ -551,6 +551,21 @@
 .swap-page .cancel-confirm p {
   margin: 0;
 }
+.swap-page .sweep-confirm {
+  display: grid;
+  gap: var(--s-3);
+}
+.swap-page .sweep-confirm p,
+.swap-page .sweep .notice p {
+  margin: 0;
+}
+.swap-page .sweep .notice {
+  display: grid;
+  gap: var(--s-3);
+}
+.swap-page .sweep .ledger-text .hash {
+  overflow-wrap: anywhere;
+}
 @media (max-width: 40rem) {
   .swap-page .track-what {
     font-size: var(--t-body);

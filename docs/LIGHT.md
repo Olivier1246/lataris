@@ -254,11 +254,11 @@ with main's magic, so a node of another network is never a peer; the seed server
 seed; the launch block as the first header
 (hash `83826e4b…de06`, [GENESIS.md](GENESIS.md)); and main's RandomX key schedule ([POW-2]: a key every 4,096 blocks,
 announced 128 ahead, against the testnet's 2,048 and 64), which the header walk (`SeedTracker`) and the proof-of-work
-check follow. **At launch main has no light checkpoint** (`Params::light_checkpoint` is `None`) **and a minimum chain
-work of 0**: only genesis is trusted, every header above it is checked as above (the window, the last day, samples), a
+check follow. **Main has no light checkpoint** (`Params::light_checkpoint` is `None`), **and its minimum chain work
+is that of block 2,500** (`Params::minimum_chain_work`): only genesis is trusted, every header above it is checked as above (the window, the last day, samples), a
 chain needs no checkpoint to pass through, `Status::verification` is `Verified` (a release with no checkpoint is never
-stale), and the wallet is shown the chain as soon as it has headers. A release after launch adds a checkpoint from
-main's own chain and raises `minimum_chain_work` to a recent block's work; both are per release, so an old app is
+stale), and the wallet is shown the chain once the header chain has that much work. A later release can add a
+checkpoint from main's own chain and raise `minimum_chain_work` to a more recent block's work; both are per release, so an old app is
 told to update by `NotVerifiedEnough`, never by a different chain. Apart from these, the light client has a checkpoint of its
 own on main, the scan checkpoint (block 640, above, "Block mode"): it decides nothing for the wallet until the header chain
 holds that block with its work. A header file or filter-header file of one network is
@@ -373,9 +373,12 @@ which needs the chain's tip and nothing a wallet needs:
   until it has sent all the headers it has, and from then on only the heights it has shown, so a peer that claims a
   height it never serves holds no one back.
 - **`Light::submit_block`** sends a block only if it builds on the header tip at that moment, and only to the peers
-  that have shown that tip, each followed by `getheaders`; it returns how many peers it went to. A node takes an
+  whose newest shown block is that tip (its hash, not only its height: a peer that showed another block at the same
+  height is skipped), each followed by `getheaders`; it returns how many peers it went to. When no peer has shown the
+  tip yet, the block waits and goes to the first peer that does, as long as it still builds on the tip. A node takes an
   unrequested block that adds work ([P2P-5]) and does not announce it back to its sender, so its header comes back in
-  the answer and the header tip moves to it. A block that adds no work would cost the miner misbehaviour points.
+  the answer and the header tip moves to it. A block with less work than the node's tip would cost the miner
+  misbehaviour points; one with exactly its work is dropped without a score.
 - **`Light::clock_offset`** gives the device's clock minus the median of the peers' clocks (from their `version`
   messages). Headers more than 2 hours ahead of the device's clock are refused ([BLK-8]), and nodes refuse a block more
   than 2 hours ahead of theirs, so the miner stops hashing (`clock_wrong`) while the device's clock is more than 100

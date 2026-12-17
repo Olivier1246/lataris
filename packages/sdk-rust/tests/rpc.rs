@@ -520,6 +520,7 @@ fn wallet_client_sends_amounts_as_decimal_strings() {
                 allow_uneconomic: true,
                 ..SpendOptions::default()
             },
+            request_id: None,
         })
         .expect("sent");
     assert_eq!(
@@ -553,6 +554,7 @@ fn wallet_client_sends_amounts_as_decimal_strings() {
             amount,
             fee_rate,
             options: SpendOptions::default(),
+            request_id: None,
         })
     };
     assert!(matches!(
@@ -574,6 +576,66 @@ fn wallet_client_sends_amounts_as_decimal_strings() {
         Err(Error::Invalid(_))
     ));
     assert_eq!(canned.seen().len(), 2);
+}
+
+#[test]
+fn a_payment_carries_its_request_id() {
+    // covers: finding X-1 (a payout repeated after a timeout paid twice)
+    let sendmany = json!({"txid": H, "fee": "0.00002000", "fee_units": 2_000, "vsize": 2_000,
+                          "fee_rate": 1, "repeated": true});
+    // An older service (no request_ids in getwalletinfo): refused before anything is sent.
+    let old = by_method(json!({
+        "getwalletinfo": {"loaded": false, "network": "regtest"},
+        "sendmany": sendmany.clone(),
+    }));
+    let refused = WalletClient::new(
+        JsonRpcClient::new(&old.url, fixed()),
+        Some(Network::Regtest),
+    )
+    .send_many_with_request_id(
+        &[(A.into(), "0.5".into())],
+        None,
+        &SpendOptions::default(),
+        Some("payout-1"),
+    );
+    assert!(
+        matches!(refused, Err(Error::RequestIdUnsupported)),
+        "{refused:?}"
+    );
+    assert_eq!(old.seen().len(), 1, "only getwalletinfo");
+    let canned = by_method(json!({
+        "getwalletinfo": {"loaded": false, "network": "regtest", "request_ids": true},
+        "sendmany": sendmany,
+    }));
+    let wallet = WalletClient::new(
+        JsonRpcClient::new(&canned.url, fixed()),
+        Some(Network::Regtest),
+    );
+    let many = wallet
+        .send_many_with_request_id(
+            &[(A.into(), "0.5".into())],
+            None,
+            &SpendOptions::default(),
+            Some("payout-2026-12-17:7"),
+        )
+        .expect("sendmany");
+    assert!(many.repeated);
+    assert_eq!(
+        canned.seen()[1].body["params"]["request_id"],
+        json!("payout-2026-12-17:7")
+    );
+    for bad in ["", "with space", "é", &"x".repeat(65)] {
+        let r = wallet.send(&SendRequest {
+            address: A.into(),
+            amount: 1_u64.into(),
+            fee_rate: None,
+            options: SpendOptions::default(),
+            request_id: Some(bad.into()),
+        });
+        assert!(matches!(r, Err(Error::Invalid(_))), "{bad:?}");
+    }
+    assert_eq!(canned.seen().len(), 2, "nothing more sent");
+    assert!(lataris_sdk::SEND_TIMEOUT > Duration::from_secs(60));
 }
 
 #[test]
@@ -691,6 +753,7 @@ fn savings_addresses_only_with_the_active_versions_option() {
             amount: 1_u64.into(),
             fee_rate: None,
             options: SpendOptions::default(),
+            request_id: None,
         })
     };
     assert!(matches!(send(&plain), Err(Error::Address(e)) if e.reason.as_str() == "inactive"));

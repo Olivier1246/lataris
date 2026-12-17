@@ -179,12 +179,12 @@ export const STATUS = {
   swapsApps: {
     status: "done",
     doc: "docs/SWAPS.md",
-    quote: "Swaps run in the desktop and Android apps (the browser wallet only links to them), on main as on the testnet.",
+    quote: "Swaps run in the desktop and Android apps (the browser wallet only links to them), on the testnet.",
   },
-  desktopSwapsMain: {
+  swapsMainClosed: {
     status: "done",
-    doc: "docs/DESKTOP.md",
-    quote: "On main the app starts with three Bitcoin main-network servers",
+    doc: "docs/SWAPS.md",
+    quote: "On the main network new swaps are closed",
   },
   swapEngineNoCustody: {
     status: "done",

@@ -89,12 +89,22 @@ chain c opens when the chain's own median time past exceeds `T_c`.
 | LTR → BTC | 12 h | 6 h | 6 h | 3 h |
 | BTC → LTR | 12 h | 8 h | 4 h | 1 h |
 
+These hold with `fund_by` 10 minutes and `lock_by` 30 minutes after acceptance, the test networks' deadlines. On main
+the maker waits for K confirmations of the taker's lock for `W = 4 · K1 · θ1` after `fund_by` (θ the chain's block
+interval: Lataris 60 s, Bitcoin 600 s, Ethereum's `finalized` 64 × 12 s), `fund_by` is 10 minutes (2 hours when the
+taker sells BTC, whose deposit must confirm first), `lock_by = fund_by + W`, and D1 and D2 both grow by
+`lock_by − 30 min`; M and R are unchanged. With Bitcoin on either side D1 grows by 1 h 30 min more, and I1's
+drift allowance is 1 h 30 min (Bitcoin's median time past lags its tip by an amount that differs at each read).
+LTR → BTC: `lock_by` 4 h 10 min, D1 17 h 10 min, D2 9 h 40 min; BTC → LTR: `lock_by` 6 h, D1 19 h, D2 9 h 30 min. The taker refuses `lock_by − fund_by < W`, and later `fund_by` or
+`lock_by` than these.
+
 Confirmations: Lataris testnet 10, Bitcoin signet 2, regtest 1 each; main: Lataris 60, Bitcoin 6. Freshness X: a Lataris tip older than 20 blocks of wall-clock time, a Bitcoin tip
 older than 2 hours, is stale.
 
 Each check reads every chain through its sources; a time-left check uses the greater MTP, "is the refund
 open" the lesser.
-- **I1**, before the taker funds: both tips fresh, `fund_by` not passed, `T_c − MTP_c ≥ D_c − 15 min` on both.
+- **I1**, before the taker funds: both tips fresh, `fund_by` not passed, `T_c − MTP_c ≥ D_c − (F + δ)` on both,
+  F the time to fund and δ the drift allowed (5 min; 1 h 30 min on main with Bitcoin): 15 min on the test networks.
 - **I2**, before the maker locks: both tips fresh, `lock_by` not passed, `(T1 − MTP1,max) − (T2 − MTP2,min)
   ≥ M − 30 min`, `T2 − MTP2,max ≥ R + 30 min`.
 - **I3**, before the taker reveals: C2's tip fresh and agreed, `T2 − MTP2,max ≥ R`. Otherwise it never
@@ -150,7 +160,7 @@ Ethereum, C2 = Lataris), each with ETH, USDC (testnet: Circle's Sepolia token) o
 Lataris lock is the same three-leaf tree. When the taker locks on Ethereum: `recipient` = the maker's
 address, `refundTo` = the taker's swap address, `timelock = T1`, `memo` = the memo below. When the maker
 locks: `recipient` = the taker's swap address, `refundTo` = the maker's address, `timelock = T2`, an empty
-memo. D1 7 h, M 4 h, D2 3 h, R 1 h in both directions. Ethereum's time is the latest block's timestamp:
+memo. D1 7 h, M 4 h, D2 3 h, R 1 h in both directions (on main lengthened as above). Ethereum's time is the latest block's timestamp:
 `T_c = timestamp(tip) + D_c`, and its refund opens when the lesser source's latest timestamp passes it.
 Freshness X: 5 minutes. K: the `finalized` block on main, 6 blocks on Sepolia, 2 on a local chain.
 
@@ -208,8 +218,29 @@ every failure case, and end to end against `bitcoind` 32.1 regtest and `latarisd
 ## Security considerations
 - A lying chain source: two independent sources and proofs reduce it; the user's own node removes it.
 - The free option: the taker can wait from the maker's lock to `T2 − R`; bounded by the 60-second quote,
-  `fund_by`, per-swap maximums and spreads. Griefing a maker ties up the attacker's capital for D1; makers cap
-  concurrency, reservations and daily volume.
+  `fund_by`, per-swap maximums and spreads. On main the longer waits lengthen it (D2 grows with `lock_by`), and a
+  taker selling BTC has up to 2 hours to fund; a maker may give less (`fund_by`). Griefing a maker ties up the
+  attacker's capital for D1; makers cap concurrency, reservations, unpaid orders per client (an IPv4 address or an
+  IPv6 /64) and daily volume, and drop an order with no lock of the taker visible anywhere 15 minutes after `fund_by`.
+- Deadlines that do not fit confirmations: a maker that must lock before K confirmations of the taker's lock can
+  arrive never locks, and every swap ends in a refund at T1. The deadlines therefore come from one table per pair of
+  networks (Timeouts), the taker refuses a shorter time to lock, and a test runs real main timings end to end.
+- Hash rate on Lataris when C2 is Lataris (BTC, ETH or a token → LTR): the taker reveals `x` in its Lataris claim
+  with at least R (1 h) left before T2 by the median time past. A miner, or the maker with a miner, holding most of
+  Lataris's hash rate can leave the claim out of its blocks and stamp about 6 blocks in a row up to 2 hours ahead
+  ([BLK-8] allows 7,200 s past a node's clock): the median of the last 11 timestamps then passes T2 within minutes,
+  the maker's refund leaf opens, its refund takes the LTR back, and `x`, read from the unmined claim, claims the
+  taker's BTC before T1. With a share p of the hash rate the chance of the 6 blocks in a row is about p⁶ (53 % at
+  90 %). Raising R above 2 hours stops the timestamp shortcut but not a majority that censors the claim until T2
+  comes. LTR → BTC is not exposed this way (C2 is Bitcoin).
+- **Before swaps open on main** (refused until then, both engines, `check_main_open`): (1) no party controls most
+  of Lataris's hash rate, shown by the share of the largest miner over weeks, or R against C2 = Lataris raised above
+  the timestamp limit with a margin and the censoring risk accepted in writing; (2) `sweepswapdeposit` shipped in the
+  apps with its screen; (3) the share of honest swaps that end in a refund measured below 1 % with main's timings
+  (simulated today: under 1 % per check); (4) for the Ethereum pairs, a pinned main `SwapLock` deployment.
+- A deposit the taker sells is used only once confirmed: a lock and its pre-signed refunds never spend a coin that
+  can still be replaced or renamed. BTC left at a deposit address (late, short, change, a refund) is moved by the
+  wallet only with its swap record (`sweepswapdeposit`).
 - A claim stuck in the mempool past `T2` lets the maker refund and still claim C1 with `x`: claims are bumped
   (RBF), the app keeps a "keep open" notice while claiming.
 - Each maker sees the app's IP address, amounts and hashes.
@@ -223,4 +254,5 @@ every failure case, and end to end against `bitcoind` 32.1 regtest and `latarisd
 `contracts/evm` (the Ethereum revision), `bins/ltr-maker` (maker kit), `docs/SWAPS.md`, `docs/MAKER.md`.
 
 ## Deployment
-Wallet software only. It runs where the policy tree is active: every network, main included, from genesis.
+Wallet software only. It runs where the policy tree is active, from genesis; on the main network new swaps are
+refused until what "Before swaps open on main" lists holds.

@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::extract::ConnectInfo;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::Service;
@@ -90,9 +91,10 @@ impl Open {
     fn add(
         &self,
         id: u64,
-        ip: IpAddr,
+        peer: SocketAddr,
         inner: TowerToHyperService<Router>,
     ) -> (Counted, Arc<Notify>) {
+        let ip = peer.ip().to_canonical();
         let busy = Arc::new(AtomicUsize::new(0));
         let served = Arc::new(AtomicUsize::new(0));
         let close = Arc::new(Notify::new());
@@ -110,6 +112,7 @@ impl Open {
         (
             Counted {
                 inner,
+                peer,
                 busy,
                 served,
             },
@@ -146,10 +149,12 @@ impl Open {
     }
 }
 
-/// Counts the requests a connection is answering, and those it has sent.
+/// Counts the requests a connection is answering, and those it has sent, and gives each request
+/// its peer's address (`ConnectInfo`, which the limit on failed logins counts by).
 #[derive(Clone)]
 struct Counted {
     inner: TowerToHyperService<Router>,
+    peer: SocketAddr,
     busy: Arc<AtomicUsize>,
     served: Arc<AtomicUsize>,
 }
@@ -168,7 +173,8 @@ impl Service<hyper::Request<Incoming>> for Counted {
     type Error = Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
-    fn call(&self, req: hyper::Request<Incoming>) -> Self::Future {
+    fn call(&self, mut req: hyper::Request<Incoming>) -> Self::Future {
+        req.extensions_mut().insert(ConnectInfo(self.peer));
         self.busy.fetch_add(1, Ordering::SeqCst);
         self.served.fetch_add(1, Ordering::SeqCst);
         let busy = Busy(Arc::clone(&self.busy));
@@ -249,7 +255,7 @@ pub(crate) async fn serve(
         };
         let id = next_id;
         next_id = next_id.wrapping_add(1);
-        let (svc, close) = open.add(id, ip, service.clone());
+        let (svc, close) = open.add(id, peer, service.clone());
         let conn = http.serve_connection(TokioIo::new(stream), svc);
         tokio::spawn(run_connection(
             conn,
@@ -526,6 +532,133 @@ mod tests {
         assert!(
             TcpStream::connect(addr).await.is_err(),
             "nothing listens any more"
+        );
+    }
+
+    /// Send `request` from the local address `from` to `addr`; the answer's status.
+    async fn status_from(from: std::net::Ipv4Addr, addr: SocketAddr, request: String) -> u16 {
+        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+        socket
+            .bind(SocketAddr::new(IpAddr::V4(from), 0))
+            .expect("bind");
+        let mut s = socket.connect(addr).await.expect("connect");
+        s.write_all(request.as_bytes()).await.expect("send");
+        let got = String::from_utf8_lossy(&until_closed(&mut s).await).into_owned();
+        got.split(' ')
+            .nth(1)
+            .and_then(|st| st.parse().ok())
+            .unwrap_or_else(|| panic!("no status in {got:?}"))
+    }
+
+    /// Each request carries its peer's address (`ConnectInfo`), which the limit on failed logins
+    /// counts by.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_request_carries_its_peers_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let app = Router::new().route(
+            "/",
+            get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.ip().to_string() }),
+        );
+        let (_stop, stopped) = oneshot::channel::<()>();
+        let _server = tokio::spawn(serve(listener, app, RPC_CAPS, HEADER_READ_TIMEOUT, async {
+            let _ = stopped.await;
+        }));
+        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+        socket
+            .bind(SocketAddr::new(
+                IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 2)),
+                0,
+            ))
+            .expect("bind");
+        let mut s = socket.connect(addr).await.expect("connect");
+        s.write_all(b"GET / HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("send");
+        let got = String::from_utf8_lossy(&until_closed(&mut s).await).into_owned();
+        assert!(got.ends_with("127.0.0.2"), "{got}");
+    }
+
+    /// As on the project's server: the explorer, pool and other services sign in with `--rpcauth`
+    /// users whose generated passwords no request has used yet (the node has just started).
+    /// Wrong passwords from 127.0.0.1 and from 127.0.0.2 to 127.0.0.6 (one source, the machine
+    /// itself) spend the limit, and a service with its generated password still gets in; a
+    /// password a person chose waits.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn generated_rpcauth_passwords_get_in_during_a_local_flood() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let node = Arc::new(
+            ltr_node::Node::open(ltr_node::NodeConfig::new(
+                dir.path(),
+                ltr_primitives::Network::Regtest,
+            ))
+            .expect("node"),
+        );
+        let (generated, explorer) =
+            ltr_rpc::auth::RpcAuthEntry::generate("explorer", ltr_rpc::Role::Read).expect("user");
+        let weak = "correct horse battery staple";
+        let pool =
+            ltr_rpc::auth::RpcAuthEntry::new("pool", ltr_rpc::Role::Mining, weak).expect("user");
+        let auth = Arc::new(
+            ltr_rpc::Auth::create_cookie(dir.path())
+                .expect("cookie")
+                .with_users(vec![explorer, pool])
+                .expect("users"),
+        );
+        let app = ltr_rpc::router(node, None, auth, Arc::new(Notify::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (_stop, stopped) = oneshot::channel::<()>();
+        let _server = tokio::spawn(serve(listener, app, RPC_CAPS, HEADER_READ_TIMEOUT, async {
+            let _ = stopped.await;
+        }));
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"getblockcount","params":[]}"#;
+        let request = |user: &str, password: &str| {
+            format!(
+                "POST / HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                ltr_rpc::Auth::header_for(user, password),
+                body.len()
+            )
+        };
+        let local = |d: u8| std::net::Ipv4Addr::new(127, 0, 0, d);
+        // Sixty wrong passwords at the same time, ten from each of 127.0.0.1 to 127.0.0.6.
+        let guesses: Vec<_> = (0..60u8)
+            .map(|i| {
+                let user = if i % 2 == 0 { "explorer" } else { "pool" };
+                tokio::spawn(status_from(
+                    local(1 + i % 6),
+                    addr,
+                    request(user, &format!("guess{i}")),
+                ))
+            })
+            .collect();
+        let mut answers = Vec::new();
+        for g in guesses {
+            answers.push(g.await.expect("join"));
+        }
+        let free = usize::try_from(ltr_rpc::login_limit::SOURCE_FAILURES_PER_MINUTE).expect("fits");
+        assert_eq!(
+            answers.iter().filter(|st| **st == 401).count(),
+            free,
+            "the six addresses share one source: {answers:?}"
+        );
+        // The generated password, never used before, gets in from any local address.
+        assert_eq!(
+            status_from(local(1), addr, request("explorer", &generated)).await,
+            200
+        );
+        assert_eq!(
+            status_from(local(4), addr, request("explorer", &generated)).await,
+            200
+        );
+        // The chosen one waits, wherever on the machine it comes from.
+        assert_eq!(
+            status_from(local(1), addr, request("pool", weak)).await,
+            429
+        );
+        assert_eq!(
+            status_from(local(5), addr, request("pool", weak)).await,
+            429
         );
     }
 }

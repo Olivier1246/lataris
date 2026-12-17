@@ -26,15 +26,15 @@ use crate::timeouts::{Refusal, Window, i1, i3, refund_open};
 /// How many indices `fresh_index` tries before giving up.
 const FRESH_INDEX_TRIES: u32 = 20;
 
-/// The window of `terms` (the Ethereum pairs' timeouts).
+/// The window of `terms` (the Ethereum pairs' schedule).
 pub(crate) const fn window(terms: &EvmTerms) -> Window {
-    Window {
-        t1: terms.t1,
-        t2: terms.t2,
-        fund_by: terms.fund_by,
-        lock_by: terms.lock_by,
-        timeouts: crate::eth::terms::TIMEOUTS_EVM,
-    }
+    Window::with(
+        terms.t1,
+        terms.t2,
+        terms.fund_by,
+        terms.lock_by,
+        &crate::eth::terms::evm_schedule(terms.lataris, terms.pair.direction),
+    )
 }
 
 impl EvmEngine {
@@ -48,6 +48,7 @@ impl EvmEngine {
         quote: &Signed,
         maker_url: Option<String>,
     ) -> Result<[u8; 16]> {
+        crate::engine::check_main_open(self.lataris)?;
         self.trees_active()?;
         if !quote.verify(maker_pk, &self.genesis) {
             return Err(SwapError::Refused(
@@ -219,6 +220,10 @@ impl EvmEngine {
     }
 
     fn taker_fund(&self, rec: &mut EvmSwapRecord, terms: &EvmTerms) -> Result<()> {
+        if let Err(e) = crate::engine::check_main_open(self.lataris) {
+            self.set_state(rec, State::Abandoned, &format!("{e}: nothing was locked"));
+            return Ok(());
+        }
         if self.clock.now() > terms.fund_by {
             self.set_state(
                 rec,

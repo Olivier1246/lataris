@@ -772,6 +772,93 @@ jobs:
           $miner = Get-ChildItem "$env:RUNNER_TEMP\pkg\lataris-miner-*.zip" | Select-Object -First 1
           node apps/desktop/scripts/smoke.mjs --installer $setup.FullName --miner-zip $miner.FullName --out "$env:RUNNER_TEMP\smoke"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # An install folder outside the user's own folders (finding D-2): an existing folder with files that is not an
+      # earlier installation is refused and left exactly as it was (one prepared with another account's entry and a
+      # planted DLL, one with a person's own files), as is an empty folder another account owns, and an earlier
+      # installation holding a file another account owns; a new folder, and an update over it, get a protected ACL:
+      # this user, SYSTEM and the Administrators with full control, nobody else, read by SID. The default folder (the
+      # smoke above) keeps what it inherits from the profile. The other account is made here and deleted after.
+      - name: an install folder outside the user's folders is refused or private (icacls, Get-Acl by SID)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-ChildItem "$env:RUNNER_TEMP\pkg\*_x64-setup.exe" | Select-Object -First 1
+          $icacls = "$env:SystemRoot\System32\icacls.exe"
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $allowed = @($me, "S-1-5-18", "S-1-5-32-544")
+          $S = [Security.Principal.SecurityIdentifier]
+          function Install($dir, $more) {
+            $p = Start-Process -FilePath $setup.FullName -ArgumentList (@("/S") + $more + @("/D=$dir")) -Wait -PassThru
+            $p.ExitCode
+          }
+          function State($dir) {
+            (Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object { $_.FullName + " " + (Get-Acl -LiteralPath $_.FullName).Sddl + " " + $(if ($_.PSIsContainer) { "" } else { (Get-FileHash -LiteralPath $_.FullName).Hash }) }) -join "`n"
+            (Get-Acl -LiteralPath $dir).Sddl
+          }
+          function Check($path, $protected) {
+            & $icacls $path
+            $acl = Get-Acl -LiteralPath $path
+            if ($protected -and -not $acl.AreAccessRulesProtected) { throw "$path still inherits from the folder above" }
+            $owner = $acl.GetOwner($S).Value
+            if ($allowed -notcontains $owner) { throw "$path belongs to $owner" }
+            foreach ($r in $acl.GetAccessRules($true, $true, $S)) {
+              if ($r.AccessControlType -eq "Allow" -and $allowed -notcontains $r.IdentityReference.Value) { throw "$path lets $($r.IdentityReference.Value) in ($($r.FileSystemRights))" }
+            }
+            foreach ($s in $allowed) {
+              if (-not ($acl.GetAccessRules($true, $true, $S) | Where-Object { $_.IdentityReference.Value -eq $s -and $_.AccessControlType -eq "Allow" -and ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl })) { throw "$path gives $s no full control" }
+            }
+          }
+          # Refused, and left as it was: a folder another account prepared (Authenticated Users may change it, a DLL
+          # planted beside where the app would go), and a folder holding a person's own files.
+          $planted = "C:\LatarisPlanted"
+          New-Item -ItemType Directory -Force $planted | Out-Null
+          & $icacls $planted /grant "*S-1-5-11:(OI)(CI)M" | Out-Null
+          Set-Content -LiteralPath "$planted\version.dll" -Value "not a DLL"
+          $own = "C:\LatarisOwnFiles"
+          New-Item -ItemType Directory -Force $own | Out-Null
+          Set-Content -LiteralPath "$own\notes.txt" -Value "a person's own file"
+          # Another local account, for what it owns.
+          $other = "ltrsmoke$(Get-Random -Maximum 99999)"
+          net user $other "Lt-$(Get-Random)-x9Q" /add | Out-Null
+          try {
+            # An empty folder that account made.
+            $empty = "C:\LatarisOtherEmpty"
+            New-Item -ItemType Directory -Force $empty | Out-Null
+            & $icacls $empty /setowner $other | Out-Null
+            function Refused($dir, $more) {
+              $before = State $dir
+              $code = Install $dir $more
+              if ($code -eq 0) { throw "the installer took $dir" }
+              if ((State $dir) -ne $before) { throw "the installer changed $dir although it refused it" }
+              "refused, unchanged: $dir (exit $code)"
+            }
+            foreach ($dir in @($planted, $own, $empty)) {
+              Refused $dir @()
+              if (Test-Path -LiteralPath "$dir\uninstall.exe") { throw "the installer copied files into $dir" }
+            }
+            # Taken: a new folder, then an update over that installation. Between them, a DLL the other account
+            # owns put into the installation makes the update refuse it, unchanged, until the DLL is gone.
+            $dir = "C:\LatarisTest"
+            foreach ($round in @("install", "planted", "update")) {
+              if ($round -eq "planted") {
+                Set-Content -LiteralPath "$dir\version.dll" -Value "not a DLL"
+                & $icacls "$dir\version.dll" /setowner $other | Out-Null
+                Refused $dir @("/UPDATE")
+                Remove-Item -LiteralPath "$dir\version.dll" -Force
+                continue
+              }
+              $more = if ($round -eq "update") { @("/UPDATE") } else { @() }
+              $code = Install $dir $more
+              if ($code -ne 0) { throw "the installer ($round) ended with $code" }
+              "== after the $round"
+              Check $dir $true
+              foreach ($i in Get-ChildItem -LiteralPath $dir -Recurse -Force) { Check $i.FullName $false }
+            }
+            $p = Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+            "uninstalled: exit $($p.ExitCode)"
+          } finally {
+            net user $other /delete | Out-Null
+          }
       - name: keep the app's log and the screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

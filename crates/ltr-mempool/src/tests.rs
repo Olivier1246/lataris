@@ -973,3 +973,31 @@ fn a_multisig_policy_with_a_repeated_key_is_not_relayed() {
     accept(&mut h, &two_keys).expect("a 2-of-2 of two keys");
     // Consensus refuses it too ([LOCK-3]): see ltr-consensus's lock3_policy_keys_must_be_distinct.
 }
+
+#[test]
+fn a_reorg_verifies_no_unchanged_transaction_again() {
+    // covers: [POL-9] [POL-10]
+    // Review finding M-1: after a one-block reorganisation the mempool offers every transaction
+    // again; those it verified before, under the same rules, are taken from the signature cache.
+    let mut h = harness(110);
+    let waiting: Vec<_> = (1..=3).map(|i| with_fee(&h, cb(&h, i), 10_000)).collect();
+    for t in &waiting {
+        accept(&mut h, t).expect("accept");
+    }
+    let other = with_fee(&h, cb(&h, 4), 10_000);
+    let block = mine(&mut h, vec![other], 10_000);
+    let _ = h.pool.remove_for_block(&block, h.cs.height());
+    assert_eq!(h.pool.len(), 3);
+    h.cs.invalidate_block(block.hash()).expect("invalidate");
+    let hits = h.cs.sig_cache().hits();
+    let r = h.pool.resubmit_after_reorg(block.txs.clone(), &h.cs, NOW);
+    assert_eq!(r.kept, 3);
+    assert_eq!(
+        h.cs.sig_cache().hits() - hits,
+        3,
+        "the three waiting transactions came from the cache"
+    );
+    for t in &waiting {
+        assert!(h.pool.get(&t.txid()).is_some());
+    }
+}

@@ -145,12 +145,10 @@ pub struct Chainstate {
     events: Vec<ChainEvent>,
     /// The valid header (with or without its block) with the most work ([P2P-4]).
     best_header: BlockHash,
-    /// Every known block at height 1, with its time: the ASERT anchors ([DIFF-1]). Almost
-    /// always one entry, which makes finding a chain's anchor constant-time.
-    firsts: Vec<(BlockHash, u64)>,
-    /// Every known block at the end of the launch period, the later ASERT anchor
-    /// (`Params::launch_until`, ADR 0013), kept for the same reason.
-    relaunches: Vec<(BlockHash, Anchor)>,
+    /// The ASERT anchors of every entry but genesis ([DIFF-1]), copied from its parent when it
+    /// is added, so finding them never walks the chain, however many blocks share height 1 or
+    /// the end of the launch period (review finding C-1). Kept in memory only, rebuilt on load.
+    anchors: HashMap<BlockHash, Anchors>,
     /// Transactions whose witnesses the mempool verified ([POL-10]).
     sig_cache: SigCache,
     /// Some block's data or undo data has been deleted by pruning ([CHAIN-5]).
@@ -167,6 +165,14 @@ pub struct Chainstate {
     seeds: seeds::SeedCache,
     /// The keys last pinned in the proof-of-work engine.
     pinned: Vec<BlockHash>,
+}
+
+/// An entry's ASERT anchors ([DIFF-1]): the time of its height-1 ancestor, and its ancestor at
+/// the end of the launch period (`Params::launch_until`, ADR 0013) once it has one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Anchors {
+    first_time: u64,
+    relaunch: Option<Anchor>,
 }
 
 fn outpoint_key(op: &OutPoint) -> Vec<u8> {
@@ -254,8 +260,7 @@ impl Chainstate {
             connect_failures: Vec::new(),
             events: Vec::new(),
             best_header: params.genesis_hash,
-            firsts: Vec::new(),
-            relaunches: Vec::new(),
+            anchors: HashMap::new(),
             sig_cache,
             pruned: false,
             background: None,
@@ -454,8 +459,7 @@ impl Chainstate {
         self.connect_failures.clear();
         self.events.clear();
         self.best_header = self.params.genesis_hash;
-        self.firsts.clear();
-        self.relaunches.clear();
+        self.anchors.clear();
         self.pruned = false;
         self.background = None;
         self.validated_snapshot = None;
@@ -731,14 +735,15 @@ impl Chainstate {
         if parent.height == 0 || height == 1 {
             return first;
         }
-        if let [(_, a)] = self.relaunches.as_slice() {
-            return *a;
-        }
-        self.ancestor(&parent.hash, height)
-            .map_or(first, |e| Anchor {
+        let relaunch = match self.anchors.get(&parent.hash) {
+            Some(a) => a.relaunch,
+            // Not an entry of the index: found the long way.
+            None => self.ancestor(&parent.hash, height).map(|e| Anchor {
                 time: e.header.time,
                 bits: e.header.bits,
-            })
+            }),
+        };
+        relaunch.unwrap_or(first)
     }
 
     /// The time of `entry`'s height-1 ancestor (0 for genesis).
@@ -746,24 +751,35 @@ impl Chainstate {
         if entry.height == 0 {
             return 0;
         }
-        if let [(_, time)] = self.firsts.as_slice() {
-            return *time;
+        match self.anchors.get(&entry.hash) {
+            Some(a) => a.first_time,
+            None => self.ancestor(&entry.hash, 1).map_or(0, |a| a.header.time),
         }
-        self.ancestor(&entry.hash, 1).map_or(0, |a| a.header.time)
     }
 
-    /// Add an entry to the block index.
+    /// Add an entry to the block index, with its ASERT anchors: its own for a block at height 1
+    /// or at the end of the launch period, otherwise its parent's.
     fn insert_entry(&mut self, entry: BlockEntry) {
-        if entry.height == 1 && !self.index.contains_key(&entry.hash) {
-            self.firsts.push((entry.hash, entry.header.time));
-        }
-        let end = self.params.launch_until;
-        if end > 0 && entry.height == end && !self.index.contains_key(&entry.hash) {
-            let a = Anchor {
+        if entry.height > 0 {
+            let parent = self.anchors.get(&entry.header.prev_hash).copied();
+            let own = Anchor {
                 time: entry.header.time,
                 bits: entry.header.bits,
             };
-            self.relaunches.push((entry.hash, a));
+            let end = self.params.launch_until;
+            let anchors = Anchors {
+                first_time: if entry.height == 1 {
+                    own.time
+                } else {
+                    parent.map_or(0, |a| a.first_time)
+                },
+                relaunch: if end > 0 && entry.height == end {
+                    Some(own)
+                } else {
+                    parent.and_then(|a| a.relaunch)
+                },
+            };
+            self.anchors.insert(entry.hash, anchors);
         }
         self.index.insert(entry.hash, entry);
     }
@@ -1676,11 +1692,270 @@ mod tests {
     use super::*;
     use ltr_consensus::testkit::{TestKey, build_block};
     use ltr_primitives::Network;
+    use ltr_primitives::OutputLock;
 
     thread_local! {
         /// Makes [`Chainstate::write_index`] fail, as a full disk would.
         pub(super) static FAIL_INDEX_WRITE: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Steps [`Chainstate::ancestor`] has taken from one entry to its parent.
+        pub(super) static ANCESTOR_STEPS: std::cell::Cell<u64> =
+            const { std::cell::Cell::new(0) };
+    }
+
+    /// The time of `entry`'s height-1 ancestor, found by walking the chain (0 for genesis): the
+    /// definition the anchors kept per entry must agree with.
+    fn anchor_time_walk(cs: &Chainstate, entry: &BlockEntry) -> u64 {
+        if entry.height == 0 {
+            return 0;
+        }
+        cs.ancestor(&entry.hash, 1).map_or(0, |a| a.header.time)
+    }
+
+    /// The ASERT anchor for a child of `parent`, found by walking the chain ([DIFF-1]).
+    fn asert_anchor_walk(cs: &Chainstate, parent: &BlockEntry) -> Anchor {
+        let first = Anchor {
+            time: anchor_time_walk(cs, parent),
+            bits: cs.params.genesis.header.bits,
+        };
+        let height = cs.params.asert_anchor_height(parent.height);
+        if parent.height == 0 || height == 1 {
+            return first;
+        }
+        cs.ancestor(&parent.hash, height).map_or(first, |e| Anchor {
+            time: e.header.time,
+            bits: e.header.bits,
+        })
+    }
+
+    /// Regtest with a launch period that ends at `launch_until`.
+    fn regtest_launch(launch_until: u32) -> &'static Params {
+        let mut p = ltr_consensus::params(Network::Regtest).clone();
+        p.launch_until = launch_until;
+        Box::leak(Box::new(p))
+    }
+
+    /// A mined header on `parent` at `height`, paying `payee`.
+    fn header_on(
+        params: &Params,
+        parent: &BlockHeader,
+        height: u32,
+        time: u64,
+        payee: &OutputLock,
+    ) -> BlockHeader {
+        build_block(params, parent, height, time, payee, Amount::ZERO, vec![]).header
+    }
+
+    /// `n` headers in a row on `parent` (at `height`), one second apart.
+    fn header_chain(params: &Params, parent: BlockHeader, height: u32, n: u32) -> Vec<BlockHeader> {
+        let payee = TestKey::new(1).lock();
+        let mut out = Vec::new();
+        let mut prev = parent;
+        for h in height + 1..=height + n {
+            let next = header_on(params, &prev, h, prev.time + 1, &payee);
+            out.push(next);
+            prev = next;
+        }
+        out
+    }
+
+    const NOW: u64 = 4_000_000_000;
+
+    /// Review finding C-1: with a second header at height 1 (or at the end of the launch period),
+    /// finding a chain's ASERT anchor once walked back to that height for every header, so a node
+    /// syncing headers did work that grew with the chain. Each entry now keeps its anchors, and a
+    /// header costs the same number of steps at height 50 as at height 300.
+    #[test]
+    fn the_asert_anchor_takes_constant_steps_with_two_headers_at_an_anchor_height() {
+        // covers: [DIFF-1]
+        for launch_until in [0, 10] {
+            let dir = tempfile::tempdir().expect("tmp");
+            let params = regtest_launch(launch_until);
+            let mut cs =
+                Chainstate::open(dir.path(), params, ChainConfig::default()).expect("open");
+            let g = params.genesis.header;
+            let chain = header_chain(params, g, 0, 300);
+            // A second header at the anchor height, beside the chain's.
+            let at = launch_until.max(1);
+            let fork_parent = if at == 1 { g } else { chain[at as usize - 2] };
+            let other = header_on(
+                params,
+                &fork_parent,
+                at,
+                fork_parent.time + 7,
+                &TestKey::new(2).lock(),
+            );
+            cs.process_headers(&chain[..299], NOW).expect("headers");
+            cs.process_headers(&[other], NOW).expect("the other header");
+            let mut steps = Vec::new();
+            for e in [&chain[49], &chain[298]] {
+                let entry = cs.entry(&e.hash()).expect("stored").clone();
+                ANCESTOR_STEPS.with(|n| n.set(0));
+                let _ = cs.bits_after(&entry);
+                steps.push(ANCESTOR_STEPS.with(std::cell::Cell::get));
+            }
+            // And a header stored at the top of the chain.
+            ANCESTOR_STEPS.with(|n| n.set(0));
+            cs.process_headers(&chain[299..], NOW).expect("header");
+            steps.push(ANCESTOR_STEPS.with(std::cell::Cell::get));
+            assert!(
+                steps.iter().all(|s| *s == steps[0]),
+                "launch_until {launch_until}: steps at heights 50, 299 and storing 300: {steps:?}"
+            );
+        }
+    }
+
+    /// A small deterministic generator (xorshift64*), so a failure names its seed.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            let n = u64::try_from(n.max(1)).unwrap_or(u64::MAX);
+            usize::try_from(self.next() % n).unwrap_or(0)
+        }
+    }
+
+    /// Every entry's anchors, as kept and as walked; they must be the same.
+    fn anchors_agree(cs: &Chainstate, what: &str) -> HashMap<BlockHash, (u64, Anchor)> {
+        let mut seen = HashMap::new();
+        for e in cs.index.values() {
+            let kept = (cs.anchor_time(e), cs.asert_anchor(e));
+            let walked = (anchor_time_walk(cs, e), asert_anchor_walk(cs, e));
+            assert_eq!(
+                kept, walked,
+                "{what}: block {} at height {}",
+                e.hash, e.height
+            );
+            seen.insert(e.hash, kept);
+        }
+        seen
+    }
+
+    /// Review finding C-1: the anchors kept per entry are those the walk finds, for every entry
+    /// (valid, failed, child of a failed one) on random trees of forks at height 1 and at the
+    /// end of the launch period, after a batch whose write failed, and after a restart.
+    #[test]
+    fn kept_anchors_equal_the_walk_on_random_forks_and_after_a_restart() {
+        // covers: [DIFF-1]
+        let launch_until = 6;
+        let params = regtest_launch(launch_until);
+        let payees = [TestKey::new(1).lock(), TestKey::new(2).lock()];
+        let mut relaunch_forks = 0;
+        for seed in 1..=12u64 {
+            let dir = tempfile::tempdir().expect("tmp");
+            let mut cs =
+                Chainstate::open(dir.path(), params, ChainConfig::default()).expect("open");
+            let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            // Every header made so far, with its height; the stored ones may be parents. Three
+            // blocks at height 1 to begin with.
+            let g = params.genesis.header;
+            let mut known: Vec<(BlockHeader, u32)> = vec![(g, 0)];
+            for i in 1..=3 {
+                let h = header_on(params, &g, 1, g.time + i, &payees[0]);
+                cs.process_headers(&[h], NOW).expect("block 1");
+                known.push((h, 1));
+            }
+            for _ in 0..90 {
+                // Mostly a recent header, often one near an anchor height, so forks gather there.
+                let pick = match rng.below(4) {
+                    0 => rng.below(known.len()),
+                    1 => {
+                        let near: Vec<usize> = (0..known.len())
+                            .filter(|i| [0, launch_until - 1].contains(&known[*i].1))
+                            .collect();
+                        near[rng.below(near.len())]
+                    }
+                    _ => known.len() - 1 - rng.below(known.len().min(4)),
+                };
+                let (parent, height) = known[pick];
+                if cs.entry(&parent.hash()).is_none() {
+                    continue;
+                }
+                let run = 1 + u32::try_from(rng.below(5)).unwrap_or(0);
+                let mut batch = Vec::new();
+                let mut prev = parent;
+                for h in height + 1..=height + run {
+                    // Now and then a time at or below the parent's median: stored as failed, with
+                    // the headers after it as its failed children.
+                    let time = if rng.below(12) == 0 {
+                        prev.time.saturating_sub(1_000_000)
+                    } else {
+                        prev.time + 1 + u64::try_from(rng.below(900)).unwrap_or(0)
+                    };
+                    let payee = &payees[rng.below(2)];
+                    let next = header_on(params, &prev, h, time, payee);
+                    batch.push(next);
+                    prev = next;
+                }
+                let fail_write = rng.below(10) == 0;
+                FAIL_INDEX_WRITE.with(|f| f.set(fail_write));
+                let _ = cs.process_headers(&batch, NOW);
+                FAIL_INDEX_WRITE.with(|f| f.set(false));
+                for (i, h) in batch.iter().enumerate() {
+                    known.push((*h, height + 1 + u32::try_from(i).unwrap_or(0)));
+                }
+            }
+            let before = anchors_agree(&cs, &format!("seed {seed}"));
+            if cs
+                .index
+                .values()
+                .filter(|e| e.height == launch_until)
+                .count()
+                > 1
+            {
+                relaunch_forks += 1;
+            }
+            drop(cs);
+            let cs = Chainstate::open(dir.path(), params, ChainConfig::default()).expect("reopen");
+            let after = anchors_agree(&cs, &format!("seed {seed}, reopened"));
+            assert_eq!(
+                before, after,
+                "seed {seed}: the same anchors after a restart"
+            );
+        }
+        assert!(
+            relaunch_forks >= 6,
+            "forks at the end of the launch period: {relaunch_forks} of 12"
+        );
+    }
+
+    /// Review finding C-1, measured: storing `n` headers in batches of 2,000, without and with a
+    /// second header at height 1 stored first. Run with `--ignored --nocapture`, in release.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn measure_header_sync_with_and_without_a_second_block_1() {
+        let n: u32 = std::env::var("LTR_C1_HEADERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(50_000);
+        let params = regtest_launch(0);
+        let g = params.genesis.header;
+        let chain = header_chain(params, g, 0, n);
+        let other = header_on(params, &g, 1, g.time + 7, &TestKey::new(2).lock());
+        for extra in [false, true] {
+            let dir = tempfile::tempdir().expect("tmp");
+            let mut cs =
+                Chainstate::open(dir.path(), params, ChainConfig::default()).expect("open");
+            if extra {
+                cs.process_headers(&[other], NOW).expect("the other header");
+            }
+            let began = std::time::Instant::now();
+            for batch in chain.chunks(2_000) {
+                cs.process_headers(batch, NOW).expect("headers");
+            }
+            let took = began.elapsed();
+            println!(
+                "C-1 measurement: {n} headers, second block 1: {extra}: {:.3} s",
+                took.as_secs_f64()
+            );
+        }
     }
 
     #[test]

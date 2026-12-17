@@ -410,17 +410,20 @@ impl Handler {
     pub(super) fn on_block(&mut self, id: PeerId, block: &Block) {
         let hash = block.hash();
         // [P2P-5]: a block nobody asked this peer for is stored only if it ends a chain with more
-        // work than the tip (and at least the minimum chain work).
+        // work than the tip (and at least the minimum chain work). One whose chain has exactly the
+        // tip's work is dropped without a score: an honest miner that found a block at the tip's
+        // height a moment after another sends just that (review finding P-1).
         let requested = self
             .peers
             .get(&id)
             .is_some_and(|p| p.blocks_in_flight.contains_key(&hash));
         if !requested {
-            let (have, wanted) = {
+            let (have, wanted, tie) = {
                 let st = self.node.state();
                 (
                     st.chain.entry(&hash).is_some_and(BlockEntry::has_data),
                     st.chain.unrequested_block_wanted(&block.header),
+                    st.chain.claimed_chain_work(&block.header) == Some(st.chain.tip().chainwork),
                 )
             };
             match (have, wanted) {
@@ -429,6 +432,10 @@ impl Handler {
                 (false, None) => {
                     // Its parent is unknown: learn the headers in between; nothing is stored.
                     self.start_headers_sync(id);
+                    return;
+                }
+                (false, Some(false)) if tie => {
+                    tracing::debug!(peer = id, block = %hash, "an unrequested block with the tip's work: dropped");
                     return;
                 }
                 (false, Some(false)) => {

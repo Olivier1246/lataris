@@ -523,8 +523,9 @@ checked before allocation ([SER-4]).
   Blocks are connected when all ancestors are present ([CHAIN-1]). A block that was not requested from the peer
   sending it is stored only if the chain it ends has more work than the active tip and at least the network's
   `minimum_chain_work` ([P2P-19]), counting the work its header claims (checked when the block is validated).
-  Otherwise it is dropped: one whose parent is unknown is answered as in [P2P-4], any other scores 10
-  ([P2P-10]), and one already stored is ignored.
+  Otherwise it is dropped: one whose parent is unknown is answered as in [P2P-4], one whose chain has exactly
+  the active tip's work is dropped without a score (an honest miner that found a block at the tip's height a
+  moment after another sends just that), any other scores 10 ([P2P-10]), and one already stored is ignored.
 - **[P2P-6]** Block announcement. When the active tip changes, a node sends every peer a `headers` message with
   the newly active headers the peer is not known to have, at most 8 (ending at the tip). A peer that misses more
   catches up through [P2P-4].
@@ -574,7 +575,7 @@ checked before allocation ([SER-4]).
   | a send queue past its limit although the peer's messages wait for it to drain ([P2P-11]) | 20 |
   | a transaction that fails a consensus rule at any tip (not one that is only early: non-final, sequence-locked, or spending an immature coinbase, which an honest peer ahead of us relays) | 10 |
   | a message before the handshake completes, or a second `version` | 10 |
-  | a block not requested from the peer, without more work than the tip ([P2P-5]) | 10 |
+  | a block not requested from the peer, with less work than the tip ([P2P-5]; exactly the tip's work: dropped, no score) | 10 |
   | every 10th `headers` message in a row that does not connect | 20 |
 
   A message that does not decode during the handshake disconnects the peer without a score: the peer is
@@ -759,9 +760,9 @@ checked before allocation ([SER-4]).
   lowers the difficulty, so a long header chain forking far below the tip can be cheap to make. Storing every
   such header would let anyone fill a node's memory and disk. A header chain is therefore stored only once it is
   shown to carry enough work.
-  1. **Threshold.** Each network has its own `minimum_chain_work` (§6.1 parameters, not consensus). It is 0 on
+  1. **Threshold.** Each network has its own `minimum_chain_work` (§6.1 parameters, not consensus). It was 0 on
      every network at launch, a new chain having no work to require; a release raises a network's value to
-     the work of a recent block once its chain has some (the public testnet, devnet, first). Then
+     the work of a recent block once its chain has some (main: the work of block 2,500). Then
      `threshold = max(minimum_chain_work, work of the tip − 6 × work of the tip's block)`.
   2. **Pre-sync.** When a `headers` message (or a compact block's header, [P2P-17]) connects to a stored header
      (the *fork point*; headers already stored are skipped) and the chain it forms has less work than
@@ -1053,7 +1054,8 @@ Identifiers are `[POL-n]`; they are tested like consensus rules.
   keyed by `TaggedHash("LTR/sigcache", genesis_hash ‖ rules ‖ wtxid ‖ the spent outputs as TxOut encodings,
   in input order)`, where `rules` is one byte saying which witness rules applied (bit 0: [LOCK-6] and
   [LOCK-7]; bit 1: [PT-TREE]), from the height of the block (or of the next block, for the mempool). A
-  node skips verifying them again when they arrive in a block. The key covers every input of the
+  node skips verifying them again when they arrive in a block, or when the mempool offers them again after a
+  reorganisation ([POL-9]; the entry then stays for the block). The key covers every input of the
   verification (the wtxid commits to the witnesses, `rules` to which meanings the spent versions had), so a hit gives the same answer as verifying, and only
   successes are stored. The cache is bounded (100,000 entries by default, oldest evicted first) and an entry is
   dropped once its block connects.

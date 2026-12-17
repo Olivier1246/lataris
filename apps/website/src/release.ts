@@ -32,6 +32,9 @@ export const MACOS_MINIMUM: string = tauriMacos.bundle.macOS.minimumSystemVersio
  * first release that has the APKs (docs/RELEASE.md, "Android"); nothing else changes. */
 export const ANDROID_RELEASED: boolean = true;
 
+/** The macOS files' own list of SHA-256 hashes (release-desktop.yml), signed by the maintainers like SHA256SUMS: the .dmg files are in it, not in SHA256SUMS, which names the list (docs/RELEASE.md, "Assembling"). */
+export const MACOS_SUMS_FILE = "SHA256SUMS.macos";
+
 /** The Android release's own list of SHA-256 hashes (release-android.yml), signed by the maintainers like SHA256SUMS. */
 export const ANDROID_SUMS_FILE = "SHA256SUMS.android";
 
@@ -119,6 +122,9 @@ export function downloadUrl(id: FileId): string {
 
 /** The link to the release's SHA256SUMS. */
 export const SHA256SUMS_URL = `${DOWNLOAD_BASE}${SHA256SUMS_FILE}`;
+
+/** The link to the macOS release's SHA256SUMS.macos. */
+export const MACOS_SUMS_URL = `${DOWNLOAD_BASE}${MACOS_SUMS_FILE}`;
 
 /** The link to the Android release's SHA256SUMS.android. */
 export const ANDROID_SUMS_URL = `${DOWNLOAD_BASE}${ANDROID_SUMS_FILE}`;

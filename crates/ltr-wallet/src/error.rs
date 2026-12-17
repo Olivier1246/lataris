@@ -17,6 +17,10 @@ pub enum WalletError {
         "the wallet database is encrypted and the wallet is locked: unlock it to read or change addresses, history or labels"
     )]
     DbLocked,
+    /// The keys were asked for by someone who may use only an unlock of their own (a browser
+    /// session), and someone else made the current unlock ([`crate::UnlockOrigin`]).
+    #[error("{0}")]
+    UnlockedElsewhere(String),
     /// The operation needs private keys, and this is a watch-only wallet.
     #[error("this is a watch-only wallet")]
     WatchOnly,

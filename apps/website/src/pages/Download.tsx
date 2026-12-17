@@ -15,6 +15,8 @@ import {
   file,
   downloadUrl,
   MACOS_MINIMUM,
+  MACOS_SUMS_FILE,
+  MACOS_SUMS_URL,
   type Os,
   RELEASE_PAGE_URL,
   SHA256SUMS_FILE,
@@ -126,7 +128,7 @@ const checkCommands = (x: I18n): { os: Os; label: string; command: string }[] =>
   {
     os: "mac",
     label: x.t("download.check.mac"),
-    command: `shasum -a 256 Lataris_${VERSION}_*.dmg\ngrep .dmg ${SHA256SUMS_FILE}`,
+    command: `shasum -a 256 Lataris_${VERSION}_*.dmg\ngrep .dmg ${MACOS_SUMS_FILE}`,
   },
   { os: "linux", label: x.t("download.check.linux"), command: `sha256sum -c --ignore-missing ${SHA256SUMS_FILE}` },
   ...(ANDROID_RELEASED
@@ -144,6 +146,7 @@ function Check({ visitor }: { visitor: Detected | undefined }) {
         <div className="section-main">
           <p>{x.rich("download.check.p1", { file: SHA256SUMS_FILE, url: SHA256SUMS_URL })}</p>
           <p>{x.t("download.check.p2")}</p>
+          <p>{x.rich("download.check.mac.note", { file: MACOS_SUMS_FILE, url: MACOS_SUMS_URL })}</p>
           {ANDROID_RELEASED && <p>{x.rich("download.check.android.note", { file: ANDROID_SUMS_FILE, url: ANDROID_SUMS_URL })}</p>}
         </div>
         <div className="section-side commands">
@@ -260,7 +263,11 @@ export function DownloadPage() {
       contents={false}
       className="download-page"
       lede={x.t("download.lede")}
-      note={<p className="release-line">{x.rich("download.version", { version: VERSION, url: RELEASE_PAGE_URL })}</p>}
+      note={
+        <p className="release-line">
+          {x.rich("download.version", { version: VERSION, url: RELEASE_PAGE_URL })} {x.t("download.corrected")}
+        </p>
+      }
     >
       {visitor === "phone" && (
         <div className="notice phone-offer">

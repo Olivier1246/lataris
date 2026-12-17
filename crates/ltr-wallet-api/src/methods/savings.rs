@@ -15,8 +15,11 @@ use ltr_wallet::{
 use serde_json::{Value, json};
 
 use super::control::fee_limits;
-use super::{Params, R, WALLET_ERROR, amounts, broadcast, fee_rate, lock, required, wallet_err};
-use crate::host::Host;
+use super::{
+    Params, R, WALLET_ERROR, amounts, broadcast, fee_rate, lock, refuse_unlocked_elsewhere,
+    required, wallet_err,
+};
+use crate::host::{Host, UnlockOrigin};
 
 /// One savings lock: its kind, version, program, encoding, its address where savings are
 /// active (`active`; [ADDR-1], ADR 0020), and where its keys are.
@@ -236,7 +239,7 @@ fn check_expected(plan: &MigrationPlan, expected: Option<&[Vec<String>]>) -> Res
 /// shows the plan and changes nothing; a run sends the batches that are due now and keeps the rest
 /// as the migration in progress, and with `expect_batches` (the coins of each batch as the dry
 /// run listed them) refuses unless its plan is that one. `cancel` ends a migration in progress.
-pub(super) fn migrate(svc: &dyn Host, p: &Params<'_>) -> R {
+pub(super) fn migrate(svc: &dyn Host, p: &Params<'_>, own: Option<&UnlockOrigin>) -> R {
     let dry_run = p.opt_bool(0, "dry_run")?.unwrap_or(true);
     let rate = fee_rate(svc, p.opt_u64(1, "fee_rate")?);
     let batches = p.opt_u64(2, "batches")?.unwrap_or(1);
@@ -266,7 +269,7 @@ pub(super) fn migrate(svc: &dyn Host, p: &Params<'_>) -> R {
         set(&mut v, "dry_run", json!(true));
         return Ok(v);
     }
-    run(svc, &w, &options, expected.as_deref())
+    run(svc, &w, &options, expected.as_deref(), own)
 }
 
 /// A run of `migrate`: sign and send the batches due now, and keep the rest. The new locks of
@@ -278,6 +281,7 @@ fn run(
     w: &Mutex<Wallet>,
     options: &MigrationOptions,
     expected: Option<&[Vec<String>]>,
+    own: Option<&UnlockOrigin>,
 ) -> R {
     let limits = options.limits;
     let _one_at_a_time = svc
@@ -286,6 +290,8 @@ fn run(
         .unwrap_or_else(PoisonError::into_inner);
     let (plan, txs, start, end) = {
         let mut g = lock(w);
+        // A browser session's run signs only with its own unlock, checked under this lock.
+        refuse_unlocked_elsewhere(&mut g, own)?;
         // Where savings are refused, say why before asking for the password.
         g.check_savings().map_err(|e| wallet_err(&e))?;
         if g.is_locked() {

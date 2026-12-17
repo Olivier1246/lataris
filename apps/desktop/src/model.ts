@@ -950,9 +950,14 @@ export function minerFileChoosable(file: MinerFile): boolean {
 /** The shares of the processor mining may use. */
 export const MINE_SHARES = [25, 50, 75, 100] as const;
 
+/** The notice about the update: a newer version, or a corrected build of this one. */
+export function availableText(version: string, corrected: boolean): string {
+  return corrected ? t("panels.corrected_build_available", { version }) : t("panels.version_available", { version });
+}
+
 /** The notice about the update. */
 export type UpdateLine =
-  | { kind: "available"; version: string }
+  | { kind: "available"; version: string; corrected: boolean }
   | { kind: "no_keys" }
   | { kind: "off" }
   | { kind: "error"; error: string }
@@ -961,7 +966,7 @@ export type UpdateLine =
 
 /** What the About box says about updates: a newer version beats everything, then why there is no answer. */
 export function updateLine(u: UpdateView): UpdateLine {
-  if (u.available) return { kind: "available", version: u.available };
+  if (u.available) return { kind: "available", version: u.available, corrected: u.corrected };
   if (!u.keys_built_in) return { kind: "no_keys" };
   if (!u.enabled) return { kind: "off" };
   if (u.error) return { kind: "error", error: u.error };

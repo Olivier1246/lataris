@@ -19,8 +19,9 @@ use crate::timeouts::{Refusal, Window, confirmations, i1, i3, refund_open};
 
 /// How many indices `fresh_index` tries before giving up.
 const FRESH_INDEX_TRIES: u32 = 20;
-/// Fee target (blocks) of the funding transaction.
-const FUND_TARGET: u16 = 6;
+/// Fee target (blocks) of the funding transaction: the maker needs it K deep before `lock_by`
+/// ([`crate::timeouts::LOCK_WAIT_MULTIPLE`] counts on it being mined about a block after it is sent).
+const FUND_TARGET: u16 = 2;
 /// Fee target (blocks) of the taker's claim.
 const CLAIM_TARGET: u16 = 2;
 /// The funding transaction pays at most this share of the swap amount in fees, in basis points
@@ -37,6 +38,7 @@ impl Engine {
         quote: &Signed,
         maker_url: Option<String>,
     ) -> Result<[u8; 16]> {
+        self.new_swaps_open()?;
         if !quote.verify(maker_pk, &self.genesis) {
             return Err(SwapError::Refused(
                 "the quote is not signed by this maker".into(),
@@ -113,6 +115,7 @@ impl Engine {
             log: Vec::new(),
             version: 0,
             ltr_fees: crate::lataris::bump::LtrFees::default(),
+            sweeps: Vec::new(),
         };
         rec.sibling = Some(terms.lataris_tree(&*self.rules)?.taker_sibling().to_bytes());
         rec.note(self.clock.now(), "terms signed and both locks rebuilt");
@@ -163,6 +166,10 @@ impl Engine {
     }
 
     fn taker_fund(&self, rec: &mut SwapRecord, terms: &Terms) -> Result<()> {
+        if let Err(e) = self.new_swaps_open() {
+            self.set_state(rec, State::Abandoned, &format!("{e}: nothing was locked"));
+            return Ok(());
+        }
         let now = self.clock.now();
         if now > terms.fund_by {
             self.set_state(

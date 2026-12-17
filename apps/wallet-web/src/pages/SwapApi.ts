@@ -222,6 +222,37 @@ export interface SwapStatus {
   can_withdraw?: boolean;
   /** Every fee bump of the swap's Lataris transactions, oldest first. */
   ltr_fees?: LtrBump[];
+  /** Bitcoin pairs: what the swap's deposit address holds (null when it has none to show). */
+  deposit_left?: DepositLeft | null;
+  /** Something at the deposit address may be moved now (`sweepswapdeposit`). */
+  can_sweep?: boolean;
+}
+
+/** What a swap's Bitcoin deposit address holds (`getswap`'s `deposit_left`, Bitcoin pairs): amounts as decimal text with their `_units`. */
+export interface DepositLeft {
+  address: string;
+  /** Everything there, confirmed or not. */
+  total: string;
+  total_units: number;
+  /** What `sweepswapdeposit` may move now. */
+  sweepable: string;
+  sweepable_units: number;
+  /** Why some of it waits (the first reason met), or null. */
+  held: "unconfirmed" | "needed_to_fund" | "swap_output" | "sweep_pending" | null;
+}
+
+/** `sweepswapdeposit`: what was sent (after the fee), the fee, and whether it went out. */
+export interface SweepResult {
+  txid: string;
+  amount: string;
+  amount_units: number;
+  fee: string;
+  fee_units: number;
+  /** Sent to the Bitcoin servers; false: stored, and the next call sends it again (`not_sent` says why). */
+  sent: boolean;
+  /** A sweep stored earlier, sent again instead of a new one. */
+  again: boolean;
+  not_sent: string | null;
 }
 
 export interface Restored {
@@ -245,6 +276,9 @@ export const swaps = {
   cancel: (id: string) => rpc<{ state: SwapState }>("cancelswap", { id }),
   refund: (id: string) => rpc<{ state: SwapState }>("refundswap", { id }),
   withdraw: (id: string) => rpc<{ state: SwapState }>("withdrawswap", { id }),
+  /** Move what the deposit address holds and the swap does not need to `btcAddress`; `feeRate` in sat/vB (default: the servers' estimate). */
+  sweep: (id: string, btcAddress: string, feeRate?: number) =>
+    rpc<SweepResult>("sweepswapdeposit", { id, btc_address: btcAddress, ...(feeRate === undefined ? {} : { fee_rate: feeRate }) }),
   restore: () => rpc<Restored>("restoreswaps"),
   addMaker: (url: string, name?: string) => rpc<Maker>("addswapmaker", name ? { url, name } : { url }),
   removeMaker: (url: string) => rpc<null>("removeswapmaker", { url }),
@@ -559,6 +593,51 @@ export function checkBtcAddress(text: string, hrp: string): { ok: true; address:
 /** The wallet must be unlocked first (-13). */
 export function needsUnlock(e: unknown): boolean {
   return e instanceof ApiError && e.code === Code.UNLOCK_NEEDED;
+}
+
+/**
+ * A refusal of `sweepswapdeposit` the wallet words only in English (reason `swap_refused`), in the reader's
+ * language; null for any other failure, which `errorText` words by its reason.
+ */
+export function sweepErrorText(e: unknown): string | null {
+  if (!(e instanceof ApiError) || e.reason !== "swap_refused") return null;
+  if (/would be dust/i.test(e.message)) return t("swap.sweep_error_dust");
+  if (/\(10 % of the|above the most allowed/i.test(e.message)) return t("swap.sweep_error_fee");
+  if (/nothing to move/i.test(e.message)) return t("swap.sweep_error_nothing");
+  if (/deposit address itself/i.test(e.message)) return t("swap.sweep_error_own_address");
+  return null;
+}
+
+/** Why part of a deposit address's coins cannot be moved yet, with how much; null when nothing waits. */
+export function heldText(d: DepositLeft): string | null {
+  const units = d.total_units - d.sweepable_units;
+  if (units <= 0 || d.held === null) return null;
+  const amount = `${formatCoins(units)}${NBSP}BTC`;
+  switch (d.held) {
+    case "unconfirmed":
+      return t("swap.sweep_held_unconfirmed", { amount });
+    case "sweep_pending":
+      return t("swap.sweep_held_pending", { amount });
+    case "needed_to_fund":
+      return t("swap.sweep_held_needed_to_fund", { amount });
+    case "swap_output":
+      return t("swap.sweep_held_swap_output", { amount });
+  }
+}
+
+/** Coins lie at the swap's deposit address (any amount, confirmed or not). */
+export function hasDepositLeft(s: Pick<SwapStatus, "deposit_left">): boolean {
+  return (s.deposit_left?.total_units ?? 0) > 0;
+}
+
+/** Every pair is closed (on the main network: new swaps are refused there, existing ones go on). */
+export function swapsClosed(info: Pick<SwapInfo, "pairs">): boolean {
+  return info.pairs.length > 0 && info.pairs.every((p) => !p.available);
+}
+
+/** Why a new swap cannot start although swaps can be used: on the main network they are closed, elsewhere the first pair's reason. */
+export function closedText(info: Pick<SwapInfo, "network" | "pairs">): string {
+  return info.network === "main" ? t("swap.swaps_are_closed_on_the_main_network") : reasonText(info.pairs[0]?.reason ?? null);
 }
 
 /** The maker's quote ran out before the swap started: ask for new quotes. */

@@ -22,9 +22,11 @@ type Handler = (params: Json) => unknown;
 
 class RpcError extends Error {
   code: number;
-  constructor(code: number, message: string) {
+  data: Json | undefined;
+  constructor(code: number, message: string, data?: Json) {
     super(message);
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -256,6 +258,27 @@ const SWAPS: Record<string, Json> = {
       { code: "maker_late", detail: "" },
     ],
   }),
+  // A refund that came back to the deposit address, and what a person can do about it: move it to an address of their own.
+  "deposit-left": sellBtc("deposit-left", {
+    state: "refunded",
+    step: 2,
+    next: "none",
+    own_lock: leg("bitcoin", BTC_LOCK_TX, 6, 2),
+    refund: leg("bitcoin", REFUND_TX, 3, 1),
+    refund_open: true,
+    refund_in: 0,
+    deposit_left: { address: DEPOSIT, ...amounts("total", "0.002"), ...amounts("sweepable", "0.002"), held: null },
+    can_sweep: true,
+  }),
+  // A swap that stopped before the lock, with Bitcoin at its deposit address (one part confirmed, one not yet).
+  "abandoned-deposit": sellBtc("abandoned-deposit", {
+    state: "abandoned",
+    step: 1,
+    next: "none",
+    refund_in: 0,
+    deposit_left: { address: DEPOSIT, ...amounts("total", "0.0005"), ...amounts("sweepable", "0.0003"), held: "unconfirmed" },
+    can_sweep: true,
+  }),
   "refund-btc": sellBtc("refund-btc", {
     state: "refund_pending",
     step: 2,
@@ -284,6 +307,8 @@ const LAMP: Record<string, string> = {
   refunding: en["swap.refunding"],
   refunded: en["swap.refunded"],
   abandoned: en["swap.stopped"],
+  "abandoned-deposit": en["swap.stopped"],
+  "deposit-left": en["swap.refunded"],
   attention: en["swap.needs_attention"],
   "refund-btc": en["swap.needs_attention"],
 };
@@ -350,7 +375,7 @@ async function mock(page: Page, over: Record<string, Handler> = {}) {
       await route.fulfill({ json: { jsonrpc: "2.0", id: req.id, result: await f(params) } });
     } catch (e) {
       if (!(e instanceof RpcError)) throw e;
-      await route.fulfill({ json: { jsonrpc: "2.0", id: req.id, error: { code: e.code, message: e.message } } });
+      await route.fulfill({ json: { jsonrpc: "2.0", id: req.id, error: { code: e.code, message: e.message, ...(e.data ? { data: e.data } : {}) } } });
     }
   });
   return calls;
@@ -686,6 +711,158 @@ test("@flow cancel and refund now: shown only when the service allows them; canc
   await expect.poll(() => called(calls, "refundswap").map((c) => c.params)).toEqual([{ id: "refund-btc" }]);
 });
 
+test("@flow the sweep screen: shown only when the service says something can be moved; the stopped swap's sentence names the coins", async ({ page }) => {
+  await mock(page);
+  await page.goto("/swaps/maker-locked");
+  await expect(page.locator(".swap-run h2").first()).toBeAttached();
+  await expect(page.locator(".sweep")).toHaveCount(0);
+  await page.goto("/swaps/refunded");
+  await expect(page.locator(".track-step").last()).toContainText("came back");
+  await expect(page.locator(".sweep")).toHaveCount(0);
+
+  await page.goto("/swaps/deposit-left");
+  const panel = page.locator(".sweep");
+  await expect(panel.getByRole("heading", { name: en["swap.sweep_title"] })).toBeVisible();
+  await expect(panel).toContainText(/0\.002\sBTC can be moved to a Bitcoin address of your own\./);
+
+  // Stopped before the lock, with Bitcoin at the deposit address: the sentence says it is still there and is the person's.
+  await page.goto("/swaps/abandoned-deposit");
+  await expect(page.getByText(en["swap.this_swap_stopped_with_coins_at_the_deposit"])).toBeVisible();
+  await expect(page.getByText(en["swap.this_swap_stopped_before_your_coins_were_locked"])).toHaveCount(0);
+  await expect(page.locator(".sweep")).toContainText(/0\.0003\sBTC can be moved/);
+  await expect(page.locator(".sweep")).toContainText(/0\.0002\sBTC more cannot be moved yet: some of it is not confirmed\./);
+  // With nothing at the address the old sentence stays.
+  await page.goto("/swaps/abandoned");
+  await expect(page.getByText(en["swap.this_swap_stopped_before_your_coins_were_locked"])).toBeVisible();
+});
+
+test("@flow sweep: the address is checked, the check shows amount, address and the fee honestly, then it is sent and the result stays", async ({ page }) => {
+  let swept = false;
+  const calls = await mock(page, {
+    getswap: (p) => {
+      const s = SWAPS[String(p.id)] as Json;
+      // Once the sweep is sent the coins are no longer movable: the screen keeps the result.
+      return p.id === "deposit-left" && swept ? { ...s, can_sweep: false, deposit_left: { ...(s.deposit_left as Json), held: "sweep_pending", ...amounts("sweepable", "0") } } : s;
+    },
+    sweepswapdeposit: () => {
+      swept = true;
+      return { txid: BTC_LOCK_TX, ...amounts("amount", "0.00198"), ...amounts("fee", "0.00002"), sent: true, again: false, not_sent: null };
+    },
+  });
+  await page.goto("/swaps/deposit-left");
+  const panel = page.locator(".sweep");
+  const field = panel.getByLabel(en["swap.your_bitcoin_address"]);
+  // An address of another network is refused where the field is; nothing is asked of the service.
+  await field.fill("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq");
+  await panel.getByRole("button", { name: en["swap.sweep_review"] }).click();
+  await expect(panel.getByText("Use a Bitcoin address that starts with tb1.")).toBeVisible();
+  await expect(panel.getByRole("group")).toHaveCount(0);
+
+  await field.fill(` ${BTC_ADDR.toUpperCase()} `);
+  await panel.getByRole("button", { name: en["swap.sweep_review"] }).click();
+  const check = panel.getByRole("group", { name: en["swap.sweep_check_title"] });
+  await expect(check).toBeVisible();
+  await expect(check).toContainText("0.00200000");
+  await expect(check.locator(".hash")).toHaveText(new RegExp(BTC_ADDR.replace(/(.{4})/g, "$1\\s*")));
+  await expect(check).toContainText(en["swap.sweep_fee_text"]);
+  await expect(check).toContainText(en["swap.sweep_final"]);
+  await expect(check.getByRole("button", { name: en["swap.sweep_back"] })).toBeFocused();
+  expect(called(calls, "sweepswapdeposit")).toHaveLength(0);
+
+  // Back keeps what was typed; checking again and sending asks the service once, with the address in lower case.
+  await check.getByRole("button", { name: en["swap.sweep_back"] }).click();
+  await expect(field).toHaveValue(` ${BTC_ADDR.toUpperCase()} `);
+  await panel.getByRole("button", { name: en["swap.sweep_review"] }).click();
+  await panel.getByRole("button", { name: en["swap.sweep_send"] }).click();
+  await expect.poll(() => called(calls, "sweepswapdeposit").map((c) => c.params)).toEqual([{ id: "deposit-left", btc_address: BTC_ADDR }]);
+  await expect(panel.getByText(en["swap.sweep_sent"])).toBeVisible();
+  await expect(panel).toContainText("0.00198000");
+  await expect(panel).toContainText("0.00002000");
+  await expect(panel.locator(".hash", { hasText: BTC_LOCK_TX.slice(0, 8) })).toBeVisible();
+  // The coins are no longer movable (the page reads the swap again), yet the result stays and the form is gone.
+  await expect.poll(() => called(calls, "getswap").length).toBeGreaterThan(1);
+  await expect(panel.getByText(en["swap.sweep_sent"])).toBeVisible();
+  await expect(panel.getByRole("button", { name: en["swap.sweep_review"] })).toHaveCount(0);
+});
+
+test("@flow sweep failures: a locked wallet, a wallet unlocked elsewhere, dust, the fee cap, a wrong network's address, servers that disagree", async ({ page }) => {
+  let failure: RpcError | null = null;
+  const calls = await mock(page, {
+    sweepswapdeposit: () => {
+      if (failure) throw failure;
+      return { txid: BTC_LOCK_TX, ...amounts("amount", "0.00198"), ...amounts("fee", "0.00002"), sent: true, again: false, not_sent: null };
+    },
+  });
+  await page.goto("/swaps/deposit-left");
+  const panel = page.locator(".sweep");
+  const attempt = async (e: RpcError) => {
+    failure = e;
+    await panel.getByLabel(en["swap.your_bitcoin_address"]).fill(BTC_ADDR);
+    await panel.getByRole("button", { name: en["swap.sweep_review"] }).click();
+    await panel.getByRole("button", { name: en["swap.sweep_send"] }).click();
+    await expect(panel.getByRole("alert")).toBeVisible();
+  };
+  await attempt(new RpcError(-13, "unlock the wallet to move a swap's deposit", { reason: "wallet_locked" }));
+  await expect(panel.getByRole("alert")).toContainText(en["swap.unlock_the_wallet_first"]);
+  await expect(panel.getByRole("alert").getByRole("link", { name: en["swap.unlock"] })).toHaveAttribute("href", "/unlock");
+  // The check stays, so a second try is one click.
+  const send = panel.getByRole("button", { name: en["swap.sweep_send"] });
+  const again = async (e: RpcError) => {
+    failure = e;
+    await send.click();
+  };
+  await again(new RpcError(-13, "unlocked elsewhere", { reason: "unlocked_elsewhere" }));
+  await expect(panel.getByRole("alert")).toContainText(en["err.unlocked_elsewhere"]);
+  await again(new RpcError(-4, "42000 sats less a fee of 100 would be dust: nothing worth moving", { reason: "swap_refused" }));
+  await expect(panel.getByRole("alert")).toHaveText(en["swap.sweep_error_dust"]);
+  await again(new RpcError(-4, "the fee would be 6000 sats, more than 5000 (10 % of the 50000 sats moved): choose a lower fee rate or wait", { reason: "swap_refused" }));
+  await expect(panel.getByRole("alert")).toHaveText(en["swap.sweep_error_fee"]);
+  await again(new RpcError(-8, "tb1x is not a Bitcoin address of this network (bc…)", { reason: "swap_bitcoin_address_invalid" }));
+  await expect(panel.getByRole("alert")).toHaveText(en["err.swap_bitcoin_address_invalid"]);
+  await again(new RpcError(-4, "sources disagree", { reason: "swap_sources_disagree" }));
+  await expect(panel.getByRole("alert")).toHaveText(en["err.swap_sources_disagree"]);
+  expect(called(calls, "sweepswapdeposit")).toHaveLength(6);
+  // Going back or editing the address clears the failure.
+  await panel.getByRole("button", { name: en["swap.sweep_back"] }).click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+});
+
+test("@flow sweep stored but not sent: the reason is shown and the same button sends it again", async ({ page }) => {
+  let n = 0;
+  const calls = await mock(page, {
+    sweepswapdeposit: () => {
+      n += 1;
+      return n === 1
+        ? { txid: BTC_LOCK_TX, ...amounts("amount", "0.00198"), ...amounts("fee", "0.00002"), sent: false, again: false, not_sent: "the node refused it: insufficient fee" }
+        : { txid: BTC_LOCK_TX, ...amounts("amount", "0.00198"), ...amounts("fee", "0.00002"), sent: true, again: true, not_sent: null };
+    },
+  });
+  await page.goto("/swaps/deposit-left");
+  const panel = page.locator(".sweep");
+  await panel.getByLabel(en["swap.your_bitcoin_address"]).fill(BTC_ADDR);
+  await panel.getByRole("button", { name: en["swap.sweep_review"] }).click();
+  await panel.getByRole("button", { name: en["swap.sweep_send"] }).click();
+  await expect(panel).toContainText("saved but could not be sent now: the node refused it: insufficient fee.");
+  await panel.getByRole("button", { name: en["swap.sweep_send_again"] }).click();
+  await expect(panel.getByText(en["swap.sweep_sent_again"])).toBeVisible();
+  expect(called(calls, "sweepswapdeposit").map((c) => c.params)).toEqual([
+    { id: "deposit-left", btc_address: BTC_ADDR },
+    { id: "deposit-left", btc_address: BTC_ADDR },
+  ]);
+});
+
+test("@flow on the main network every pair is closed: the page says so, and the swaps already started stay reachable", async ({ page }) => {
+  await mock(page, { getswapinfo: () => swapInfo({ network: "main", pairs: [{ ...BTC_PAIR, available: false, reason: "not_active" }] }) });
+  await page.goto("/swap");
+  await expect(page.getByText(en["swap.swaps_are_closed_on_the_main_network"])).toBeVisible();
+  await expect(page.getByLabel(en["swap.you_pay"], { exact: true })).toHaveCount(0);
+  await page.goto("/swaps");
+  await expect(page.getByRole("table").locator("tbody tr").first()).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByText(en["swap.swaps_are_closed_on_the_main_network"])).toBeVisible();
+  await expect(page.getByRole("link", { name: en["swap.your_swaps"] }).last()).toHaveAttribute("href", "/swaps");
+});
+
 test("@flow your swaps: the list, the empty list, and finding swaps in the recovery words", async ({ page }) => {
   const calls = await mock(page);
   await page.goto("/swaps");
@@ -787,6 +964,22 @@ test("@view swaps not available", async ({ page }) => {
   await page.goto("/swap");
   await expect(page.getByText(en["swap.swaps_need_a_way_to_read_the_bitcoin"])).toBeVisible();
   await screen(page, "swap-unavailable");
+});
+
+test("@view swaps closed on the main network", async ({ page }) => {
+  await mock(page, { getswapinfo: () => swapInfo({ network: "main", pairs: [{ ...BTC_PAIR, available: false, reason: "not_active" }] }) });
+  await page.goto("/swap");
+  await expect(page.getByText(en["swap.swaps_are_closed_on_the_main_network"])).toBeVisible();
+  await screen(page, "swap-closed-main");
+});
+
+test("@view the sweep check", async ({ page }) => {
+  await mock(page);
+  await page.goto("/swaps/deposit-left");
+  await page.locator(".sweep").getByLabel(en["swap.your_bitcoin_address"]).fill(BTC_ADDR);
+  await page.locator(".sweep").getByRole("button", { name: en["swap.sweep_review"] }).click();
+  await expect(page.getByRole("group", { name: en["swap.sweep_check_title"] })).toBeVisible();
+  await screen(page, "swap-sweep-check");
 });
 
 test("@view your swaps", async ({ page }) => {

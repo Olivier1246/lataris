@@ -42,8 +42,8 @@ use ltr_rpc::web::{self, security_headers};
 use serde_json::{Value, json};
 
 use crate::payer::PayerStatus;
-use crate::stamp::StampError;
-use crate::store::{Claim, Refusal, network_key, wide_network_key};
+use crate::stamp::{Checked, StampError};
+use crate::store::{Claim, Refusal, StoreError, network_key, wide_network_key};
 use crate::{Faucet, now, shown_name};
 
 /// The largest request body accepted.
@@ -496,36 +496,76 @@ async fn claim(State(f): F, req: Request) -> Response {
     if let Err(e) = tokio::task::spawn_blocking(move || reader.current_bits(t)).await {
         tracing::warn!(error = %e, "difficulty task failed");
     }
-    if let Err(e) = f.stamps.verify(text("challenge"), &address, nonce, t) {
-        let status = if e == StampError::Busy {
-            StatusCode::SERVICE_UNAVAILABLE
-        } else {
-            StatusCode::BAD_REQUEST
-        };
-        return error(status, stamp_reason(e), &e.to_string());
-    }
+    // The proof of work first: the limits are looked at only for a stamp that meets it, so
+    // nothing about them is learnt without solving one.
+    let checked = match f.stamps.check(text("challenge"), &address, nonce, t) {
+        Ok(c) => c,
+        Err(e) => return stamp_error(e),
+    };
     let ip = f.client_ip.resolve(peer, &headers);
-    record(&f, address, ip, t).await
+    record(&f, address, ip, t, checked).await
 }
 
-/// Check a stamped claim against the limits and record it: `202` with the claim, `429` with the
-/// limit it met, or `500`.
-async fn record(f: &Arc<Faucet>, address: String, ip: IpAddr, t: u64) -> Response {
+/// The answer to a stamp refused: `503` when the faucet holds as many used challenges as it
+/// may (in all or from the client's network), else `400`.
+fn stamp_error(e: StampError) -> Response {
+    let status = if e == StampError::Busy {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    error(status, stamp_reason(e), &e.to_string())
+}
+
+/// What became of a claim with a checked stamp.
+enum Outcome {
+    /// Recorded and queued.
+    Claimed(Claim),
+    /// A limit refused it; its challenge was not used up (unless the claim lost a race at the
+    /// final check).
+    Refused(Refusal),
+    /// Its challenge could not be used up.
+    Stamp(StampError),
+}
+
+/// Check a claim with a checked stamp against the limits and record it: `202` with the claim,
+/// `429` with the limit it met, `400`/`503` when its challenge cannot be used up, or `500`.
+/// The limits are read first, without writing: a claim they refuse leaves its challenge unused
+/// and takes none of the used-challenge slots. Only then is the challenge used up (once: a
+/// second claim with it is refused), and the limits are checked again as the claim is recorded,
+/// in one write transaction, so two claims at once cannot both pass them.
+async fn record(
+    f: &Arc<Faucet>,
+    address: String,
+    ip: IpAddr,
+    t: u64,
+    checked: Checked,
+) -> Response {
     let faucet = Arc::clone(f);
     let result = tokio::task::spawn_blocking(move || {
-        let claimed = faucet.store.claim(&address, ip, &faucet.limits, t);
-        if matches!(claimed, Ok(Ok(_))) {
-            // The claim counts against the hour at once: the next challenge asks for more work
-            // if it crossed a quarter of the budget.
-            if let Err(e) = faucet.update_difficulty(t) {
-                tracing::warn!(error = %e, "cannot read the last hour's claims");
+        let outcome = (|| {
+            if let Some(refusal) = faucet.store.check(&address, ip, &faucet.limits, t)? {
+                return Ok(Outcome::Refused(refusal));
             }
+            if let Err(e) = faucet.stamps.use_up(&checked, ip, t) {
+                return Ok(Outcome::Stamp(e));
+            }
+            Ok::<_, StoreError>(match faucet.store.claim(&address, ip, &faucet.limits, t)? {
+                Ok(c) => Outcome::Claimed(c),
+                Err(r) => Outcome::Refused(r),
+            })
+        })();
+        // The checked stamp, paid or not, and a recorded claim count against the hour at once:
+        // the next challenge asks for more work if they crossed a quarter of the budget.
+        if let Err(e) = faucet.update_difficulty(t) {
+            tracing::warn!(error = %e, "cannot read the last hour's claims");
         }
-        claimed
+        outcome
     })
     .await;
     match result {
-        Ok(Ok(Ok(c))) => {
+        Ok(Ok(Outcome::Stamp(e))) => stamp_error(e),
+        Ok(Ok(Outcome::Claimed(c))) => {
             tracing::info!(id = c.id, address = %c.address, "claim queued");
             let mut v = claim_json(&c);
             if let Some(o) = v.as_object_mut() {
@@ -533,22 +573,22 @@ async fn record(f: &Arc<Faucet>, address: String, ip: IpAddr, t: u64) -> Respons
             }
             json_response(StatusCode::ACCEPTED, &v)
         }
-        Ok(Ok(Err(Refusal::Address { retry_after }))) => too_many(
+        Ok(Ok(Outcome::Refused(Refusal::Address { retry_after }))) => too_many(
             "limit_address",
             "this address has had its coins for now",
             retry_after,
         ),
-        Ok(Ok(Err(Refusal::Network { retry_after }))) => too_many(
+        Ok(Ok(Outcome::Refused(Refusal::Network { retry_after }))) => too_many(
             "limit_network",
             "your network has had its coins for now",
             retry_after,
         ),
-        Ok(Ok(Err(Refusal::Share { retry_after }))) => too_many(
+        Ok(Ok(Outcome::Refused(Refusal::Share { retry_after }))) => too_many(
             "limit_share",
             "your network has had its share of this hour's coins",
             retry_after,
         ),
-        Ok(Ok(Err(Refusal::Budget { retry_after }))) => too_many(
+        Ok(Ok(Outcome::Refused(Refusal::Budget { retry_after }))) => too_many(
             "limit_budget",
             "the faucet has given out this hour's coins",
             retry_after,

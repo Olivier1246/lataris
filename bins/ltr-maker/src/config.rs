@@ -98,14 +98,32 @@ pub struct RiskConfig {
     pub daily_cap_ltr: u64,
     /// Quotes and acceptances per client IP per minute.
     pub per_ip_per_min: u32,
+    /// Swaps one client (an IPv4 address or an IPv6 /64) may hold accepted and unpaid at once:
+    /// no lock of the taker seen yet (default 1).
+    #[serde(default = "default_reserved_per_client")]
+    pub max_reserved_per_client: usize,
     /// Seconds a quote is valid (at most 60).
     pub quote_ttl: u64,
-    /// Seconds the taker has to fund.
-    pub fund_by: u64,
-    /// Seconds the maker has to lock.
-    pub lock_by: u64,
+    /// The most seconds the taker has to fund (default and ceiling: the protocol's for the
+    /// networks and direction, `ltr_swap::timeouts::schedule`).
+    #[serde(default)]
+    pub fund_by: Option<u64>,
+    /// The most seconds a swap is held before the maker locks: it must leave the protocol's
+    /// wait for K confirmations after `fund_by` (default: whatever that needs).
+    #[serde(default)]
+    pub lock_by: Option<u64>,
     /// Satoshis the Bitcoin wallet keeps for fees (refund bumps).
     pub btc_fee_reserve: u64,
+}
+
+impl RiskConfig {
+    /// `fund_by` and `lock_by`, the protocol's where not set (no ceiling of the maker's own).
+    pub fn deadlines(&self) -> (u64, u64) {
+        (
+            self.fund_by.unwrap_or(u64::MAX - 1),
+            self.lock_by.unwrap_or(u64::MAX),
+        )
+    }
 }
 
 /// A spread tier of an Ethereum pair: up to `up_to` (C1 units, a decimal string), this spread.
@@ -292,6 +310,10 @@ pub struct Config {
     /// Seconds between engine steps.
     #[serde(default = "default_step_secs")]
     pub step_secs: u64,
+    /// The oldest a `file:` rate may be, in seconds (its file's modification time): older, from
+    /// the future, or of a time that cannot be read, and the maker gives no quotes.
+    #[serde(default = "default_rate_max_age")]
+    pub rate_max_age: u64,
     /// The maker's bitcoind (its wallet funds the HTLCs; `txindex=1`, `blockfilterindex=1`).
     pub bitcoind: RpcConfig,
     /// The maker's latarisd.
@@ -311,8 +333,16 @@ pub struct Config {
     pub evm_risk: EvmRiskConfig,
 }
 
+const fn default_reserved_per_client() -> usize {
+    1
+}
+
 const fn default_step_secs() -> u64 {
     15
+}
+
+const fn default_rate_max_age() -> u64 {
+    120
 }
 
 impl Config {
@@ -434,23 +464,48 @@ impl Config {
                 ltr_swap::engine::QUOTE_TTL
             ));
         }
-        if r.fund_by == 0 || r.fund_by >= r.lock_by {
+        let (fund_by, lock_by) = r.deadlines();
+        if fund_by == 0 || fund_by >= lock_by {
             return bad("risk: 0 < fund_by < lock_by".into());
         }
-        // Takers refuse terms with later deadlines (`ltr_swap::timeouts::bounded`).
-        if r.fund_by > ltr_swap::engine::FUND_BY_SECS || r.lock_by > ltr_swap::engine::LOCK_BY_SECS
-        {
-            return bad(format!(
-                "risk: fund_by at most {} and lock_by at most {} seconds",
-                ltr_swap::engine::FUND_BY_SECS,
-                ltr_swap::engine::LOCK_BY_SECS
-            ));
+        // Terms take the lesser time to fund and then the protocol's wait for K confirmations
+        // (takers refuse less, `ltr_swap::timeouts::bounded`): that must fit `lock_by`.
+        let networks = self.networks()?;
+        let mut schedules: Vec<(String, ltr_swap::timeouts::Schedule)> = self
+            .pair
+            .keys()
+            .filter_map(|k| {
+                [Direction::SellLtrForBtc, Direction::SellBtcForLtr]
+                    .into_iter()
+                    .find(|d| direction_key(*d) == k)
+                    .map(|d| (k.clone(), ltr_swap::timeouts::schedule(networks, d)))
+            })
+            .collect();
+        for k in self.evm_pair.keys() {
+            if let Some(p) = evm_pairs().into_iter().find(|x| x.key() == *k) {
+                schedules.push((
+                    k.clone(),
+                    ltr_swap::eth::terms::evm_schedule(networks.lataris, p.direction),
+                ));
+            }
         }
-        if r.max_concurrent == 0 || r.max_reserved == 0 || r.per_ip_per_min == 0 {
+        for (k, s) in schedules {
+            if let Err(e) = ltr_swap::engine::deadlines_within(0, &s, fund_by, lock_by) {
+                return bad(format!("risk, pair {k}: {e}"));
+            }
+        }
+        if r.max_concurrent == 0
+            || r.max_reserved == 0
+            || r.per_ip_per_min == 0
+            || r.max_reserved_per_client == 0
+        {
             return bad("risk: limits must be above 0".into());
         }
         if self.step_secs == 0 {
             return bad("step_secs must be above 0".into());
+        }
+        if self.rate_max_age == 0 {
+            return bad("rate_max_age must be above 0".into());
         }
         Ok(())
     }
@@ -563,6 +618,15 @@ mod tests {
         assert_eq!(c.networks().unwrap().bitcoin, BtcNetwork::Regtest);
         assert_eq!(c.pair(Direction::SellLtrForBtc).unwrap().tiers.len(), 1);
         assert_eq!(c.step_secs, 15);
+        assert_eq!(c.rate_max_age, 120, "the default");
+        let c =
+            Config::from_toml(&EXAMPLE.replace("demo = true", "demo = true\nrate_max_age = 30"))
+                .unwrap();
+        assert_eq!(c.rate_max_age, 30);
+        assert!(
+            Config::from_toml(&EXAMPLE.replace("demo = true", "demo = true\nrate_max_age = 0"))
+                .is_err()
+        );
     }
 
     fn with_evm() -> String {
@@ -634,10 +698,25 @@ mod tests {
     #[test]
     fn a_main_network_maker_is_accepted() {
         // Owner decision 2026-12-12: swaps are live on main; main pairs with Bitcoin's main network.
-        let c = Config::from_toml(&EXAMPLE.replace("network = \"regtest\"", "network = \"main\""))
-            .unwrap();
+        let main = EXAMPLE
+            .replace("network = \"regtest\"", "network = \"main\"")
+            .replace("lock_by = 1800\n", "");
+        let c = Config::from_toml(&main).unwrap();
         let n = c.networks().unwrap();
         assert_eq!((n.lataris, n.bitcoin), (Network::Main, BtcNetwork::Main));
+        // The test networks' 30 minutes to lock are too few for main's confirmations: refused at
+        // the start, never at a taker's expense; the protocol's own deadlines need no setting.
+        let short = EXAMPLE.replace("network = \"regtest\"", "network = \"main\"");
+        let e = Config::from_toml(&short).unwrap_err().to_string();
+        assert!(e.contains("lock_by") && e.contains("15000"), "{e}");
+        let unset = main.replace("fund_by = 600\n", "");
+        let c = Config::from_toml(&unset).unwrap();
+        assert_eq!(c.risk.fund_by, None);
+        let ok = main.replace("fund_by = 600\n", "fund_by = 600\nlock_by = 21600\n");
+        assert!(
+            Config::from_toml(&ok).is_ok(),
+            "both directions fit 6 hours"
+        );
     }
 
     #[test]
@@ -645,7 +724,7 @@ mod tests {
         for (from, to) in [
             ("quote_ttl = 60", "quote_ttl = 61"),
             ("fund_by = 600", "fund_by = 1800"),
-            ("lock_by = 1800", "lock_by = 1801"),
+            ("lock_by = 1800", "lock_by = 1799"),
             (
                 "spread_bps = 100\nmin = 10000",
                 "spread_bps = 10000\nmin = 10000",

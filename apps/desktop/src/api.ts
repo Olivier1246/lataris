@@ -196,8 +196,10 @@ export interface AppInfo {
 export interface UpdateView {
   keys_built_in: boolean;
   enabled: boolean;
-  /** A newer version, `1.2.3`. */
+  /** A newer version, `1.2.3`; this version itself when a corrected build of it exists (`corrected`). */
   available: string | null;
+  /** `available` is a corrected build of this version: the same number, signed with a later date. */
+  corrected: boolean;
   download_url: string;
   checked_at: number | null;
   error: string | null;

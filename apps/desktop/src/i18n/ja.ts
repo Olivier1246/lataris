@@ -352,6 +352,7 @@ export const ja: Readonly<Record<string, string>> = {
   "panels.checking": "確認中…",
   "panels.close": "閉じる",
   "panels.version_available": "バージョン {version} が利用できます",
+  "panels.corrected_build_available": "お使いのバージョン {version} の修正済みビルドが利用できます",
   "panels.update_detail": "{url} からダウンロードしてください。アプリが自動で何かをインストールすることはありません。",
   "panels.download": "ダウンロードページを開く",
   "panels.preferences": "環境設定",

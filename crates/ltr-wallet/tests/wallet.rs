@@ -2134,3 +2134,153 @@ fn a_restore_scan_waits_for_a_node_that_is_still_catching_up() {
         "an old address handed out again: {first}"
     );
 }
+
+/// Runs of the creation races ([`two_creates_at_once_keep_exactly_the_winners_words`]):
+/// `LTR_W2_RUNS` overrides.
+fn w2_runs(default: usize) -> usize {
+    std::env::var("LTR_W2_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+#[test]
+fn two_creates_at_once_keep_exactly_the_winners_words() {
+    // covers: finding W-2 (the directory was checked apart from the write, and the secrets file
+    // was renamed over whatever was there): two wallets made at once in one directory, with
+    // different words and passwords; exactly one is made, and its file holds its own words.
+    let opts = WalletOptions {
+        lookahead: 20,
+        ..opts()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let mut bad = Vec::new();
+    for run in 0..w2_runs(20) {
+        let dir = tmp.path().join(format!("w{run}"));
+        let barrier = std::sync::Barrier::new(2);
+        let results: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..2u8)
+                .map(|i| {
+                    let (dir, barrier) = (&dir, &barrier);
+                    s.spawn(move || {
+                        let m = Mnemonic::from_entropy(&[i + 1; 32]);
+                        let pw = format!("password number {i}");
+                        barrier.wait();
+                        let made = Wallet::create(dir, NET, &pw, &m, "", 0, opts);
+                        (m, pw, made)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let won: Vec<_> = results.iter().filter(|r| r.2.is_ok()).collect();
+        if won.len() != 1 {
+            bad.push(format!("run {run}: {} wallets made", won.len()));
+        }
+        for (_, _, r) in &results {
+            if let Err(e) = r
+                && !matches!(e, WalletError::AlreadyExists(_))
+            {
+                bad.push(format!("run {run}: the other call failed with {e}"));
+            }
+        }
+        for (m, pw, w) in won {
+            match w.as_ref().unwrap().reveal_mnemonic(pw) {
+                Ok((words, _)) if words.phrase() == m.phrase() => {}
+                Ok(_) => bad.push(format!("run {run}: the file holds another wallet's words")),
+                Err(e) => bad.push(format!("run {run}: the winner's password: {e}")),
+            }
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains("tmp"))
+            .collect();
+        if !leftovers.is_empty() {
+            bad.push(format!("run {run}: left {leftovers:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{} problems: {bad:#?}", bad.len());
+}
+
+#[test]
+fn an_empty_wallet_file_left_by_an_interrupted_creation_does_not_block_the_next() {
+    // covers: finding W-2 (where hard links are not available, a crash between claiming
+    // wallet.ltw and the rename leaves it empty)
+    let tmp = tempfile::tempdir().unwrap();
+    let m = Mnemonic::from_entropy(&[4; 32]);
+    let dir = tmp.path().join("w");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("wallet.ltw"), b"").unwrap();
+    let w = Wallet::create(&dir, NET, PW, &m, "", 0, opts()).unwrap();
+    assert_eq!(w.reveal_mnemonic(PW).unwrap().0.phrase(), m.phrase());
+    drop(w);
+    // Never a file that holds something, nor an empty one beside a database.
+    for (secrets, db) in [(&b"x"[..], false), (&b""[..], true)] {
+        let dir = tmp.path().join(format!("w{}{db}", secrets.len()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("wallet.ltw"), secrets).unwrap();
+        if db {
+            std::fs::write(dir.join("wallet.redb"), b"").unwrap();
+        }
+        assert!(matches!(
+            Wallet::create(&dir, NET, PW, &m, "", 0, opts()),
+            Err(WalletError::AlreadyExists(_))
+        ));
+        assert_eq!(std::fs::read(dir.join("wallet.ltw")).unwrap(), secrets);
+    }
+}
+
+#[test]
+fn temporary_wallet_files_of_an_interrupted_creation_are_removed_on_open_and_password_change() {
+    // covers: finding W-2 (a crash after the link leaves wallet.<hex>.tmp, the words under the
+    // password of that time)
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("w");
+    let m = Mnemonic::from_entropy(&[5; 32]);
+    drop(Wallet::create(&dir, NET, PW, &m, "", 0, opts()).unwrap());
+    let stale = |n: u8| dir.join(format!("wallet.{}.tmp", hex::encode([n; 8])));
+    let names = || {
+        let mut v: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    };
+    std::fs::write(stale(1), b"old secrets").unwrap();
+    std::fs::write(dir.join("wallet.notmine.tmp"), b"keep").unwrap();
+    let target = tmp.path().join("elsewhere");
+    std::fs::write(&target, b"not ours").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, stale(2)).unwrap();
+    let mut w = Wallet::open(&dir, NET, opts()).unwrap();
+    assert!(!stale(1).exists(), "removed on open");
+    assert!(
+        dir.join("wallet.notmine.tmp").exists(),
+        "another name is left alone"
+    );
+    #[cfg(unix)]
+    assert!(
+        std::fs::symlink_metadata(stale(2)).is_ok(),
+        "a link is never removed"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"not ours");
+    std::fs::write(stale(3), b"old secrets").unwrap();
+    w.change_password(PW, "a new password here").unwrap();
+    assert!(
+        !stale(3).exists(),
+        "removed on a password change: {:?}",
+        names()
+    );
+    // Not while a creation holds the directory's creation lock.
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join(".create.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    std::fs::write(stale(4), b"in progress").unwrap();
+    drop(w);
+    drop(Wallet::open(&dir, NET, opts()).unwrap());
+    assert!(stale(4).exists(), "a creation under way keeps its file");
+}

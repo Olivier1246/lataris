@@ -7,8 +7,16 @@
 //!
 //! A credential that worked before (its whole `Authorization` value, kept only as an HMAC) passes
 //! without a token, so the services that use the node keep working while someone else guesses.
-//! The source is the peer's address when the server passes it on (`ConnectInfo`): an IPv4
-//! address, or an IPv6 /64; otherwise every request shares one source.
+//! Some requests never come here ([`crate::auth::Auth::login`]): one without `Basic` credentials,
+//! which has nothing to check, and the right node cookie or generated `--rpcauth` password,
+//! compared first.
+//!
+//! The source is the peer's address when the server passes it on (`ConnectInfo`, as latarisd's
+//! server does): an IPv4 address, or an IPv6 /64; otherwise every request shares one source. The
+//! loopback addresses (all of `127.0.0.0/8` and `::1`, also written IPv4-mapped) are one source,
+//! so a local program cannot spread its guesses over `127.0.0.2`, `127.0.0.3`, … And that source does
+//! not use the bucket every source shares: local failures never hold up remote clients, nor remote
+//! failures local ones.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
@@ -84,10 +92,14 @@ impl Bucket {
     }
 }
 
-/// The key a source is counted by: an IPv4 address (also written IPv4-mapped), an IPv6 /64, or
-/// `None` when the server does not pass the peer's address on.
+/// The source every loopback address counts as.
+const LOOPBACK: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+/// The key a source is counted by: an IPv4 address (also written IPv4-mapped), an IPv6 /64, one
+/// key for every loopback address, or `None` when the server does not pass the peer's address on.
 pub fn source_key(ip: Option<IpAddr>) -> Option<IpAddr> {
     match ip.map(|ip| ip.to_canonical()) {
+        Some(ip) if ip.is_loopback() => Some(LOOPBACK),
         Some(IpAddr::V6(v6)) => {
             let mut o = v6.octets();
             if let Some(tail) = o.get_mut(8..) {
@@ -153,7 +165,8 @@ impl LoginLimiter {
             return Gate::KnownGood;
         }
         let mut key = source_key(ip);
-        if !s.sources.contains_key(&key) && s.sources.len() >= MAX_SOURCES {
+        let local = key == Some(LOOPBACK);
+        if !local && !s.sources.contains_key(&key) && s.sources.len() >= MAX_SOURCES {
             s.sources.retain(|_, b| !b.full(now));
             if s.sources.len() >= MAX_SOURCES {
                 key = None;
@@ -165,6 +178,9 @@ impl LoginLimiter {
             .or_insert_with(|| Bucket::new(SOURCE_FAILURES_PER_MINUTE, now));
         if let Err(wait) = source.take(now) {
             return Gate::Wait(wait);
+        }
+        if local {
+            return Gate::Check(key);
         }
         if let Err(wait) = s.global.take(now) {
             if let Some(b) = s.sources.get_mut(&key) {
@@ -183,7 +199,9 @@ impl LoginLimiter {
             if let Some(b) = s.sources.get_mut(key) {
                 b.give_back();
             }
-            s.global.give_back();
+            if *key != Some(LOOPBACK) {
+                s.global.give_back();
+            }
         }
         if !s.known_good.iter().any(|k| k == mac) {
             if s.known_good.len() >= MAX_KNOWN_GOOD {
@@ -272,5 +290,45 @@ mod tests {
             Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7)))
         );
         assert_eq!(source_key(None), None);
+    }
+
+    /// Every loopback address is one source, and it neither spends nor waits on the bucket the
+    /// remote sources share.
+    #[test]
+    fn loopback_is_one_source_apart_from_the_shared_bucket() {
+        let t0 = Instant::now();
+        let l = LoginLimiter::new(t0);
+        let bad = [1u8; 32];
+        let local = |d: u8| Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, d)));
+        let v6: IpAddr = "::1".parse().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let mapped: IpAddr = "::ffff:127.0.0.9"
+            .parse()
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        assert_eq!(source_key(local(5)), source_key(local(1)));
+        assert_eq!(source_key(Some(v6)), source_key(local(1)));
+        assert_eq!(source_key(Some(mapped)), source_key(local(1)));
+        // Spread over 127.0.0.1 to 127.0.0.6, the twenty failures are one source's.
+        for i in 0..SOURCE_FAILURES_PER_MINUTE {
+            assert!(
+                !wait(&l.gate(&bad, local(u8::try_from(1 + i % 6).unwrap_or(1)), t0)),
+                "attempt {i}"
+            );
+        }
+        assert!(wait(&l.gate(&bad, local(6), t0)));
+        assert!(wait(&l.gate(&bad, Some(v6), t0)));
+        // They took nothing from the shared bucket: a hundred remote sources still get a check.
+        for i in 0..GLOBAL_FAILURES_PER_MINUTE {
+            let ip = Some(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)));
+            assert!(!wait(&l.gate(&bad, ip, t0)), "source {i}");
+        }
+        let fresh = Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1)));
+        assert!(wait(&l.gate(&bad, fresh, t0)));
+        // And the shared bucket empty does not hold up the loopback source.
+        let l = LoginLimiter::new(t0);
+        for i in 0..GLOBAL_FAILURES_PER_MINUTE {
+            let ip = Some(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)));
+            assert!(!wait(&l.gate(&bad, ip, t0)), "source {i}");
+        }
+        assert_eq!(l.gate(&bad, local(1), t0), Gate::Check(local(1)));
     }
 }

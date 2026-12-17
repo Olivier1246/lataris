@@ -18,21 +18,21 @@ use ltr_swap::eth::protocol::{
     EVM_API_VERSION, EvmAcceptRequest, EvmInfoResponse, EvmPairInfo, EvmQuoteRequest,
     EvmStatusResponse,
 };
-use ltr_swap::eth::terms::{EvmDirection, EvmPair, EvmQuote, TIMEOUTS_EVM};
+use ltr_swap::eth::terms::{EvmDirection, EvmPair, EvmQuote};
 use ltr_swap::protocol::{
     API_VERSION, AbortRequest, AcceptRequest, ErrorResponse, InfoResponse, PairInfo, QuoteRequest,
 };
 use ltr_swap::terms::{Direction, Quote};
-use ltr_swap::timeouts::Timeouts;
 use ltr_swap::{Result, SwapError};
 
 use crate::config::{Config, evm_pairs};
 use crate::guard::paused;
 use crate::pricing::{EvmRate, RateSource, amount_c2, evm_amount_c2, evm_spread_bps, spread_bps};
 use crate::risk::{
-    Counted, RateLimiter, check_evm_inventory, check_new_evm_swap, check_new_swap,
-    check_shared_with_evm, evm_promised,
+    Counted, RateLimiter, check_client, check_evm_inventory, check_new_evm_swap, check_new_swap,
+    check_shared_with_evm, client_key, evm_promised,
 };
+use crate::store::ClientBook;
 
 /// What the handlers share.
 pub struct App {
@@ -46,6 +46,8 @@ pub struct App {
     pub limiter: Mutex<RateLimiter>,
     /// The wall clock.
     pub clock: Arc<dyn Clock>,
+    /// Which client accepted each swap (the per-client cap on unpaid orders).
+    pub clients: Arc<dyn ClientBook>,
 }
 
 /// An error as an HTTP response.
@@ -169,7 +171,8 @@ impl App {
                 pair.min, pair.max
             )));
         }
-        let rate = RateSource::parse(&pair.rate_source)?.rate()?;
+        let rate = RateSource::parse(&pair.rate_source)?
+            .rate(self.clock.now(), self.config.rate_max_age)?;
         let c2 = amount_c2(direction, amount_c1, rate, spread_bps(pair, amount_c1))
             .ok_or_else(|| SwapError::Refused("the amount is too small".into()))?;
         let records = self.engine.store().list()?;
@@ -218,7 +221,7 @@ async fn info(
                     direction: d,
                     min_c1: p.min,
                     max_c1: p.max,
-                    timeouts: Timeouts::for_direction(d),
+                    timeouts: ltr_swap::timeouts::schedule(a.engine.networks(), d).timeouts,
                 })
             })
             .collect();
@@ -261,6 +264,7 @@ async fn accept(
     Json(req): Json<AcceptRequest>,
 ) -> ApiResult<ltr_swap::terms::Signed> {
     app.admit(peer, &headers)?;
+    let client = client_key(app.client_ip(peer, &headers)).to_string();
     let a = app.clone();
     let r = blocking(move || {
         // One acceptance at a time: the limits read the book, and two acceptances racing would
@@ -269,6 +273,13 @@ async fn accept(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let q = Quote::decode(&req.quote.bytes)?;
+        check_client(
+            &a.config.risk,
+            &a.engine.store().list()?,
+            &a.evm_records()?,
+            &a.clients.clients()?,
+            &client,
+        )?;
         // Limits again: the book may have filled since the quote.
         let records = a.engine.store().list()?;
         check_new_swap(
@@ -286,7 +297,12 @@ async fn accept(
             q.amount_c2,
             a.clock.now(),
         )?;
-        a.engine.maker_accept(&req)
+        a.noting_client(
+            &q.quote_id,
+            &client,
+            a.engine.store().get(&q.quote_id)?.is_some(),
+            || a.engine.maker_accept(&req),
+        )
     })
     .await?;
     Ok(Json(r))
@@ -325,6 +341,28 @@ async fn abort(
 }
 
 impl App {
+    /// Run the acceptance `accept` of swap `id` by `client`, its client noted first (so a crash
+    /// between them leaves a note without a swap, which counts for nobody, never a swap without
+    /// its client) and forgotten if the acceptance fails. A swap already stored (`known`) keeps
+    /// the client it has: a repeated acceptance cannot pin it on someone else.
+    fn noting_client<T>(
+        &self,
+        id: &[u8; 16],
+        client: &str,
+        known: bool,
+        accept: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        if known {
+            return accept();
+        }
+        self.clients.set_client(id, client)?;
+        let r = accept();
+        if r.is_err() {
+            self.clients.remove_client(id)?;
+        }
+        r
+    }
+
     fn evm(&self) -> Result<&Arc<EvmEngine>> {
         self.evm
             .as_ref()
@@ -344,7 +382,8 @@ impl App {
                 p.min, p.max
             )));
         }
-        let rate = EvmRate::parse(&p.rate_source)?.rate()?;
+        let rate =
+            EvmRate::parse(&p.rate_source)?.rate(self.clock.now(), self.config.rate_max_age)?;
         let c2 = evm_amount_c2(
             pair.direction,
             amount_c1,
@@ -436,7 +475,8 @@ async fn evm_info(
                     pair,
                     min_c1: p.min,
                     max_c1: p.max,
-                    timeouts: TIMEOUTS_EVM,
+                    timeouts: ltr_swap::eth::terms::evm_schedule(evm.lataris(), pair.direction)
+                        .timeouts,
                 })
             })
             .collect();
@@ -491,6 +531,7 @@ async fn evm_accept(
     Json(req): Json<EvmAcceptRequest>,
 ) -> ApiResult<ltr_swap::terms::Signed> {
     app.admit(peer, &headers)?;
+    let client = client_key(app.client_ip(peer, &headers)).to_string();
     let a = app.clone();
     let r = blocking(move || {
         let evm = a.evm()?;
@@ -505,6 +546,13 @@ async fn evm_accept(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let records = evm.store().list()?;
+        check_client(
+            &a.config.risk,
+            &a.engine.store().list()?,
+            &records,
+            &a.clients.clients()?,
+            &client,
+        )?;
         // Limits and inventory again: the book may have filled since the quote.
         check_new_evm_swap(
             &a.config.risk,
@@ -523,7 +571,8 @@ async fn evm_accept(
             q.amount_c2,
             evm_promised(&records, q.pair.asset),
         )?;
-        evm.maker_commit(prepared)
+        let known = evm.store().get(&q.quote_id)?.is_some();
+        a.noting_client(&q.quote_id, &client, known, || evm.maker_commit(prepared))
     })
     .await?;
     Ok(Json(r))

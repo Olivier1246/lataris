@@ -210,6 +210,7 @@ fn world() -> World {
         evm: None,
         config,
         limiter: Mutex::new(RateLimiter::default()),
+        clients: Arc::new(ltr_maker::store::MemClients::default()),
         clock: clock.clone(),
     });
     let listener = rt

@@ -34,6 +34,9 @@ pub struct LockFact {
 pub struct BtcQuorum {
     sources: Vec<Arc<dyn BitcoinSource>>,
     network: BtcNetwork,
+    /// Whose proof-of-work limit headers are checked against: the network's, except in tests
+    /// that run main's timings on the in-memory chain (its headers carry regtest work).
+    pow_network: BtcNetwork,
     min_sources: usize,
     fallback_fee: FeeRate,
 }
@@ -57,6 +60,7 @@ impl BtcQuorum {
         Ok(Self {
             sources,
             network,
+            pow_network: network,
             min_sources: 2,
             fallback_fee: FeeRate(2_000),
         })
@@ -67,9 +71,19 @@ impl BtcQuorum {
         Self {
             sources: vec![source],
             network,
+            pow_network: network,
             min_sources: 1,
             fallback_fee: FeeRate(2_000),
         }
+    }
+
+    /// Headers checked against regtest's proof-of-work limit: main's timings on the in-memory
+    /// chain, whose headers carry regtest work.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn with_sim_work(mut self) -> Self {
+        self.pow_network = BtcNetwork::Regtest;
+        self
     }
 
     /// The fee rate used when no source gives an estimate (regtest gives none).
@@ -147,7 +161,7 @@ impl BtcQuorum {
         let header = source.header(&hash)?;
         let proof = source.merkle_proof(txid)?;
         let ok = header_hash(&header) == hash
-            && header_pow_ok(&header, self.network)
+            && header_pow_ok(&header, self.pow_network)
             && proof.is_some_and(|p| {
                 p.block_height == height && verify_merkle(txid, &p, &header_merkle_root(&header))
             });
@@ -223,6 +237,29 @@ impl BtcQuorum {
             });
         }
         Ok(facts)
+    }
+
+    /// Whether any source shows an output paying exactly `amount` to `script_pubkey`, confirmed
+    /// or in its mempool: one is enough (a payment of another amount, dust, is not it). An error
+    /// unless at least `min_sources` answered, so a source that cannot be read is never taken for
+    /// "nothing there".
+    pub fn any_output(&self, script_pubkey: &[u8], amount: u64) -> Result<bool> {
+        let mut answered = 0usize;
+        for s in &self.sources {
+            if let Ok(seen) = self.sightings(s.as_ref(), script_pubkey, Some(amount)) {
+                if !seen.is_empty() {
+                    return Ok(true);
+                }
+                answered = answered.saturating_add(1);
+            }
+        }
+        if answered < self.min_sources {
+            return Err(SwapError::Disagree(format!(
+                "{answered} of {} sources answered",
+                self.min_sources
+            )));
+        }
+        Ok(false)
     }
 
     /// What each source says spends `outpoint`: a transaction that really spends it (checked

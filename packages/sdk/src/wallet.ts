@@ -6,7 +6,7 @@
 
 import { parseAddress } from "./address.js";
 import { type AmountInput, DUST_LIMIT, formatLtr, toPositiveUnits } from "./amount.js";
-import { AmountError, LtrError, ResponseError } from "./errors.js";
+import { AmountError, LtrError, RequestIdUnsupportedError, ResponseError } from "./errors.js";
 import { type Invoice, readInvoice } from "./invoice.js";
 import { arr, bool, hash, int, type JsonObject, obj, optInt, optStr, str, units } from "./json.js";
 import { isNetwork, type Network } from "./network.js";
@@ -19,6 +19,22 @@ export const MAX_INVOICE_EXPIRY = 31_536_000;
 export const DEFAULT_INVOICE_EXPIRY = 86_400;
 /** The highest fee rate the service accepts, in units per virtual byte. */
 export const MAX_FEE_RATE = 1_000;
+/** The longest `requestId` (docs/WALLET.md, "Paying once"). */
+export const MAX_REQUEST_ID = 64;
+/**
+ * How long a payment may take to answer (ms): longer than the wallet service's own wait for its node
+ * (60 s), so a slow broadcast is answered rather than cut off here. A payment that still times out may
+ * or may not have been sent: repeat it with the same `requestId`.
+ */
+export const SEND_TIMEOUT_MS = 90_000;
+
+/** A payment's `requestId` as the service checks it: 1 to 64 characters of `A-Z a-z 0-9 . _ : -`. */
+export function checkRequestId(id: string): string {
+  if (!/^[A-Za-z0-9._:-]{1,64}$/.test(id)) {
+    throw new LtrError(`requestId must be 1 to ${MAX_REQUEST_ID} characters of A-Z, a-z, 0-9, '.', '_', ':' and '-'`);
+  }
+  return id;
+}
 
 export interface Balances {
   /** Spendable now. */
@@ -60,6 +76,8 @@ export interface SendResult {
   vsize: number;
   /** Units per virtual byte. */
   feeRate: number;
+  /** Present and true for a repeat of a payment already made under its `requestId`: nothing new was sent. */
+  repeated?: true;
 }
 
 export interface FeeChoice {
@@ -106,6 +124,11 @@ export interface SendRequest {
   amount: AmountInput;
   /** Units per virtual byte, 1 to 1,000. Default: the node's estimate for 6 blocks. */
   feeRate?: number;
+  /**
+   * Your name for this one payment: a repeat with the same id and parameters answers the first payment
+   * (`repeated: true`) and pays nothing new. Repeat a payment that timed out with the same id, never a new one.
+   */
+  requestId?: string;
 }
 
 function readBalances(value: unknown): Balances {
@@ -188,6 +211,8 @@ export interface WalletClientOptions extends RpcClientOptions {
  */
 export class WalletClient {
   readonly #rpc: RpcTransport;
+  /** The service said it keeps request ids. */
+  #requestIds = false;
   /** The network, when given or once `getWalletInfo` has reported it. */
   network: Network | undefined;
 
@@ -284,13 +309,35 @@ export class WalletClient {
     const feeRate = checkFeeRate(request.feeRate);
     const params: Record<string, string | number> = { address, amount };
     if (feeRate !== undefined) params.fee_rate = feeRate;
-    const o = obj(await this.call("send", params, options), what);
-    return {
+    if (request.requestId !== undefined) {
+      params.request_id = checkRequestId(request.requestId);
+      await this.#requireRequestIds(options);
+    }
+    const o = obj(await this.call("send", params, { timeoutMs: SEND_TIMEOUT_MS, ...options }), what);
+    const r: SendResult = {
       txid: hash(o.txid, `${what}: txid`),
       fee: units(o, "fee", what),
       vsize: int(o, "vsize", what),
       feeRate: int(o, "fee_rate", what),
     };
+    if (o.repeated === true) r.repeated = true;
+    return r;
+  }
+
+  /**
+   * Before the first payment with a `requestId`: refuse, sending nothing, unless the service says it
+   * keeps them (`getwalletinfo`'s `request_ids`). An older service ignores the id and would pay at
+   * every repeat.
+   */
+  async #requireRequestIds(options?: CallOptions): Promise<void> {
+    if (this.#requestIds) return;
+    const info = obj(await this.call("getwalletinfo", [], options), "getwalletinfo");
+    if (info.request_ids !== true) {
+      throw new RequestIdUnsupportedError(
+        "this wallet service does not keep request_id (an older release): nothing was sent; update ltr-walletd before paying with a request id",
+      );
+    }
+    this.#requestIds = true;
   }
 
   async estimateFees(options?: CallOptions): Promise<FeeEstimates> {

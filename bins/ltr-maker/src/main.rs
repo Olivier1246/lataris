@@ -21,7 +21,7 @@ use ltr_maker::funder::BitcoindFunder;
 use ltr_maker::guard::{demo_guard, demo_guard_evm, pause, paused, resume};
 use ltr_maker::risk::RateLimiter;
 use ltr_maker::server::{App, serve, spawn_evm_stepper, spawn_stepper};
-use ltr_maker::store::RedbStore;
+use ltr_maker::store::{ClientBook, RedbStore};
 use ltr_primitives::Network;
 use ltr_swap::btc::quorum::BtcQuorum;
 use ltr_swap::btc::rpc::BitcoindRpc;
@@ -198,6 +198,7 @@ fn run(c: Config) -> Result<()> {
     std::fs::create_dir_all(&c.data_dir).map_err(|e| SwapError::Config(e.to_string()))?;
     let store = Arc::new(RedbStore::open(&c.data_dir.join("swaps.redb"))?);
     let store_for_evm = store.clone();
+    let clients: Arc<dyn ClientBook> = store.clone();
     let ltr_for_evm: Arc<dyn LatarisChain> = ltr.clone();
     let kill = c.kill_switch.clone();
     let engine = Engine::new(EngineParts {
@@ -214,7 +215,7 @@ fn run(c: Config) -> Result<()> {
         c.risk.btc_fee_reserve,
     )))
     .with_pause(Arc::new(move || paused(&kill)))
-    .with_deadlines(c.risk.fund_by, c.risk.lock_by);
+    .with_deadlines(c.risk.deadlines().0, c.risk.deadlines().1);
     let engine = Arc::new(engine);
     let _stepper = spawn_stepper(engine.clone(), c.step_secs);
     let evm = evm_engine(&c, ltr_for_evm, store_for_evm)?;
@@ -228,6 +229,7 @@ fn run(c: Config) -> Result<()> {
         config: c,
         limiter: Mutex::new(RateLimiter::default()),
         clock: Arc::new(SystemClock),
+        clients: clients.clone(),
     });
     let rt = tokio::runtime::Runtime::new().map_err(|e| SwapError::Config(e.to_string()))?;
     rt.block_on(async move {
@@ -280,7 +282,7 @@ fn evm_engine(
         clock: Arc::new(SystemClock),
     })?
     .with_pause(Arc::new(move || paused(&kill)))
-    .with_deadlines(c.risk.fund_by, c.risk.lock_by);
+    .with_deadlines(c.risk.deadlines().0, c.risk.deadlines().1);
     Ok(Some(Arc::new(engine)))
 }
 

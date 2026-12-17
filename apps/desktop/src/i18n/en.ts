@@ -361,6 +361,7 @@ export const en = {
   "panels.checking": "Checking…",
   "panels.close": "Close",
   "panels.version_available": "Version {version} is available",
+  "panels.corrected_build_available": "A corrected build of your version, {version}, is available",
   "panels.update_detail": "Download it from {url}. The app never installs anything by itself.",
   "panels.download": "Open the download page",
   "panels.preferences": "Preferences",

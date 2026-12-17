@@ -94,6 +94,19 @@ const wallet = new WalletClient({ url: "http://127.0.0.1:47534/", auth: cookieAu
 working across a service restart (each start writes a new cookie). The default timeout is 30 s
 (`timeoutMs`); every method takes `{ signal, timeoutMs }`.
 
+A payment (`send`) waits up to `SEND_TIMEOUT_MS` (90 s, longer than the wallet service's 60-second wait for
+its node) unless `timeoutMs` says otherwise, and takes `requestId`, your name for that one payment
+(`checkRequestId`: 1 to 64 characters of `A-Z a-z 0-9 . _ : -`). A repeat with the same id and parameters
+answers the first payment with `repeated: true` and pays nothing new. Before the first payment with an id,
+the client asks `getwalletinfo` whether the service keeps ids (`request_ids: true`) and throws
+`RequestIdUnsupportedError`, sending nothing, when it does not: an older service would ignore the id and pay
+at every repeat. **After a timeout or a broken
+connection the payment may or may not have been made: repeat it with the same `requestId` and the same
+parameters until it answers, never with a new id** (docs/WALLET.md, "Paying once"). The Rust SDK
+(`SendRequest::request_id`, `send_many_with_request_id`, `SEND_TIMEOUT`, `Error::RequestIdUnsupported`) and
+the Python SDK (`request_id=` on `send` and `send_many`, `SEND_TIMEOUT`, `RequestIdUnsupportedError`) do the
+same.
+
 With `network` given (or learned from `getWalletInfo`), `WalletClient` refuses an address for another
 network before any call, checks addresses the service returns, and checks invoice parameters with the
 service's rules (`invoiceParams`: at least the dust limit of 5,000 units, text limits, expiry of 1 to

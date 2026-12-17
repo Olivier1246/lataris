@@ -39,12 +39,23 @@ acceptance reads the chains before it takes the kit's one acceptance lock (revie
 `[risk]` caps open swaps, swaps accepted but not yet locked, what is locked per asset, what is given per day,
 and requests per client per minute on every route (a client is an IPv4 address or an IPv6 /64; behind the
 proxy, the address the proxy appended last to `X-Forwarded-For`, believed only from a peer on this machine);
-`quote_ttl` (at most 60 s), `fund_by` (at most 600 s) and `lock_by` (at most 1,800 s) set the deadlines in the
-terms: takers refuse later ones. The timeouts are the protocol's (LTR → BTC: D1 12 h, M 6 h, D2 6 h, R 3 h; BTC → LTR: D1 12 h,
-M 8 h, D2 4 h, R 1 h).
+`quote_ttl` (at most 60 s). The deadlines and timeouts in the terms are the protocol's, per network and direction
+(docs/SWAPS.md, "Deadlines and timeouts"; on main the maker waits up to about 4 hours for the taker's lock to be
+confirmed, and the refund times are later by the same amount). `fund_by` and `lock_by` are optional limits of the
+maker's own: terms take the lesser of `fund_by` and the protocol's time to fund, then the protocol's wait for K
+confirmations; a `lock_by` too short for that is refused at start, naming the pair and what it needs (on main
+15,000 s, or 21,600 s for a maker that also sells LTR for BTC with the full 2 hours to fund). Leave both unset to use
+the protocol's. `max_reserved_per_client` (default 1) caps the orders one client (as above) may hold accepted and
+unpaid, checked in the same lock as the acceptance; the maker notes each swap's client in `swaps.redb`. An order with
+no lock of the taker for the agreed amount visible anywhere, mempool included, 15 minutes after `fund_by` is dropped (a source that cannot
+be read drops nothing), so unpaid orders free the maker's reservation long before `lock_by`.
 
 Rates: `rate_source = "fixed:<satoshis per LTR>"`, or `"file:<path>"` for a file your own price feed writes;
-`spread_bps` and `tiers` set the spread.
+`spread_bps` and `tiers` set the spread. A `file:` rate counts only while the file's modification time is at most
+`rate_max_age` seconds old (top level, default 120): an older file, one dated more than 30 seconds in the future, or
+one whose time cannot be read means no quotes, so a feed that stops never leaves the maker trading at an old price.
+The feed should write the file (atomically, by renaming a new one into place) well within that age, also when the
+price has not moved.
 
 ## Ethereum pairs
 ```toml
@@ -72,7 +83,8 @@ quotes_per_min = 120                 # Ethereum-pair quotes per minute from all 
 quotes_per_client_per_min = 6        # of those, from one client (an IPv4 address or IPv6 /64), counted first
 ```
 Amounts are strings because wei do not fit TOML's integers. Pairs selling USDT (`…_usdt…`) are accepted
-only on the main network. The timeouts are D1 7 h, M 4 h, D2 3 h, R 1 h in both directions. The maker locks
+only on the main network. The timeouts are D1 7 h, M 4 h, D2 3 h, R 1 h in both directions on the test networks,
+longer on main (docs/SWAPS.md, "Deadlines and timeouts"). The maker locks
 from its inventory address with an exact approval (and `approve(0)` first when an allowance is left), reads
 `x` from the contract's `Claimed` event or the Lataris spend, and claims at once; its refunds are automatic.
 Quotes are refused when the inventory address cannot cover the amount and the gas reserve.
@@ -131,6 +143,9 @@ on main, and `demo = true` makes `ltr-maker` refuse to start on main's chains wh
 Changing the maker's seed changes its identity: remove the old entry in the same release.
 
 ## Main network
-The kit runs on main as on the testnet: a main-network `latarisd`, a `bitcoind` on Bitcoin's main network and,
-for the Ethereum pairs, the main network's `SwapLock` deployment. The demo mode stays testnet-only (above). A
+New swaps are closed on main for now: the kit starts there, but refuses every quote and acceptance, for the
+Bitcoin and the Ethereum pairs alike (no setting opens it), while swaps that exist finish or refund; what must hold
+first is in docs/lips/draft-swaps.md ("Before swaps open on main"). Once open, it runs on main as on the testnet:
+a main-network `latarisd`, a `bitcoind` on Bitcoin's main network and, for the Ethereum pairs, the main network's
+`SwapLock` deployment. The demo mode stays testnet-only (above). A
 release lists main's makers in `contrib/makers/main.json` (empty today). The deploy kit does not run a maker on main.

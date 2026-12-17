@@ -46,9 +46,9 @@ export const ptBR: Readonly<Record<string, string>> = {
   "route.wallets.h1": "Carteiras",
   "route.wallets.title": "Carteiras",
   "route.wallets.label": "Carteiras",
-  "route.wallets.description": "O aplicativo para desktop, a carteira web, swaps, solicitações de pagamento, controle de moedas, palavras de recuperação, assinatura offline e multiassinatura.",
+  "route.wallets.description": "O aplicativo para desktop, a carteira web, swaps na rede de teste, solicitações de pagamento, controle de moedas, palavras de recuperação, assinatura offline e multiassinatura.",
   "route.wallets.seo.title": "Carteiras de Lataris: desktop, web e Android",
-  "route.wallets.seo.description": "Carteiras de Lataris: desktop, web e Android, com swaps, solicitações de pagamento, controle de moedas, palavras de recuperação, assinatura offline e multiassinatura.",
+  "route.wallets.seo.description": "Carteiras Lataris: desktop, web e Android, com swaps na rede de teste, solicitações de pagamento, controle de moedas, palavras de recuperação, assinatura offline e multiassinatura.",
   "route.run-a-node.h1": "Execute um nó",
   "route.run-a-node.title": "Execute um nó",
   "route.run-a-node.label": "Execute um nó",
@@ -151,7 +151,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "Baixar o AppImage",
   "dd.all": "[Todos os downloads e como verificá-los](/download)",
   "dd.check.title": "Verifique um download",
-  "dd.check.text": "Cada versão lista o SHA-256 de cada arquivo em SHA256SUMS, assinado pelos mantenedores. A [página de download](/download#check) traz o comando para cada sistema. Se coincidir, você tem o arquivo que os mantenedores construíram.",
+  "dd.check.text": "Cada versão lista o SHA-256 dos seus arquivos em SHA256SUMS, assinado pelos mantenedores. A [página de download](/download#check) traz o comando para cada sistema. Se coincidir, você tem o arquivo que os mantenedores construíram.",
   "dd.check.more": "Como verificar as assinaturas de uma versão",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "Assinaturas baseadas em matemática de reticulados, projetadas para resistir a computadores quânticos.",
@@ -624,6 +624,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "download.lede": "O aplicativo para desktop executa um nó e uma carteira da Lataris no seu computador. Ele entra sozinho na rede principal e entra na rede de teste quando você a escolhe em Configurações; suas chaves nunca saem da máquina.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Versão {version}. [Notas da versão]({url})",
+  "download.corrected": "O aplicativo para desktop avisa quando há uma compilação corrigida da sua versão.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**No celular, use a carteira no navegador.** O aplicativo desta página é para computadores com Windows, macOS e Linux.",
@@ -651,13 +652,14 @@ export const ptBR: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "Verifique seu download",
-  "download.check.p1": "Cada versão lista o SHA-256 de cada arquivo em [{file}]({url}), assinado pelos mantenedores. Baixe-o na pasta que contém o seu arquivo, calcule o hash do arquivo e compare com a linha dele em {file}. Se coincidirem, você tem o arquivo que os mantenedores construíram.",
+  "download.check.p1": "Cada versão lista o SHA-256 dos seus arquivos em [{file}]({url}), assinado pelos mantenedores. Baixe-o na pasta que contém o seu arquivo, calcule o hash do arquivo e compare com a linha dele em {file}. Se coincidirem, você tem o arquivo que os mantenedores construíram.",
   "download.check.p2": "O comando para o seu computador está ao lado deste texto. Ele imprime uma linha longa de letras e números; os oito primeiros e os oito últimos bastam para comparar a olho.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, no PowerShell",
   "download.check.mac": "macOS, no Terminal",
   "download.check.linux": "Linux",
   "download.check.android": "Android, em um computador ou em um aplicativo de terminal",
+  "download.check.mac.note": "Os arquivos do macOS estão listados em [{file}]({url}), que os mantenedores assinam da mesma forma. Use-o no lugar de SHA256SUMS para os arquivos .dmg.",
   "download.check.android.note": "Os arquivos Android estão listados em [{file}]({url}), que os mantenedores assinam da mesma forma. Use-o no lugar de SHA256SUMS para os arquivos .apk.",
   "download.check.caption": "Arquivos da versão {version}",
   "download.check.col.file": "Arquivo",
@@ -712,7 +714,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "wallets.web.li5": "O navegador pode desbloquear a carteira por no máximo cinco minutos e nunca vê as palavras de recuperação de novo depois de criadas.",
   "wallets.web.li6": "Toda alteração exige o cookie de sessão, um token CSRF e uma requisição de mesma origem. Páginas de outras origens, DNS rebinding e incorporação em frames são recusados.",
   "wallets.swaps.title": "Swaps",
-  "wallets.swaps.p1": "Troque LTR por Bitcoin, Ether ou USDC, ou no sentido contrário, no aplicativo para desktop (na rede principal e na rede de teste) e no aplicativo para Android. As duas moedas ficam bloqueadas por um hash, e ninguém mantém os dois lados. Ao receber uma moeda, o segredo que permite à outra parte receber a outra é revelado; se algo parar, cada parte recupera suas próprias moedas após um tempo limite.",
+  "wallets.swaps.p1": "Os swaps estão fechados na rede principal: nela, o LTR vem da mineração. Na rede de teste você pode trocar LTR por Bitcoin, Ether ou USDC, ou no sentido contrário, no aplicativo para desktop e no aplicativo para Android. Um swap iniciado antes ainda pode ser concluído ou reembolsado. As duas moedas ficam bloqueadas por um hash, e ninguém mantém os dois lados. Ao receber uma moeda, o segredo que permite à outra parte receber a outra é revelado; se algo parar, cada parte recupera suas próprias moedas após um tempo limite.",
   "wallets.swaps.li1": "O aplicativo pede uma cotação a um maker, válida por {seconds} segundos, e você a aceita.",
   "wallets.swaps.li2": "A aba Swap lista os pares. Um par que não está aberto na sua rede aparece como indisponível.",
   "wallets.swaps.li3": "Suas chaves de swap vêm das suas 24 palavras de recuperação. Se o dispositivo for apagado, o aplicativo reconstrói seus swaps a partir das palavras e das cadeias.",
@@ -1049,7 +1051,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "faq.get.q": "Como faço para obter Lataris?",
   "faq.get.a": "Baixe o [aplicativo para desktop](/download) para Windows, macOS ou Linux: ele executa um nó e uma carteira no seu computador e entra na rede principal por padrão. Você também pode abrir a [carteira no navegador](url:wallet). O projeto não vende LTR: todas as moedas são mineradas.",
   "faq.ltr.q": "Onde consigo LTR?",
-  "faq.ltr.a": "Minerando ou trocando por LTR. [Minere](/mining) no processador do seu computador, sozinho ou por meio de um pool. Ou troque Bitcoin, Ether ou USDC por LTR no aplicativo para desktop: veja [Swaps](/wallets#swaps). O projeto não vende LTR, e não há pré-mineração, venda de tokens nem alocação: todas as moedas são mineradas.",
+  "faq.ltr.a": "Minerando. [Minere](/mining) no processador do seu computador, sozinho ou por meio de um pool. Trocar Bitcoin, Ether ou USDC por LTR está fechado na rede principal e acontece na rede de teste, onde as moedas não têm valor: veja [Swaps](/wallets#swaps). O projeto não vende LTR, e não há pré-mineração, venda de tokens nem alocação: todas as moedas são mineradas.",
   "faq.live.q": "Quando a rede principal começou?",
   "faq.live.a": "A rede principal começou em {date}. Seu bloco gênese é fixado no código e contém esse horário. Os primeiros {blocks} blocos não pagam subsídio, então não há recompensa por correr contra a dificuldade no início. Veja [Mineração](/mining#launch).",
   "faq.live.provisional": "A rede principal começa em seu bloco gênese, publicado no lançamento, e os nós aceitam blocos da rede principal apenas a partir de duas horas antes do horário dele. Os primeiros {blocks} blocos não pagam subsídio, então não há recompensa por correr contra a dificuldade no início. Veja [Mineração](/mining#launch).",
@@ -1076,7 +1078,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "**O serviço da carteira** por trás de [wallet.lataris.com](url:wallet) e [testnet-wallet.lataris.com](url:testnetwallet) vê os endereços que uma carteira web consulta, para responder com as moedas e o histórico deles. Não mantém registros dessas solicitações.",
   "faq.keeps.language": "**A indicação de idioma** consulta o país de um visitante pelo endereço em um arquivo local e não guarda nada. [Geolocalização de IP por DB-IP](https://db-ip.com) (CC BY 4.0).",
   "faq.updates.q": "O aplicativo para desktop verifica se há atualizações?",
-  "faq.updates.a": "Uma vez por dia, ele solicita a lataris.com um pequeno arquivo assinado que informa a versão mais recente. A solicitação não inclui cookies, usa um User-Agent genérico e não leva nenhum dado seu: nenhum endereço, chave ou identificador. Quando há uma versão mais recente, o aplicativo mostra um aviso com um link para a [página de download](/download); ele nunca instala nada por conta própria. Desative a verificação nas Configurações do aplicativo.",
+  "faq.updates.a": "Uma vez por dia, ele solicita a lataris.com um pequeno arquivo assinado que informa a versão mais recente. A solicitação não inclui cookies, usa um User-Agent genérico e não leva nenhum dado seu: nenhum endereço, chave ou identificador. Quando há uma versão mais recente, ou uma compilação corrigida da sua própria versão, o aplicativo mostra um aviso com um link para a [página de download](/download); ele nunca instala nada por conta própria. Desative a verificação nas Configurações do aplicativo.",
   "faq.report.q": "Como faço para relatar um problema de segurança?",
   "faq.report.a": "Em particular, pelo [relato privado de vulnerabilidades do GitHub](url:report), nunca em uma issue pública. Veja [Segurança](/security#report) para saber o que incluir.",
   "faq.code.q": "Onde está o código?",

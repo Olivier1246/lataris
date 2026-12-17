@@ -570,6 +570,9 @@ pub struct TxLoc {
     pub height: u32,
     /// Its position in the block (0: coinbase).
     pub position: u32,
+    /// Its serialized size in bytes; `None` in rows written before the index kept it (their
+    /// block's size bounds it).
+    pub size: Option<u32>,
 }
 
 impl TxLoc {
@@ -577,16 +580,23 @@ impl TxLoc {
         let mut out = self.block.as_bytes().to_vec();
         out.extend_from_slice(&self.height.to_le_bytes());
         out.extend_from_slice(&self.position.to_le_bytes());
+        if let Some(size) = self.size {
+            out.extend_from_slice(&size.to_le_bytes());
+        }
         out
     }
 
     fn decode(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes);
-        let loc = Self {
+        let mut loc = Self {
             block: BlockHash(r.hash().map_err(corrupt)?),
             height: r.u32().map_err(corrupt)?,
             position: r.u32().map_err(corrupt)?,
+            size: None,
         };
+        if r.remaining() > 0 {
+            loc.size = Some(r.u32().map_err(corrupt)?);
+        }
         r.finish().map_err(corrupt)?;
         Ok(loc)
     }
@@ -1335,6 +1345,7 @@ impl Index {
                     block: hash,
                     height,
                     position: u32_of(pos)?,
+                    size: Some(u32_of(tx.total_size())?),
                 };
                 let a = tables.apply_tx(tx, at, block.header.time, rules)?;
                 if tx.is_coinbase() {
@@ -1740,6 +1751,23 @@ mod tests {
         let mut b = [0u8; 32];
         b[..4].copy_from_slice(&n.to_le_bytes());
         BlockHash(ltr_crypto::Hash256::from_bytes(b))
+    }
+
+    #[test]
+    fn a_transaction_row_keeps_its_size_and_rows_from_before_still_read() {
+        let loc = TxLoc {
+            block: hash(5),
+            height: 5,
+            position: 2,
+            size: Some(1_234),
+        };
+        let bytes = loc.encode();
+        assert_eq!(bytes.len(), 44);
+        assert_eq!(TxLoc::decode(&bytes).unwrap(), loc);
+        // A row written before the index kept sizes: no size, its block's bounds it.
+        let old = TxLoc::decode(&bytes[..40]).unwrap();
+        assert_eq!(old, TxLoc { size: None, ..loc });
+        assert!(TxLoc::decode(&bytes[..42]).is_err());
     }
 
     #[test]

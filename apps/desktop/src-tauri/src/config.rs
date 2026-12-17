@@ -940,10 +940,11 @@ pub fn create_datadir(dir: &Path) -> io::Result<()> {
 
 /// [`create_datadir`] for the data directory of the settings: a new one gets the marker at once, an
 /// existing one that is the app's (empty, or with what the app keeps in it) gets it too, and any
-/// other existing folder is left exactly as it is.
+/// other existing folder is left exactly as it is (on Windows also one that belongs to another
+/// account, whatever it holds: [`check_private`] refuses it).
 pub fn claim_datadir(dir: &Path) -> io::Result<()> {
     let existed = dir.is_dir();
-    if existed && !datadir_is_ours(dir)? {
+    if existed && (!datadir_is_ours(dir)? || owned_by_another_account(dir)) {
         return Ok(());
     }
     create_datadir(dir)?;
@@ -994,46 +995,146 @@ pub fn check_private(s: &Settings) -> Result<Vec<String>, String> {
     check_private_as(s, me()).map(|()| Vec::new())
 }
 
-/// Windows: the data directory and the wallet's directory (where it exists) must have the
-/// owner-only ACL of [`ltr_windows::private`], what mode 0700 is on unix and what a data directory
-/// the app creates gets ([`create_datadir`]). One with another ACL (a directory the operator made
-/// inherits the one above it, which lets SYSTEM, the administrators and sometimes other users in)
-/// is given the owner-only ACL, and `Ok` says so for the log. One that cannot be given it stops
-/// the start, with the reason. The unix checks of owners and modes along the path have no direct
+/// Windows: refuse a data directory that another account of the computer prepared or can change,
+/// and make private what is the person's own. Checked before every start, for the data directory
+/// and, where they exist, `lataris.toml`, `<network>/`, its `wallet/`, `watch-only/` and `signed/`
+/// (owner and entries of each, read with links followed):
+/// - its owner must be this user, the Administrators (what a program run as administrator makes)
+///   or `SYSTEM` ([`ltr_windows::private::access`]): any other account could change who may open
+///   it at any time, so the start stops, with the reason and what to do with a wallet in it. An
+///   owner that no account of this computer is (a folder from an earlier Windows installation) is
+///   accepted when no entry lets a live account change it, and the folder is made the person's;
+///   on a network drive the owner is not judged (the server decides who may open it; some NAS
+///   name one account of their own for everyone), and the log says so;
+/// - a junction or symbolic link (opened as the link) owned by another account is refused: it
+///   could be pointed elsewhere at any time. Other reparse points (those of `OneDrive`) are not links;
+/// - no entry may let another account change it, nor read it in the wallet's folders; the data
+///   directory and the wallet's directory ([`Settings::wallet_dir`]) must even have the owner-only
+///   ACL of [`ltr_windows::private`], what mode 0700 is on unix and what a data directory the app
+///   creates gets ([`create_datadir`]). Anything else of the person's own is given the owner-only
+///   ACL (a directory the operator made inherits the one above it, which lets other users in on
+///   `C:\` and other drives), and `Ok` says so for the log; what cannot be given it stops the
+///   start, with the reason;
+/// - on a drive whose file system keeps no ACLs (FAT, exFAT) nothing can be private: the start
+///   goes on, and `Ok` says so for the log.
+///
+/// The unix checks of the directories above and of links along the path have no direct
 /// counterpart in ACLs and are not made here.
 #[cfg(windows)]
 pub fn check_private(s: &Settings) -> Result<Vec<String>, String> {
-    use ltr_windows::private::{is_owner_only, restrict};
+    use ltr_windows::private::{Access, access, is_owner_only, restrict};
     if !datadir_is_ours(&s.datadir)
         .map_err(|e| format!("cannot read {}: {e}", s.datadir.display()))?
     {
         return Err(foreign_folder_text(&s.datadir));
     }
+    let refuse = |p: &Path, why: &str| {
+        format!(
+            "{} {why}. Another account of this computer could change the node's settings or the \
+             wallet's files there. Choose another data directory (the default, in your user \
+             folder, works). If your wallet is in this folder: make a new folder yourself, copy \
+             only the wallet's folder ({}) into it at the same place (not lataris.toml), choose \
+             the new folder in Settings, and keep the old one until the wallet opens there",
+            p.display(),
+            Path::new(s.network.name()).join(WALLET_DIR).display()
+        )
+    };
     let mut changed = Vec::new();
-    for dir in [s.datadir.clone(), s.wallet_dir()] {
-        // The wallet's directory is made later, inside the data directory, by the wallet service.
-        if dir != s.datadir && !dir.is_dir() {
+    // (path, read by others matters, the owner-only ACL itself is wanted), the data directory first:
+    // making it private passes its entry on to what inherits in it.
+    let (wallets, watch_only) = (
+        s.net_dir().join(WALLET_DIR),
+        s.net_dir().join(WATCH_ONLY_DIR),
+    );
+    let items = [
+        (s.datadir.clone(), true, true),
+        (s.datadir.join("lataris.toml"), false, false),
+        (s.net_dir(), false, false),
+        (wallets.clone(), true, s.wallet_dir() == wallets),
+        (watch_only.clone(), true, s.wallet_dir() == watch_only),
+        (s.signed_dir(), true, false),
+    ];
+    for (p, read, owner_only) in items {
+        // What is inside is made later (the wallet's directory by the wallet service).
+        if p != s.datadir && fs::symlink_metadata(&p).is_err() {
             continue;
         }
-        if is_owner_only(&dir).unwrap_or(false) {
-            continue;
-        }
-        restrict(&dir).map_err(|e| {
+        let found = access(&p, read).map_err(|e| format!("cannot check {}: {e}", p.display()))?;
+        let open = match found {
+            Access::NoAcls => {
+                if p == s.datadir {
+                    changed.push(format!(
+                        "{} is on a drive that keeps no permissions (FAT or exFAT): every account \
+                         of this computer can read and change the node's settings and the \
+                         wallet's files there",
+                        p.display()
+                    ));
+                }
+                continue;
+            }
+            Access::OtherOwner(who) => {
+                return Err(refuse(&p, &format!("belongs to another account ({who})")));
+            }
+            Access::ForeignLink(who) => {
+                return Err(refuse(
+                    &p,
+                    &format!(
+                        "is a link (a junction or symbolic link) that another account owns ({who})"
+                    ),
+                ));
+            }
+            Access::NetworkOwner(who) => {
+                changed.push(format!(
+                    "{} is on a network drive and belongs to {who}: the server decides who may \
+                     open it, which the app cannot check",
+                    p.display()
+                ));
+                continue;
+            }
+            Access::UnknownOwner(sid) => Some(format!(
+                "belonged to {sid}, an account this computer does not know (a folder from an \
+                 earlier Windows installation or another computer)"
+            )),
+            Access::OthersMayWrite(who) => Some(format!("could be changed by {who}")),
+            Access::OthersMayRead(who) => Some(format!("could be read by {who}")),
+            Access::Private if owner_only && !is_owner_only(&p).unwrap_or(false) => {
+                Some("could be opened by other accounts".to_owned())
+            }
+            Access::Private => None,
+        };
+        let Some(why) = open else { continue };
+        restrict(&p).map_err(|e| {
             format!(
                 "{} is not private to your Windows account, and the app cannot make it so ({e}). \
                  Other users of this computer might read or change the wallet's files there. \
                  Choose another data directory (the default, in your user folder, works), or give \
                  this one permissions for your account only",
-                dir.display()
+                p.display()
             )
         })?;
         changed.push(format!(
-            "{} could be opened by other accounts: it is now private to yours (an owner-only ACL, \
-             as a data directory the app creates gets)",
-            dir.display()
+            "{} {why}: it is now private to your account (an owner-only ACL, as a data directory \
+             the app creates gets)",
+            p.display()
         ));
     }
     Ok(changed)
+}
+
+/// Windows: whether the existing folder `dir` belongs to another account ([`check_private`] says
+/// why the start stops). [`claim_datadir`] puts no marker in such a folder.
+#[cfg(windows)]
+fn owned_by_another_account(dir: &Path) -> bool {
+    matches!(
+        ltr_windows::private::access(dir, false),
+        Ok(ltr_windows::private::Access::OtherOwner(_)
+            | ltr_windows::private::Access::ForeignLink(_))
+    )
+}
+
+#[cfg(not(windows))]
+fn owned_by_another_account(_dir: &Path) -> bool {
+    false
 }
 
 /// What the app says (in English; the screen has the translated sentence) when it will not take a
@@ -1482,6 +1583,9 @@ pub struct UiState {
     /// The newer version the last check found, as `1.2.3`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_available: Option<String>,
+    /// When the last check found a corrected build of this version: its file's date (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_corrected_date: Option<u64>,
 }
 
 /// The file [`UiState`] lives in.
@@ -2680,6 +2784,7 @@ mod tests {
             update_checked_at: Some(1_800_000_100),
             update_attempted_at: Some(1_800_000_200),
             update_available: Some("0.2.0".to_owned()),
+            update_corrected_date: Some(1_797_465_600),
         };
         save_ui_state(&path, &st).unwrap();
         assert_eq!(load_ui_state(&path), st);
@@ -2714,15 +2819,72 @@ mod tests {
 mod windows_tests {
     use super::*;
     use crate::testutil::TempDir;
-    use ltr_windows::private::is_owner_only;
+    use ltr_windows::private::{Access, access, is_owner_only};
+
+    fn run(program: &str, args: &[&str]) {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {out:?}");
+    }
+
+    /// A second local account of the computer, deleted on drop. `net user /add` needs an
+    /// administrator, as the CI runner is: elsewhere the test is skipped (`None`), on CI (`CI`
+    /// set) it fails.
+    struct OtherAccount(String);
+
+    impl OtherAccount {
+        fn new(tag: &str) -> Option<Self> {
+            let name = format!("ltd{tag}{}", std::process::id() % 100_000);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos();
+            let password = format!("Lt-{nanos:08x}-x9Q");
+            let out = std::process::Command::new("net")
+                .args(["user", &name, &password, "/add"])
+                .output()
+                .unwrap();
+            if !out.status.success() {
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "net user /add failed: {out:?}"
+                );
+                return None;
+            }
+            Some(Self(name))
+        }
+
+        /// Make `path` this account's, as what it made itself is: its owner, with full access.
+        fn plant(&self, path: &Path) {
+            let p = path.to_str().unwrap();
+            run("icacls", &[p, "/grant", &format!("{}:(F)", self.0)]);
+            run("icacls", &[p, "/setowner", &self.0]);
+        }
+    }
+
+    impl Drop for OtherAccount {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("net")
+                .args(["user", &self.0, "/delete"])
+                .output();
+        }
+    }
+
+    fn settings(dir: &TempDir) -> Settings {
+        let mut s = Settings::defaults(dir.path());
+        s.network = Network::Regtest;
+        s.datadir = dir.path().join("ltr");
+        s
+    }
 
     #[test]
     fn a_data_directory_open_to_other_accounts_is_made_private() {
         let dir = TempDir::new("win-private");
-        let mut s = Settings::defaults(dir.path());
-        s.network = Network::Regtest;
-        s.datadir = dir.path().join("ltr");
-        // Made as an operator would make them: they inherit the ACL of the directory above.
+        let mut s = settings(&dir);
+        // Made as an operator would make them: they inherit the ACL of the directory above (and,
+        // run as administrator, belong to the Administrators, which is accepted).
         fs::create_dir_all(s.wallet_dir()).unwrap();
         assert!(!is_owner_only(&s.datadir).unwrap());
         let changed = check_private(&s).unwrap();
@@ -2732,9 +2894,188 @@ mod windows_tests {
         assert!(is_owner_only(&s.wallet_dir()).unwrap());
         // Already private: nothing changes, nothing to log.
         assert_eq!(check_private(&s).unwrap(), Vec::<String>::new());
-        // One that cannot be made private stops the start, with the reason.
+        // One that cannot be checked stops the start, with the reason.
         s.datadir = dir.path().join("missing");
         let err = check_private(&s).unwrap_err();
-        assert!(err.contains("cannot make it so"), "{err}");
+        assert!(err.contains("cannot check"), "{err}");
+    }
+
+    #[test]
+    fn the_apps_own_folder_is_accepted_and_this_user_owns_it() {
+        let dir = TempDir::new("win-own");
+        let s = settings(&dir);
+        claim_datadir(&s.datadir).unwrap();
+        assert!(s.datadir.join(DATADIR_MARKER).is_file());
+        assert!(is_owner_only(&s.datadir).unwrap());
+        assert_eq!(access(&s.datadir, true).unwrap(), Access::Private);
+        fs::create_dir_all(s.wallet_dir()).unwrap();
+        fs::create_dir_all(s.signed_dir()).unwrap();
+        fs::write(s.datadir.join("lataris.toml"), "").unwrap();
+        // Only the wallet's directory changes: it gets the owner-only ACL itself.
+        let changed = check_private(&s).unwrap();
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert_eq!(check_private(&s).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_folder_another_account_prepared_is_refused() {
+        let Some(other) = OtherAccount::new("dir") else {
+            return;
+        };
+        let dir = TempDir::new("win-planted");
+        let s = settings(&dir);
+        // Another account made the folder and the node's settings in it.
+        fs::create_dir_all(&s.datadir).unwrap();
+        let toml = s.datadir.join("lataris.toml");
+        fs::write(&toml, "rpcbind=0.0.0.0\n").unwrap();
+        other.plant(&toml);
+        other.plant(&s.datadir);
+        assert!(datadir_is_ours(&s.datadir).unwrap(), "by what it holds");
+        claim_datadir(&s.datadir).unwrap();
+        assert!(
+            !s.datadir.join(DATADIR_MARKER).exists(),
+            "no marker in another account's folder"
+        );
+        let err = check_private(&s).unwrap_err();
+        assert!(err.contains("belongs to another account"), "{err}");
+        assert!(err.contains(&other.0), "{err}");
+        assert!(err.contains(&s.datadir.display().to_string()), "{err}");
+        // What to do with a wallet in it.
+        assert!(
+            err.contains(r"regtest\wallet") && err.contains("copy only"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_data_folder_that_is_another_accounts_junction_is_refused() {
+        let Some(other) = OtherAccount::new("jn") else {
+            return;
+        };
+        let dir = TempDir::new("win-junction");
+        let s = settings(&dir);
+        let target = dir.path().join("target");
+        claim_datadir(&target).unwrap();
+        run(
+            "cmd",
+            &[
+                "/c",
+                "mklink",
+                "/J",
+                s.datadir.to_str().unwrap(),
+                target.to_str().unwrap(),
+            ],
+        );
+        // This user's own junction to its own folder is fine.
+        check_private(&s).unwrap();
+        run(
+            "icacls",
+            &[s.datadir.to_str().unwrap(), "/setowner", &other.0, "/L"],
+        );
+        let err = check_private(&s).unwrap_err();
+        assert!(err.contains("is a link"), "{err}");
+    }
+
+    #[test]
+    fn a_folder_of_an_account_no_longer_here_is_taken_and_made_private() {
+        let dir = TempDir::new("win-unknown-owner");
+        let s = settings(&dir);
+        claim_datadir(&s.datadir).unwrap();
+        // As a drive from an earlier Windows installation: the owner is a SID nobody here has.
+        run(
+            "icacls",
+            &[
+                s.datadir.to_str().unwrap(),
+                "/setowner",
+                "*S-1-5-21-1111111111-2222222222-3333333333-4242",
+            ],
+        );
+        let changed = check_private(&s).unwrap();
+        assert!(
+            changed
+                .iter()
+                .any(|c| c.contains("does not know") && c.contains("now private")),
+            "{changed:?}"
+        );
+        assert_eq!(access(&s.datadir, true).unwrap(), Access::Private);
+        // With a live account that may change it, it is refused.
+        run(
+            "icacls",
+            &[
+                s.datadir.to_str().unwrap(),
+                "/setowner",
+                "*S-1-5-21-1111111111-2222222222-3333333333-4242",
+            ],
+        );
+        run(
+            "icacls",
+            &[s.datadir.to_str().unwrap(), "/grant", "*S-1-5-11:(M)"],
+        );
+        let err = check_private(&s).unwrap_err();
+        assert!(err.contains("does not know"), "{err}");
+    }
+
+    #[test]
+    fn what_another_account_owns_inside_the_folder_is_refused() {
+        let Some(other) = OtherAccount::new("in") else {
+            return;
+        };
+        let dir = TempDir::new("win-inside");
+        let mut s = settings(&dir);
+        claim_datadir(&s.datadir).unwrap();
+        check_private(&s).unwrap();
+        let toml = s.datadir.join("lataris.toml");
+        fs::write(&toml, "").unwrap();
+        other.plant(&toml);
+        let err = check_private(&s).unwrap_err();
+        assert!(err.contains("lataris.toml"), "{err}");
+        assert!(err.contains("belongs to another account"), "{err}");
+        fs::remove_file(&toml).unwrap();
+        check_private(&s).unwrap();
+        for sub in [WALLET_DIR, WATCH_ONLY_DIR, "signed"] {
+            let p = s.net_dir().join(sub);
+            fs::create_dir_all(&p).unwrap();
+            other.plant(&p);
+            let err = check_private(&s).unwrap_err();
+            assert!(err.contains(sub), "{err}");
+            fs::remove_dir(&p).unwrap();
+        }
+        // The node's network folder too.
+        s.network = Network::Devnet;
+        fs::create_dir_all(s.net_dir()).unwrap();
+        other.plant(&s.net_dir());
+        let err = check_private(&s).unwrap_err();
+        assert!(err.contains(Network::Devnet.name()), "{err}");
+    }
+
+    #[test]
+    fn settings_another_account_may_change_are_made_private() {
+        let dir = TempDir::new("win-open-toml");
+        let s = settings(&dir);
+        claim_datadir(&s.datadir).unwrap();
+        let toml = s.datadir.join("lataris.toml");
+        fs::write(&toml, "").unwrap();
+        // Authenticated Users may change it, as what inherits from `C:\` may.
+        run(
+            "icacls",
+            &[
+                toml.to_str().unwrap(),
+                "/inheritance:d",
+                "/grant",
+                "*S-1-5-11:(M)",
+            ],
+        );
+        assert!(matches!(
+            access(&toml, false).unwrap(),
+            Access::OthersMayWrite(_)
+        ));
+        let changed = check_private(&s).unwrap();
+        assert!(
+            changed
+                .iter()
+                .any(|c| c.contains("lataris.toml") && c.contains("now private")),
+            "{changed:?}"
+        );
+        assert_eq!(access(&toml, false).unwrap(), Access::Private);
     }
 }

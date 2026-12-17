@@ -77,6 +77,7 @@ export {
 export {
   type AddressCheck,
   type Balances,
+  checkRequestId,
   DEFAULT_INVOICE_EXPIRY,
   type FeeChoice,
   type FeeEstimates,
@@ -84,6 +85,8 @@ export {
   type InvoiceRequest,
   MAX_FEE_RATE,
   MAX_INVOICE_EXPIRY,
+  MAX_REQUEST_ID,
+  SEND_TIMEOUT_MS,
   type SendRequest,
   type SendResult,
   type TxStatus,

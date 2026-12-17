@@ -35,6 +35,9 @@ pub struct ChainFacts {
     pub deposit: Option<(String, u64)>,
     /// Selling BTC: the funding transaction's fee to allow for (satoshis).
     pub funding_fee: u64,
+    /// What the swap's Bitcoin deposit address holds: its address, everything there, what
+    /// `sweepswapdeposit` may move now (satoshis), and why the rest waits.
+    pub deposit_left: Option<(String, u64, u64, Option<&'static str>)>,
     /// When this was read (wall clock).
     pub read_at: u64,
 }
@@ -281,6 +284,20 @@ pub fn status_json(rec: &SwapRecord, facts: &ChainFacts, ctx: &StatusContext) ->
         }
         _ => Value::Null,
     };
+    let deposit_left =
+        facts
+            .deposit_left
+            .as_ref()
+            .map_or(Value::Null, |(address, total, sweepable, held)| {
+                let mut d = json!({ "address": address, "held": held });
+                put_amount(&mut d, "total", Amount::from_units(*total));
+                put_amount(&mut d, "sweepable", Amount::from_units(*sweepable));
+                d
+            });
+    let can_sweep = facts
+        .deposit_left
+        .as_ref()
+        .is_some_and(|(_, _, sweepable, _)| *sweepable > 0);
     let mut attention: Vec<Value> = rec
         .attention
         .iter()
@@ -324,6 +341,8 @@ pub fn status_json(rec: &SwapRecord, facts: &ChainFacts, ctx: &StatusContext) ->
         "fund_by": terms.fund_by,
         "fund_by_in": terms.fund_by.saturating_sub(ctx.now),
         "deposit": deposit,
+        "deposit_left": deposit_left,
+        "can_sweep": can_sweep,
         "payout_address": payout_address,
         "attention": attention,
         "can_cancel": can_cancel(rec, &terms, facts.deposit.as_ref().map_or(0, |(_, v)| *v)),
@@ -435,7 +454,30 @@ mod tests {
             log: vec![],
             version: 0,
             ltr_fees: LtrFees::default(),
+            sweeps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn status_shows_what_the_deposit_address_holds() {
+        let ctx = StatusContext {
+            now: 1_000_000,
+            keys_in_memory: true,
+            ..StatusContext::default()
+        };
+        let rec = record(Direction::SellBtcForLtr, State::Abandoned);
+        let v = status_json(&rec, &ChainFacts::default(), &ctx);
+        assert_eq!(v["deposit_left"], Value::Null);
+        assert_eq!(v["can_sweep"], false);
+        let left = ChainFacts {
+            deposit_left: Some(("bcrt1q…".into(), 50_000, 30_000, Some("unconfirmed"))),
+            ..ChainFacts::default()
+        };
+        let v = status_json(&rec, &left, &ctx);
+        assert_eq!(v["deposit_left"]["total_units"], 50_000);
+        assert_eq!(v["deposit_left"]["sweepable_units"], 30_000);
+        assert_eq!(v["deposit_left"]["held"], "unconfirmed");
+        assert_eq!(v["can_sweep"], true);
     }
 
     #[test]
@@ -461,6 +503,7 @@ mod tests {
         assert_eq!(v["step"], 1);
         assert_eq!(v["deposit"]["at_least_units"], 100_700);
         assert_eq!(v["deposit"]["received_units"], 50_000);
+
         assert_eq!(v["pay_asset"], "BTC");
         assert_eq!(v["get_asset"], "LTR");
         assert_eq!(v["refund_in"], 10_000);

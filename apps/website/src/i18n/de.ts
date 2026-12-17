@@ -46,9 +46,9 @@ export const de: Readonly<Record<string, string>> = {
   "route.wallets.h1": "Wallets",
   "route.wallets.title": "Wallets",
   "route.wallets.label": "Wallets",
-  "route.wallets.description": "Die Desktop-App, die Web-Wallet, Swaps, Zahlungsanforderungen, Coin Control, Wiederherstellungswörter, Offline-Signieren und Multisig.",
+  "route.wallets.description": "Die Desktop-App, die Web-Wallet, Swaps im Testnetz, Zahlungsanforderungen, Coin Control, Wiederherstellungswörter, Offline-Signieren und Multisig.",
   "route.wallets.seo.title": "Wallets für Lataris: Desktop, Web und Android",
-  "route.wallets.seo.description": "Wallets für Lataris: Desktop-App, Web-Wallet und Android-App mit Swaps, Zahlungsanforderungen, Coin Control, Wiederherstellungswörtern, Offline-Signieren und Multisig.",
+  "route.wallets.seo.description": "Wallets für Lataris: Desktop-App, Web-Wallet und Android-App mit Swaps im Testnetz, Zahlungsanforderungen, Coin Control, Wiederherstellungswörtern, Offline-Signieren und Multisig.",
   "route.run-a-node.h1": "Einen Node betreiben",
   "route.run-a-node.title": "Einen Node betreiben",
   "route.run-a-node.label": "Einen Node betreiben",
@@ -151,7 +151,7 @@ export const de: Readonly<Record<string, string>> = {
   "dd.linux.appimage": "AppImage herunterladen",
   "dd.all": "[Alle Downloads und wie Sie sie prüfen](/download)",
   "dd.check.title": "Einen Download prüfen",
-  "dd.check.text": "Jedes Release listet die SHA-256-Prüfsumme jeder Datei in SHA256SUMS auf, signiert von den Maintainern. Die [Download-Seite](/download#check) enthält den Befehl für jedes System. Stimmen die Werte überein, haben Sie die Datei, die die Maintainer gebaut haben.",
+  "dd.check.text": "Jedes Release listet die SHA-256-Prüfsumme seiner Dateien in SHA256SUMS auf, signiert von den Maintainern. Die [Download-Seite](/download#check) enthält den Befehl für jedes System. Stimmen die Werte überein, haben Sie die Datei, die die Maintainer gebaut haben.",
   "dd.check.more": "So prüfen Sie die Signaturen eines Releases",
   // The first screen: a wall of safe-deposit boxes, one open, the closed doors carrying figures on name plates
   "home.wall.subline": "Signaturen auf Basis von Gittermathematik, entworfen, um Quantencomputern zu widerstehen.",
@@ -624,6 +624,7 @@ export const de: Readonly<Record<string, string>> = {
   "download.lede": "Die Desktop-App betreibt einen Lataris-Node und eine Wallet auf Ihrem Computer. Sie tritt selbst dem Hauptnetz bei, dem Testnetz, wenn Sie es in den Einstellungen auswählen, und Ihre Schlüssel verlassen die Maschine nie.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Version {version}. [Release-Hinweise]({url})",
+  "download.corrected": "Die Desktop-App teilt Ihnen mit, wenn ein korrigierter Build Ihrer Version erschienen ist.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**Nutzen Sie auf dem Smartphone die Wallet im Browser.** Die App auf dieser Seite ist für Computer mit Windows, macOS und Linux.",
@@ -651,13 +652,14 @@ export const de: Readonly<Record<string, string>> = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "Prüfen Sie Ihren Download",
-  "download.check.p1": "Jedes Release listet die SHA-256-Prüfsumme jeder Datei in [{file}]({url}) auf, signiert von den Maintainern. Laden Sie sie in den Ordner, der Ihre Datei enthält, berechnen Sie den Hash der Datei und vergleichen Sie ihn mit der Zeile der Datei in {file}. Stimmen sie überein, haben Sie die Datei, die die Maintainer gebaut haben.",
+  "download.check.p1": "Jedes Release listet die SHA-256-Prüfsumme seiner Dateien in [{file}]({url}) auf, signiert von den Maintainern. Laden Sie sie in den Ordner, der Ihre Datei enthält, berechnen Sie den Hash der Datei und vergleichen Sie ihn mit der Zeile der Datei in {file}. Stimmen sie überein, haben Sie die Datei, die die Maintainer gebaut haben.",
   "download.check.p2": "Der Befehl für Ihren Computer steht neben diesem Text. Er gibt eine lange Zeile aus Buchstaben und Ziffern aus; die ersten und letzten acht Zeichen genügen für einen Vergleich mit dem Auge.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, in PowerShell",
   "download.check.mac": "macOS, im Terminal",
   "download.check.linux": "Linux",
   "download.check.android": "Android, auf einem Computer oder in einer Terminal-App",
+  "download.check.mac.note": "Die macOS-Dateien sind in [{file}]({url}) aufgeführt, das die Maintainer auf dieselbe Weise signieren. Verwenden Sie es für die .dmg-Dateien anstelle von SHA256SUMS.",
   "download.check.android.note": "Die Android-Dateien sind in [{file}]({url}) aufgeführt, das die Maintainer auf dieselbe Weise signieren. Verwenden Sie es anstelle von SHA256SUMS für die .apk-Dateien.",
   "download.check.caption": "Dateien der Version {version}",
   "download.check.col.file": "Datei",
@@ -712,7 +714,7 @@ export const de: Readonly<Record<string, string>> = {
   "wallets.web.li5": "Der Browser kann die Wallet höchstens fünf Minuten lang entsperren und sieht die Wiederherstellungswörter nach ihrer Erstellung nie wieder.",
   "wallets.web.li6": "Jede Änderung braucht das Sitzungs-Cookie, ein CSRF-Token und eine Anfrage vom selben Ursprung. Seiten anderer Ursprünge, DNS-Rebinding und Einbettung in Frames werden abgelehnt.",
   "wallets.swaps.title": "Swaps",
-  "wallets.swaps.p1": "Tauschen Sie LTR gegen Bitcoin, Ether oder USDC oder umgekehrt, in der Desktop-App (im Hauptnetz und im Testnetz) und in der Android-App. Beide Coins werden an denselben Hash gebunden, und niemand hält beide Seiten. Wer einen Coin nimmt, legt das Geheimnis offen, mit dem die Gegenseite den anderen nehmen kann; wenn etwas schiefgeht, nimmt jede Seite ihre eigenen Coins nach Ablauf einer Frist zurück.",
+  "wallets.swaps.p1": "Swaps sind im Hauptnetz geschlossen: Dort kommt LTR vom Mining. Im Testnetz können Sie LTR gegen Bitcoin, Ether oder USDC tauschen, oder umgekehrt, in der Desktop-App und in der Android-App. Ein früher gestarteter Swap kann noch abgeschlossen oder zurückerstattet werden. Beide Coins werden an denselben Hash gebunden, und niemand hält beide Seiten. Wer einen Coin nimmt, legt das Geheimnis offen, mit dem die Gegenseite den anderen nehmen kann; wenn etwas schiefgeht, nimmt jede Seite ihre eigenen Coins nach Ablauf einer Frist zurück.",
   "wallets.swaps.li1": "Die App fragt einen Maker nach einem Kurs, der {seconds} Sekunden gültig ist, und Sie akzeptieren ihn.",
   "wallets.swaps.li2": "Der Swap-Tab listet die Paare auf. Ein Paar, das in Ihrem Netzwerk nicht geöffnet ist, wird als nicht geöffnet angezeigt.",
   "wallets.swaps.li3": "Ihre Swap-Schlüssel stammen aus Ihren 24 Wiederherstellungswörtern. Wird das Gerät gelöscht, stellt die App Ihre Swaps anhand der Wörter und der Chains wieder her.",
@@ -1049,7 +1051,7 @@ export const de: Readonly<Record<string, string>> = {
   "faq.get.q": "Wie bekomme ich es?",
   "faq.get.a": "Laden Sie die [Desktop-App](/download) für Windows, macOS oder Linux herunter: Sie betreibt einen Node und eine Wallet auf Ihrem Computer und tritt standardmäßig dem Hauptnetz bei. Sie können auch die [Wallet in Ihrem Browser öffnen](url:wallet). Das Projekt verkauft kein LTR: Jeder Coin wird gemined.",
   "faq.ltr.q": "Wo bekomme ich LTR?",
-  "faq.ltr.a": "Durch Mining oder durch Tauschen. [Minen Sie](/mining) auf dem Prozessor Ihres Computers, solo oder über einen Pool. Oder tauschen Sie Bitcoin, Ether oder USDC in der Desktop-App in LTR: siehe [Swaps](/wallets#swaps). Das Projekt verkauft kein LTR, und es gibt weder Premine noch Token-Verkauf oder Zuteilung: Jeder Coin wird gemined.",
+  "faq.ltr.a": "Durch Mining. [Minen Sie](/mining) auf dem Prozessor Ihres Computers, solo oder über einen Pool. Bitcoin, Ether oder USDC gegen LTR zu tauschen, ist im Hauptnetz geschlossen und läuft im Testnetz, in dem Coins keinen Wert haben: siehe [Swaps](/wallets#swaps). Das Projekt verkauft kein LTR, und es gibt weder Premine noch Token-Verkauf oder Zuteilung: Jeder Coin wird gemined.",
   "faq.live.q": "Wann ist das Hauptnetz gestartet?",
   "faq.live.a": "Das Hauptnetz ist am {date} gestartet. Sein Genesis-Block ist im Code festgelegt und trägt diesen Zeitpunkt. Die ersten {blocks} Blöcke zahlen keine Subvention, es gibt also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Siehe [Mining](/mining#launch).",
   "faq.live.provisional": "Das Hauptnetz startet mit seinem Genesis-Block, der beim Start veröffentlicht wird, und Nodes akzeptieren Hauptnetz-Blöcke erst ab zwei Stunden vor dessen Zeitpunkt. Die ersten {blocks} Blöcke zahlen keine Subvention, es gibt also keine Belohnung dafür, zu Beginn gegen die Schwierigkeit anzurennen. Siehe [Mining](/mining#launch).",
@@ -1076,7 +1078,7 @@ export const de: Readonly<Record<string, string>> = {
   "faq.keeps.wallet": "**Der Wallet-Dienst** hinter [wallet.lataris.com](url:wallet) und [testnet-wallet.lataris.com](url:testnetwallet) sieht die Adressen, nach denen eine Web-Wallet fragt, um mit ihren Coins und ihrem Verlauf zu antworten. Er speichert keine Protokolle dieser Anfragen.",
   "faq.keeps.language": "**Der Sprachhinweis** ermittelt das Land zur Adresse eines Besuchers anhand einer lokalen Datei und speichert nichts. [IP-Geolokalisierung von DB-IP](https://db-ip.com) (CC BY 4.0).",
   "faq.updates.q": "Sucht die Desktop-App nach Updates?",
-  "faq.updates.a": "Einmal täglich fragt sie lataris.com nach einer kleinen signierten Datei, die die neueste Version angibt. Die Anfrage enthält weder ein Cookie noch persönliche Daten, sondern nur einen allgemeinen User-Agent: keine Adresse, keinen Schlüssel und keine Kennung. Wenn eine neuere Version verfügbar ist, zeigt die App einen Hinweis mit einem Link zur [Download-Seite](/download) an; sie installiert niemals selbst etwas. Deaktivieren Sie die Prüfung in den Einstellungen der App.",
+  "faq.updates.a": "Einmal täglich fragt sie lataris.com nach einer kleinen signierten Datei, die die neueste Version angibt. Die Anfrage enthält weder ein Cookie noch persönliche Daten, sondern nur einen allgemeinen User-Agent: keine Adresse, keinen Schlüssel und keine Kennung. Wenn eine neuere Version oder ein korrigierter Build Ihrer eigenen Version verfügbar ist, zeigt die App einen Hinweis mit einem Link zur [Download-Seite](/download) an; sie installiert niemals selbst etwas. Deaktivieren Sie die Prüfung in den Einstellungen der App.",
   "faq.report.q": "Wie melde ich ein Sicherheitsproblem?",
   "faq.report.a": "Vertraulich über [GitHubs private Meldung von Sicherheitslücken](url:report), niemals in einem öffentlichen Issue. Unter [Sicherheit](/security#report) erfahren Sie, welche Angaben Sie machen sollten.",
   "faq.code.q": "Wo ist der Code?",

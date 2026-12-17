@@ -4,6 +4,11 @@
 //! It also builds the release signers into the app: the keys of `contrib/release-signers` (the
 //! `ssh-keygen` allowed-signers format), which the update check (`update::check`) trusts and nothing
 //! else. With no keys listed there, the build has none and the update check is off.
+//!
+//! And the build's commit time, `SOURCE_DATE_EPOCH` (which `scripts/release.sh` sets to the release
+//! commit's time), as `LATARIS_BUILD_EPOCH` (`update::build_epoch`): the update notice tells an older
+//! build of the same version about a corrected one. A build without it (development) has none. The
+//! same commit gives the same value, so the build stays reproducible.
 
 use std::path::Path;
 
@@ -26,6 +31,13 @@ fn main() {
         "cargo:rustc-env=LATARIS_RELEASE_SIGNERS={}",
         release_signers(&keys)
     );
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    if let Ok(epoch) = std::env::var("SOURCE_DATE_EPOCH")
+        && !epoch.is_empty()
+        && epoch.bytes().all(|b| b.is_ascii_digit())
+    {
+        println!("cargo:rustc-env=LATARIS_BUILD_EPOCH={epoch}");
+    }
     let attrs =
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "status",

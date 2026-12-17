@@ -395,6 +395,40 @@ pub struct WalletInfo {
 struct Unlocked {
     seed: Zeroizing<[u8; 64]>,
     until: Option<Instant>,
+    /// Who made this unlock: kept with the seed, so it goes with it, and a use of the keys reads
+    /// it under the same lock as the keys (finding W-1).
+    origin: UnlockOrigin,
+}
+
+/// How every [`WalletError::UnlockedElsewhere`] begins.
+pub const UNLOCKED_ELSEWHERE: &str = "unlock the wallet in this browser first";
+
+/// Who made an unlock ([`Wallet::unlock_as`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnlockOrigin {
+    /// The command-line client (the cookie-authenticated API), or the only user of a host that
+    /// has no other.
+    Cli,
+    /// The browser session with this id: only that session may sign with it; every other one
+    /// sees the wallet locked.
+    Web(String),
+}
+
+impl UnlockOrigin {
+    /// Whether `self` and `other` are the same origin. Session ids are compared in constant time.
+    pub fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Cli, Self::Cli) => true,
+            (Self::Web(a), Self::Web(b)) => {
+                a.len() == b.len()
+                    && a.bytes()
+                        .zip(b.bytes())
+                        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+                        == 0
+            }
+            _ => false,
+        }
+    }
 }
 
 /// A receive address handed out by the wallet.
@@ -481,6 +515,44 @@ pub struct Wallet {
     swaps_held: bool,
     /// Swap rows written while the database was sealed: in the database from the next unlock.
     swaps_unsaved: BTreeSet<[u8; 16]>,
+    /// Payments sent under a caller's request id ([`Wallet::record_sent_for_request`]).
+    requests: HashMap<String, SentRequest>,
+}
+
+/// A payment sent under a caller's request id (finding X-1): what it was asked with and what it
+/// sent. Kept in the database (meta `request/<id>`) in the same commit as the transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SentRequest {
+    /// SHA-256 of the request's parameters, as the caller gave them (`request_id` left out).
+    pub params: [u8; 32],
+    /// The transaction it sent.
+    pub txid: Txid,
+}
+
+impl SentRequest {
+    /// The record of a request with parameters `params` (any canonical encoding) that sent `txid`.
+    pub fn new(params: &[u8], txid: Txid) -> Self {
+        use sha2::Digest;
+        Self {
+            params: sha2::Sha256::digest(params).into(),
+            txid,
+        }
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        let mut v = self.params.to_vec();
+        v.extend_from_slice(self.txid.as_bytes());
+        v
+    }
+
+    fn decode(b: &[u8]) -> Option<Self> {
+        let params = <[u8; 32]>::try_from(b.get(..32)?).ok()?;
+        let txid = <[u8; 32]>::try_from(b.get(32..)?).ok()?;
+        Some(Self {
+            params,
+            txid: Txid(ltr_crypto::hash::Hash256::from_bytes(txid)),
+        })
+    }
 }
 
 /// The meta key prefix of stored invoices ([WAL-8]).
@@ -493,6 +565,8 @@ const OUTPUT_LABEL_META: &str = "label/output/";
 const FROZEN_META: &str = "frozen/";
 /// The meta key of the creation time.
 const CREATED_META: &str = "created";
+/// Meta key prefix of a payment sent under a request id ([`SentRequest`]).
+const REQUEST_META: &str = "request/";
 
 /// The first receive address (`m/204'/coin'/0'/0'/0'`, [WAL-2]) of `mnemonic` with `passphrase`
 /// on `network`: the self-test address of a recovery card ([WAL-9]).
@@ -925,6 +999,7 @@ impl Wallet {
             swap_hold: None,
             swaps_held: false,
             swaps_unsaved: BTreeSet::new(),
+            requests: HashMap::new(),
         }
     }
 
@@ -934,16 +1009,45 @@ impl Wallet {
         dir.join(DB_FILE).exists()
     }
 
+    /// Make `dir` private and hold its creation lock (finding W-2) for a new wallet: refused if
+    /// a wallet is there. What an interrupted creation left is removed first: its temporary
+    /// files, and an empty `wallet.ltw` without `wallet.redb` (the name claimed where hard links
+    /// are not available, [`home::create_private`]), which holds nothing.
     #[cfg(feature = "native")]
-    fn check_new_dir(dir: &Path) -> Result<()> {
+    fn check_new_dir(dir: &Path) -> Result<home::CreationLock> {
         // Mode 0700: the files in it reveal the wallet even where they hold no key.
         if perms::create_private_dir(dir)? {
             tracing::warn!(dir = %dir.display(), "the wallet directory was readable by other users: made it private (0700)");
         }
-        if dir.join(DB_FILE).exists() || dir.join(SECRETS_FILE).exists() {
+        let lock = home::lock_creation(dir)?;
+        home::remove_stale_temporaries(dir, Some(&lock));
+        let secrets = dir.join(SECRETS_FILE);
+        if !dir.join(DB_FILE).exists()
+            && std::fs::symlink_metadata(&secrets).is_ok_and(|m| m.is_file() && m.len() == 0)
+        {
+            tracing::warn!(file = %secrets.display(), "removed an empty wallet file an interrupted creation left");
+            std::fs::remove_file(&secrets)?;
+        }
+        if dir.join(DB_FILE).exists() || secrets.exists() {
             return Err(WalletError::AlreadyExists(dir.display().to_string()));
         }
-        Ok(())
+        Ok(lock)
+    }
+
+    /// A new wallet's database in `dir`, encrypted under `crypt` if it gives a key; never opening
+    /// one that is already there (finding W-2). If it cannot be made, the secrets file this
+    /// creation just made (`made_secrets`) is removed, so the directory is left as it was found.
+    #[cfg(feature = "native")]
+    fn create_store(
+        dir: &Path,
+        crypt: impl FnOnce() -> Result<Option<(crate::dbseal::DbHeader, crate::dbseal::Sealer)>>,
+        made_secrets: bool,
+    ) -> Result<Store> {
+        let store = crypt().and_then(|c| Store::create(&dir.join(DB_FILE), c));
+        if store.is_err() && made_secrets {
+            let _ = std::fs::remove_file(dir.join(SECRETS_FILE));
+        }
+        store
     }
 
     /// Make the wallet directory and its files private (0700, 0600) where an earlier release, a
@@ -1095,13 +1199,13 @@ impl Wallet {
                 "lookahead must be at least {GAP_LIMIT}"
             )));
         }
-        Self::check_new_dir(dir)?;
+        let _creating = Self::check_new_dir(dir)?;
         let mut secrets = Secrets::new(network, mnemonic, passphrase, now());
         secrets.db_encrypted = Some(options.encrypt_db);
         secrets.kind = Some("hd".into());
         let sealed = file::seal(&secrets, password, options.kdf)?;
-        home::write_private(&dir.join(SECRETS_FILE), &sealed)?;
-        let store = Store::create(&dir.join(DB_FILE), sealed::new_key(password, options)?)?;
+        home::create_private(&dir.join(SECRETS_FILE), &sealed)?;
+        let store = Self::create_store(dir, || sealed::new_key(password, options), true)?;
         let w = Self::empty(
             Home::Dir(dir.to_owned()),
             store,
@@ -1125,6 +1229,7 @@ impl Wallet {
         self.unlocked = Some(Unlocked {
             seed: mnemonic.to_seed(passphrase),
             until: None,
+            origin: UnlockOrigin::Cli,
         });
         let mut batch = Batch::default();
         self.base_meta(&mut batch);
@@ -1159,8 +1264,8 @@ impl Wallet {
         if keys.is_empty() {
             return Err(WalletError::Invalid("no keys to watch".into()));
         }
-        Self::check_new_dir(dir)?;
-        let store = Store::create(&dir.join(DB_FILE), None)?;
+        let _creating = Self::check_new_dir(dir)?;
+        let store = Self::create_store(dir, || Ok(None), false)?;
         let mut w = Self::empty(
             Home::Dir(dir.to_owned()),
             store,
@@ -1233,19 +1338,22 @@ impl Wallet {
                     .into(),
             ));
         }
-        Self::check_new_dir(dir)?;
+        let _creating = Self::check_new_dir(dir)?;
         if let Some((password, mnemonic, passphrase)) = signer {
             let mut secrets = Secrets::new(network, mnemonic, passphrase, now());
             secrets.db_encrypted = Some(options.encrypt_db);
             secrets.kind = Some("multisig".into());
             let sealed = file::seal(&secrets, password, options.kdf)?;
-            home::write_private(&dir.join(SECRETS_FILE), &sealed)?;
+            home::create_private(&dir.join(SECRETS_FILE), &sealed)?;
         }
-        let crypt = match signer {
-            Some((password, _, _)) => sealed::new_key(password, options)?,
-            None => None,
-        };
-        let store = Store::create(&dir.join(DB_FILE), crypt)?;
+        let store = Self::create_store(
+            dir,
+            || match signer {
+                Some((password, _, _)) => sealed::new_key(password, options),
+                None => Ok(None),
+            },
+            signer.is_some(),
+        )?;
         let mut w = Self::empty(
             Home::Dir(dir.to_owned()),
             store,
@@ -1265,6 +1373,7 @@ impl Wallet {
             w.unlocked = Some(Unlocked {
                 seed: mnemonic.to_seed(passphrase),
                 until: None,
+                origin: UnlockOrigin::Cli,
             });
         }
         let mut batch = Batch::default();
@@ -1411,6 +1520,7 @@ impl Wallet {
     #[cfg(feature = "native")]
     pub fn open(dir: &Path, network: Network, options: WalletOptions) -> Result<Self> {
         Self::tighten_files(dir)?;
+        home::remove_stale_temporaries(dir, None);
         let store = Store::open(&dir.join(DB_FILE))?;
         let expected = if store.is_encrypted() {
             DB_VERSION_ENCRYPTED
@@ -1498,6 +1608,11 @@ impl Wallet {
                     .insert(parse_outpoint(o).map_err(|_| corrupt())?, text()?);
             } else if let Some(o) = key.strip_prefix(FROZEN_META) {
                 w.frozen.insert(parse_outpoint(o).map_err(|_| corrupt())?);
+            } else if let Some(id) = key.strip_prefix(REQUEST_META) {
+                w.requests.insert(
+                    id.to_owned(),
+                    SentRequest::decode(value).ok_or_else(corrupt)?,
+                );
             } else if key == restored::RESTORE_META {
                 w.restore = Some(restored::RestoreScan::decode(value)?);
             } else if key == window::GAP_META {
@@ -1627,6 +1742,33 @@ impl Wallet {
             self.lock();
         }
         expired
+    }
+
+    /// Who made the current unlock (`None`: locked, or its time is up).
+    pub fn unlock_origin(&mut self) -> Option<&UnlockOrigin> {
+        if self.is_locked() {
+            return None;
+        }
+        self.unlocked.as_ref().map(|u| &u.origin)
+    }
+
+    /// Refuse the keys to `own` (a caller who may use only an unlock of its own, finding W-1)
+    /// when someone else made the current unlock: [`WalletError::UnlockedElsewhere`]. A locked
+    /// wallet is left to the operation, which says so. Called under the same lock as the use of
+    /// the keys, so no unlock can come in between.
+    pub fn refuse_unlocked_elsewhere(&mut self, own: &UnlockOrigin) -> Result<()> {
+        match self.unlock_origin() {
+            None => Ok(()),
+            Some(o) if o.is(own) => Ok(()),
+            Some(UnlockOrigin::Web(_)) => Err(WalletError::UnlockedElsewhere(format!(
+                "{UNLOCKED_ELSEWHERE}: another browser session unlocked it, and a browser signs \
+                 only with an unlock of its own"
+            ))),
+            Some(UnlockOrigin::Cli) => Err(WalletError::UnlockedElsewhere(format!(
+                "{UNLOCKED_ELSEWHERE}: it was unlocked from the command line, and a browser signs \
+                 only with an unlock of its own"
+            ))),
+        }
     }
 
     /// Whether the decrypted secrets are in memory, without letting a timeout take effect
@@ -1950,7 +2092,20 @@ impl Wallet {
 
     /// Decrypt the secrets with `password` and keep them for `timeout` (`None`: until
     /// [`Wallet::lock`]). Extends the key pool, and rescans if the address gap was exceeded.
+    /// The unlock is the command line's ([`UnlockOrigin::Cli`]).
     pub fn unlock(&mut self, password: &str, timeout: Option<Duration>) -> Result<()> {
+        self.unlock_as(password, timeout, UnlockOrigin::Cli)
+    }
+
+    /// [`Wallet::unlock`] made by `origin`, which the wallet keeps with the secrets
+    /// ([`Wallet::unlock_origin`]). A failed try leaves an earlier unlock and its origin as they
+    /// were.
+    pub fn unlock_as(
+        &mut self,
+        password: &str,
+        timeout: Option<Duration>,
+        origin: UnlockOrigin,
+    ) -> Result<()> {
         if let Some(why) = self.store.refusal() {
             return Err(WalletError::Db(why.to_owned()));
         }
@@ -1985,7 +2140,7 @@ impl Wallet {
                 self.unseal(password)?;
             }
         }
-        let result = self.unlock_with(&secrets, timeout);
+        let result = self.unlock_with(&secrets, timeout, origin);
         if result.is_err() && self.unlocked.is_none() && self.store.is_encrypted() {
             self.reseal();
         }
@@ -2019,7 +2174,12 @@ impl Wallet {
             .write_secrets(file::seal(&updated, password, params)?)
     }
 
-    fn unlock_with(&mut self, secrets: &Secrets, timeout: Option<Duration>) -> Result<()> {
+    fn unlock_with(
+        &mut self,
+        secrets: &Secrets,
+        timeout: Option<Duration>,
+        origin: UnlockOrigin,
+    ) -> Result<()> {
         // After an unseal, the kind and slot come from the sealed rows: checked again.
         self.check_secrets_kind(secrets)?;
         self.check_kind_against_secrets_file()?;
@@ -2068,7 +2228,11 @@ impl Wallet {
             };
         // Review finding L1: a failure from here on leaves the unlock as it was before (locked, or
         // the earlier unlock with its deadline), never the new seed in memory.
-        let previous = self.unlocked.replace(Unlocked { seed, until });
+        let previous = self.unlocked.replace(Unlocked {
+            seed,
+            until,
+            origin,
+        });
         let result = (|| {
             let mut batch = Batch::default();
             let grew = self.top_up(&mut batch);
@@ -2123,10 +2287,19 @@ impl Wallet {
             self.home.dir(),
         ) {
             // The database key follows the password ([WAL-13]).
+            let dir = dir.to_owned();
             let path = dir.join(SECRETS_FILE);
-            return self.rekey_db(old, new, || home::write_private(&path, &sealed));
+            self.rekey_db(old, new, || home::write_private(&path, &sealed))?;
+            home::remove_stale_temporaries(&dir, None);
+            return Ok(());
         }
-        self.home.write_secrets(sealed)
+        self.home.write_secrets(sealed)?;
+        // A copy under the old password must not outlive the change.
+        #[cfg(feature = "native")]
+        if let Some(dir) = self.home.dir() {
+            home::remove_stale_temporaries(dir, None);
+        }
+        Ok(())
     }
 
     /// The mnemonic and passphrase, for backup (needs the password even when unlocked). Both are
@@ -2959,6 +3132,51 @@ impl Wallet {
         batch.txs.push(rec);
         self.mark_used(tx, &mut batch);
         self.store.commit(&batch)
+    }
+
+    /// The payment sent under request id `id`, if any ([`Wallet::record_sent_for_request`]).
+    pub fn sent_request(&self, id: &str) -> Option<SentRequest> {
+        self.requests.get(id).copied()
+    }
+
+    /// [`Wallet::record_sent`] for a payment made under the caller's request id `id`: the
+    /// transaction and `request` are written in one commit, before the transaction is broadcast,
+    /// so a repeat of the request (after a timeout, a restart or a rescan) finds it and sends
+    /// nothing new (finding X-1). Refused if `id` was already used.
+    pub fn record_sent_for_request(
+        &mut self,
+        tx: &Transaction,
+        id: &str,
+        request: SentRequest,
+    ) -> Result<()> {
+        if self.requests.contains_key(id) {
+            return Err(WalletError::Invalid(format!(
+                "request id {id} was already used"
+            )));
+        }
+        let txid = tx.txid();
+        let mut batch = Batch::default();
+        let rec = (!self.txs.contains_key(&txid)).then(|| {
+            self.drop_conflicts(tx, &mut batch);
+            let rec = TxRecord {
+                tx: tx.clone(),
+                status: TxStatus::Pending,
+                time: now(),
+            };
+            batch.txs.push(rec.clone());
+            self.mark_used(tx, &mut batch);
+            rec
+        });
+        batch
+            .meta
+            .push((format!("{REQUEST_META}{id}"), request.encode()));
+        self.store.commit(&batch)?;
+        if let Some(rec) = rec {
+            self.addr_sync.own.insert(txid, rec.time);
+            self.txs.insert(txid, rec);
+        }
+        self.requests.insert(id.to_owned(), request);
+        Ok(())
     }
 
     // -----------------------------------------------------------------------------------------

@@ -40,7 +40,12 @@
 #                                    against; docs/RELEASE.md, "The browser wallet"). Left out while
 #                                    apps/wallet-web has no browser build
 #   SHA256SUMS.wallet-testnet        the same for the testnet's browser wallet, web/wallet-testnet
-#   SHA256SUMS                       the SHA-256 of every file above
+#   RELEASE.txt                      what this set of files is: version, commit, date (the commit's, UTC),
+#                                    patch (a number that goes up each time the release's files are assembled
+#                                    again: --assemble), desktop (the commit every desktop installer is built
+#                                    from) and desktop-date (its UTC day, which latest.json's date must be)
+#   SHA256SUMS                       the SHA-256 of every file above, and of SHA256SUMS.macos and
+#                                    SHA256SUMS.android once they are added (--assemble)
 #   SHA256SUMS.<name>.sig            with --sign KEY: an SSH signature of SHA256SUMS (namespace lataris-release)
 #   SHA256SUMS.wallet.<name>.sig     with --sign KEY: the same of SHA256SUMS.wallet (namespace lataris-release)
 #   SHA256SUMS.wallet-testnet.<name>.sig  and of SHA256SUMS.wallet-testnet
@@ -48,12 +53,14 @@
 # The macOS installers come from .github/workflows/release-desktop.yml with their own SHA256SUMS.macos
 # (signed as SHA256SUMS.macos.<name>.sig); --verify checks them when they are in the directory. The Android
 # APKs come from .github/workflows/release-android.yml the same way, with SHA256SUMS.android
-# (SHA256SUMS.android.<name>.sig).
+# (SHA256SUMS.android.<name>.sig). Both come after the build: --assemble names them in SHA256SUMS, so an older
+# list, validly signed on its own, cannot be put beside a newer SHA256SUMS (finding R-1).
 #
 # Usage: scripts/release.sh [--in-image] [--no-desktop] [--no-windows] [--sign KEY --signer NAME]
 #                           [--dist DIR] [--work DIR] [COMMIT]
 #        scripts/release.sh --wallet-only [--in-image] [--dist DIR] [--work DIR] [COMMIT]
-#        scripts/release.sh --verify DIR [--signers FILE] [--min-signers N]
+#        scripts/release.sh --verify DIR [--signers FILE] [--min-signers N] [--legacy]
+#        scripts/release.sh --assemble DIR [--previous FILE] [--desktop COMMIT] [COMMIT]
 #        scripts/release.sh --check-windows-pair DIR
 #
 # --in-image builds in the pinned image of the commit's contrib/build-image/Dockerfile: the image is built
@@ -77,6 +84,16 @@
 # SHA256SUMS.wallet-testnet. It is the quick way to compare that part of a release
 # built twice (docs/RELEASE.md, "Same bytes"); it is not a release.
 #
+# --assemble rewrites DIR/SHA256SUMS after files were added or replaced (the macOS and Android lists come after
+# the build): it names SHA256SUMS.macos and SHA256SUMS.android, when they are there, with their hashes, and
+# writes RELEASE.txt (the version and date of COMMIT, default HEAD; the patch number of FILE, default
+# DIR/RELEASE.txt, plus one, or 1) and names it too. The other lines stay. Signatures of the old SHA256SUMS are
+# removed: it must be signed again. A build runs it on its own dist/ (patch 1) before --sign. RELEASE.txt's
+# desktop is --desktop COMMIT (every desktop installer, Linux, Windows and macOS, rebuilt from it), else the
+# previous one's, else COMMIT; latest.json's date must be that commit's UTC day: the desktop app announces a later
+# date of its version as a corrected build, so a date no installer of every platform has would be announced for
+# ever.
+#
 # --verify checks a downloaded release directory: every file of SHA256SUMS (and of SHA256SUMS.macos and
 # SHA256SUMS.android, when there are any) is present with its hash, no other file is there (besides the sums files and the .sig
 # files), and SHA256SUMS carries valid signatures (ssh-keygen -Y verify, namespace lataris-release) from at
@@ -84,6 +101,9 @@
 # SHA256SUMS.macos (SHA256SUMS.macos.*.sig) and SHA256SUMS.android (SHA256SUMS.android.*.sig) when present, and as
 # SHA256SUMS.wallet (SHA256SUMS.wallet.*.sig) and SHA256SUMS.wallet-testnet (SHA256SUMS.wallet-testnet.*.sig), each of
 # which must also be the release/SHA256SUMS of the tarball's web/wallet or web/wallet-testnet, whose files must match it.
+# SHA256SUMS must name SHA256SUMS.macos and SHA256SUMS.android when they are there, and RELEASE.txt, which it
+# prints; --legacy accepts, with a warning, a release assembled before these were named (0.1.1 as first published).
+# latest.json's date must be RELEASE.txt's desktop-date.
 # latest.json.*.sig, when present, must hold N valid signatures of latest.json in namespace lataris-update. Each signature is tried against each listed
 # key on its own, so a key listed under two names, or one key signing twice, counts once. It fails while
 # the signers file lists no key. Use a signers file from a copy of the repository you already trust, not
@@ -183,7 +203,7 @@ EOF
 
 # release_verify DIR SIGNERS MIN: exit 0 only if DIR passes every check above.
 release_verify() {
-  local dir="$1" signers="$2" min="$3" tmp name sig keys=() signed_by=() sums=(SHA256SUMS) s
+  local dir="$1" signers="$2" min="$3" legacy="${4:-0}" tmp name sig keys=() signed_by=() sums=(SHA256SUMS) s
   local sigs_main=() sigs_mac=() sigs_android=() sigs_wallet=() sigs_wallet_testnet=() sigs_latest=() listed="" extra=() report="" wname
   command -v ssh-keygen >/dev/null || { echo "release.sh --verify: ssh-keygen is needed" >&2; return 1; }
   [ -f "$dir/SHA256SUMS" ] || { echo "release.sh --verify: no SHA256SUMS in $dir" >&2; return 1; }
@@ -199,6 +219,34 @@ release_verify() {
   [ ! -e "$dir/SHA256SUMS.macos" ] || sums+=(SHA256SUMS.macos)
   # SHA256SUMS.android when the Android APKs are here (built by release-android.yml).
   [ ! -e "$dir/SHA256SUMS.android" ] || sums+=(SHA256SUMS.android)
+  # The lists added after the build, and RELEASE.txt, are named in SHA256SUMS (release_assemble): a list signed
+  # on its own but not named, or named with another hash, may be an older one put beside this SHA256SUMS.
+  local named warned=()
+  for s in SHA256SUMS.macos SHA256SUMS.android RELEASE.txt; do
+    named="$(sed -nE "s#^([0-9a-fA-F]{64}) [ *](\./)?${s//./\\.}\$#\1#p" "$dir/SHA256SUMS" | tr 'A-F' 'a-f')"
+    if [ ! -e "$dir/$s" ]; then
+      [ -z "$named" ] || { echo "release.sh --verify: FAILED: SHA256SUMS names $s, which is not there" >&2; return 1; }
+      [ "$s" != RELEASE.txt ] || warned+=("there is no RELEASE.txt")
+    elif [ -z "$named" ]; then
+      warned+=("SHA256SUMS does not name $s")
+    elif [ "$named" != "$(sha256sum <"$dir/$s" | cut -d' ' -f1)" ]; then
+      echo "release.sh --verify: FAILED: $s is not the one SHA256SUMS names: a list of another build (signed on its own) beside this SHA256SUMS" >&2
+      return 1
+    fi
+  done
+  if [ ${#warned[@]} -gt 0 ] && [ "$legacy" != 1 ]; then
+    echo "release.sh --verify: FAILED: $(IFS=';'; echo "${warned[*]}" | sed 's/;/; /g'). Since R-1 (docs/RELEASE.md, \"Assembling\") SHA256SUMS names the macOS and Android lists and RELEASE.txt, so an older list cannot be mixed in." >&2
+    echo "  A release assembled before that (0.1.1 as first published) passes with --legacy, with a warning; a newer one is assembled with release.sh --assemble and signed again" >&2
+    return 1
+  fi
+  # latest.json's date is the day of the commit every desktop installer here is built from (RELEASE.txt).
+  local ddate ldate
+  ddate="$( [ -f "$dir/RELEASE.txt" ] && sed -n 's/^desktop-date: //p' "$dir/RELEASE.txt" || true)"
+  ldate="$( [ -f "$dir/latest.json" ] && python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["date"])' "$dir/latest.json" 2>/dev/null || true)"
+  if [ -n "$ddate" ] && [ -n "$ldate" ] && [ "$ddate" != "$ldate" ]; then
+    echo "release.sh --verify: FAILED: latest.json's date is $ldate, but RELEASE.txt says the desktop installers are of a commit of $ddate: the apps would announce a corrected build that does not exist for every platform" >&2
+    return 1
+  fi
   for s in "${sums[@]}"; do
     if [ ! -s "$dir/$s" ] || ! (cd "$dir" && sha256sum --strict -c "$s"); then
       echo "release.sh --verify: FAILED: the files do not match $s" >&2
@@ -323,7 +371,74 @@ release_verify() {
     release_windows_pair_check "${setups[0]}" "${minerzips[0]}" >&2 || return 1
     report+="; the Windows installer accepts the miner's zip"
   fi
+  if [ ${#warned[@]} -gt 0 ]; then
+    report+="; WARNING (--legacy): $(IFS=';'; echo "${warned[*]}" | sed 's/;/; /g'), so an older list signed on its own could be mixed in"
+  fi
+  if [ -f "$dir/RELEASE.txt" ]; then
+    echo "==> RELEASE.txt (named in SHA256SUMS):"
+    sed 's/^/    /' "$dir/RELEASE.txt"
+  fi
   echo "release.sh --verify: OK: $report"
+}
+
+# release_assemble DIR REV PREVIOUS: name the lists added after the build (SHA256SUMS.macos, SHA256SUMS.android)
+# in DIR/SHA256SUMS, write DIR/RELEASE.txt (version and commit time of REV, patch number of PREVIOUS, default
+# DIR/RELEASE.txt, plus one) and name it too; the other lines stay. When SHA256SUMS changed, its signatures
+# (SHA256SUMS.<name>.sig) are removed: it must be signed again.
+release_assemble() {
+  local dir="$1" rev="$2" previous="${3:-}" desktop="${4:-}" patch=0 version date f sig before="" dday ldate missing=()
+  [ -f "$dir/SHA256SUMS" ] || { echo "release.sh --assemble: no SHA256SUMS in $dir" >&2; return 1; }
+  [ -n "$previous" ] || previous="$dir/RELEASE.txt"
+  if [ -e "$previous" ]; then
+    patch="$(sed -n 's/^patch: \([0-9]\{1,9\}\)$/\1/p' "$previous")"
+    [ -n "$patch" ] || { echo "release.sh --assemble: $previous holds no patch number" >&2; return 1; }
+    before="$(sed -n 's/^desktop: \([0-9a-f]\{40\}\)$/\1/p' "$previous")"
+  fi
+  # The commit of the desktop installers: rebuilt now for every platform (--desktop), else as before.
+  if [ -n "$desktop" ] && [ "$desktop" != "$before" ]; then
+    [ -n "$(cd "$dir" && ls -1 Lataris_*_amd64.deb 2>/dev/null)" ] || missing+=("the Linux .deb")
+    [ -n "$(cd "$dir" && ls -1 Lataris_*_amd64.AppImage 2>/dev/null)" ] || missing+=("the AppImage")
+    [ -n "$(cd "$dir" && ls -1 Lataris_*_x64-setup.exe 2>/dev/null)" ] || missing+=("the Windows installer")
+    [ -e "$dir/SHA256SUMS.macos" ] || missing+=("the macOS installers (SHA256SUMS.macos)")
+    if [ ${#missing[@]} -gt 0 ]; then
+      echo "release.sh --assemble: --desktop says every desktop installer is rebuilt, but $dir lacks $(IFS=,; echo "${missing[*]}" | sed 's/,/, /g')" >&2
+      return 1
+    fi
+  fi
+  desktop="${desktop:-${before:-$rev}}"
+  dday="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%d "$desktop")"
+  if [ -f "$dir/latest.json" ]; then
+    ldate="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["date"])' "$dir/latest.json")"
+    if [ "$ldate" != "$dday" ]; then
+      echo "release.sh --assemble: latest.json's date is $ldate, but the desktop installers here are of ${desktop:0:12}, of $dday." >&2
+      echo "  Every installed app of this version announces a later date as a corrected build for its own platform, so a" >&2
+      echo "  latest.json of a later day goes out only with the Linux, Windows and macOS installers of that commit" >&2
+      echo "  (--desktop COMMIT). Otherwise keep the published latest.json and its signatures (docs/RELEASE.md, \"Assembling\")." >&2
+      return 1
+    fi
+  fi
+  version="$(git show "$rev:Cargo.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)"
+  [ -n "$version" ] || { echo "release.sh --assemble: no version in Cargo.toml of $rev" >&2; return 1; }
+  date="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ "$rev")"
+  printf 'version: %s\ncommit: %s\ndate: %s\npatch: %s\ndesktop: %s\ndesktop-date: %s\n' \
+    "$version" "$rev" "$date" "$((patch + 1))" "$(git rev-parse "$desktop^{commit}")" "$dday" >"$dir/RELEASE.txt.new"
+  mv "$dir/RELEASE.txt.new" "$dir/RELEASE.txt"
+  { grep -vE '^[0-9a-fA-F]{64} [ *](\./)?(SHA256SUMS\.macos|SHA256SUMS\.android|RELEASE\.txt)$' "$dir/SHA256SUMS" || true
+    for f in SHA256SUMS.macos SHA256SUMS.android RELEASE.txt; do
+      [ ! -e "$dir/$f" ] || (cd "$dir" && sha256sum -- "$f")
+    done; } >"$dir/SHA256SUMS.new"
+  if ! cmp -s "$dir/SHA256SUMS.new" "$dir/SHA256SUMS"; then
+    for sig in "$dir"/SHA256SUMS.*.sig; do
+      [ -e "$sig" ] || continue
+      case "$(basename "$sig")" in
+        SHA256SUMS.macos.*.sig | SHA256SUMS.android.*.sig | SHA256SUMS.wallet.*.sig | SHA256SUMS.wallet-testnet.*.sig) ;;
+        *) rm "$sig"; echo "release.sh: removed $(basename "$sig"): SHA256SUMS changed, sign it again" ;;
+      esac
+    done
+  fi
+  mv "$dir/SHA256SUMS.new" "$dir/SHA256SUMS"
+  echo "==> RELEASE.txt, named in SHA256SUMS with$( [ -e "$dir/SHA256SUMS.macos" ] || echo "out") SHA256SUMS.macos and with$( [ -e "$dir/SHA256SUMS.android" ] || echo "out") SHA256SUMS.android:"
+  sed 's/^/    /' "$dir/RELEASE.txt"
 }
 
 if [ "${1:-}" = "--check-windows-pair" ]; then
@@ -337,20 +452,39 @@ if [ "${1:-}" = "--check-windows-pair" ]; then
 fi
 
 if [ "${1:-}" = "--verify" ]; then
-  [ -n "${2:-}" ] || { echo "usage: scripts/release.sh --verify DIR [--signers FILE] [--min-signers N]" >&2; exit 2; }
+  [ -n "${2:-}" ] || { echo "usage: scripts/release.sh --verify DIR [--signers FILE] [--min-signers N] [--legacy]" >&2; exit 2; }
   vdir="$(cd "$2" && pwd)"
   shift 2
-  vsigners="$(cd "$(dirname "$0")/.." && pwd)/contrib/release-signers" vmin=2
+  vsigners="$(cd "$(dirname "$0")/.." && pwd)/contrib/release-signers" vmin=2 vlegacy=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --signers) vsigners="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
       --min-signers) vmin="$2"; shift 2 ;;
+      --legacy) vlegacy=1; shift ;;
       *) echo "release.sh --verify: unknown argument $1" >&2; exit 2 ;;
     esac
   done
   case "$vmin" in ''|*[!0-9]*|0) echo "release.sh --verify: --min-signers needs a number of at least 1" >&2; exit 2 ;; esac
   echo "==> verifying $vdir against $vsigners (at least $vmin distinct keys)"
-  release_verify "$vdir" "$vsigners" "$vmin"
+  release_verify "$vdir" "$vsigners" "$vmin" "$vlegacy"
+  exit $?
+fi
+
+if [ "${1:-}" = "--assemble" ]; then
+  [ -n "${2:-}" ] && [ -d "$2" ] || { echo "usage: scripts/release.sh --assemble DIR [--previous FILE] [--desktop COMMIT] [COMMIT]" >&2; exit 2; }
+  adir="$(cd "$2" && pwd)"
+  shift 2
+  aprev="" arev="" adesk=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --previous) [ -n "${2:-}" ] || { echo "release.sh --assemble: --previous needs a file" >&2; exit 2; }; aprev="$2"; shift 2 ;;
+      --desktop) [ -n "${2:-}" ] || { echo "release.sh --assemble: --desktop needs a commit" >&2; exit 2; }; adesk="$(git rev-parse "$2^{commit}")" || exit 2; shift 2 ;;
+      -*) echo "release.sh --assemble: unknown argument $1" >&2; exit 2 ;;
+      *) [ -z "$arev" ] || { echo "release.sh --assemble: one commit at most" >&2; exit 2; }; arev="$1"; shift ;;
+    esac
+  done
+  arev="$(git rev-parse "${arev:-HEAD}^{commit}")" || exit 2
+  release_assemble "$adir" "$arev" "$aprev" "$adesk"
   exit $?
 fi
 
@@ -610,7 +744,8 @@ ROOT="$PWD"
 usage() {
   echo "usage: scripts/release.sh [--in-image] [--no-desktop] [--no-windows] [--sign KEY --signer NAME] [--dist DIR] [--work DIR] [COMMIT]" >&2
   echo "       scripts/release.sh --wallet-only [--in-image] [--dist DIR] [--work DIR] [COMMIT]" >&2
-  echo "       scripts/release.sh --verify DIR [--signers FILE] [--min-signers N]" >&2
+  echo "       scripts/release.sh --verify DIR [--signers FILE] [--min-signers N] [--legacy]" >&2
+  echo "       scripts/release.sh --assemble DIR [--previous FILE] [--desktop COMMIT] [COMMIT]" >&2
   exit 2
 }
 abs() { case "$1" in /*) echo "$1" ;; *) echo "$caller/$1" ;; esac; }
@@ -765,6 +900,8 @@ else
   fi
 fi
 
+# RELEASE.txt, patch 1, named in SHA256SUMS (the macOS and Android lists come later: --assemble again then).
+[ "$wallet_only" = 1 ] || release_assemble "$dist" "$rev" "" ""
 if [ -n "$key" ]; then
   ssh-keygen -Y sign -q -f "$key" -n lataris-release "$dist/SHA256SUMS"
   mv "$dist/SHA256SUMS.sig" "$dist/SHA256SUMS.$signer.sig"

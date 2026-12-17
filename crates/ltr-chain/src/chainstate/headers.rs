@@ -57,8 +57,7 @@ impl Chainstate {
                     self.children.remove(&e.header.prev_hash);
                 }
             }
-            self.firsts.retain(|(h, _)| *h != e.hash);
-            self.relaunches.retain(|(h, _)| *h != e.hash);
+            self.anchors.remove(&e.hash);
         }
         self.recompute_best_header();
     }
@@ -215,6 +214,8 @@ impl Chainstate {
             return self.block_hash(height).and_then(|h| self.index.get(&h));
         }
         while e.height > height {
+            #[cfg(test)]
+            super::tests::ANCESTOR_STEPS.with(|n| n.set(n.get() + 1));
             e = self.index.get(&e.header.prev_hash)?;
         }
         Some(e)

@@ -12,7 +12,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .address import parse_address
 from .amount import AmountInput, format_ltr, read_amount, to_positive_units, to_units
-from .errors import ResponseError
+from .errors import RequestIdUnsupportedError, ResponseError
 from .rpc import JsonRpcClient
 
 
@@ -193,6 +193,23 @@ class SpendOptions:
         return out
 
 
+#: The longest ``request_id`` (docs/WALLET.md, "Paying once").
+MAX_REQUEST_ID = 64
+_REQUEST_ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-")
+
+#: How long a payment may take to answer (seconds): longer than the wallet service's own wait for
+#: its node (60 s), so a slow broadcast is answered rather than cut off here. A payment that still
+#: times out may or may not have been sent: repeat it with the same ``request_id``.
+SEND_TIMEOUT = 90.0
+
+
+def check_request_id(request_id: str) -> str:
+    """A payment's ``request_id`` as the service checks it: 1 to 64 characters of ``A-Z a-z 0-9 . _ : -``."""
+    if not 1 <= len(request_id) <= MAX_REQUEST_ID or not set(request_id) <= _REQUEST_ID_CHARS:
+        raise ValueError(f"request_id must be 1 to {MAX_REQUEST_ID} characters of A-Z, a-z, 0-9, '.', '_', ':' and '-'")
+    return request_id
+
+
 class WalletClient:
     """``ltr-walletd``'s API (docs/WALLET.md), with named parameters. Amounts go in as ``int`` units
     or decimal strings of LTR and are sent as decimal strings, never as bare numbers (which the
@@ -201,6 +218,20 @@ class WalletClient:
     def __init__(self, rpc: JsonRpcClient, network: str) -> None:
         self.rpc = rpc
         self.network = network
+        self._request_ids = False
+
+    def _require_request_ids(self) -> None:
+        """Before the first payment with a ``request_id``: refuse, sending nothing, unless the service
+        says it keeps them (``getwalletinfo``'s ``request_ids``). An older service ignores the id and
+        would pay at every repeat."""
+        if self._request_ids:
+            return
+        if self.get_wallet_info().get("request_ids") is not True:
+            raise RequestIdUnsupportedError(
+                "this wallet service does not keep request_id (an older release): nothing was sent; "
+                "update ltr-walletd before paying with a request id"
+            )
+        self._request_ids = True
 
     def call(self, method: str, params: Optional[Mapping[str, Any]] = None) -> Any:
         return self.rpc.call(method, dict(params or {}))
@@ -229,9 +260,16 @@ class WalletClient:
         return self.call("estimatefees")
 
     def send(
-        self, address: str, amount: AmountInput, fee_rate: Optional[int] = None, options: SpendOptions = SpendOptions()
+        self,
+        address: str,
+        amount: AmountInput,
+        fee_rate: Optional[int] = None,
+        options: SpendOptions = SpendOptions(),
+        request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Pay one address. The address is checked for this network first."""
+        """Pay one address. The address is checked for this network first. With ``request_id`` (your
+        name for this one payment), a repeat with the same id and parameters answers the first
+        payment (``repeated``: true) and pays nothing new: repeat after a timeout, never with a new id."""
         params: Dict[str, Any] = {
             "address": parse_address(address, self.network).address,
             "amount": format_ltr(to_positive_units(amount)),
@@ -239,17 +277,21 @@ class WalletClient:
         if fee_rate is not None:
             params["fee_rate"] = fee_rate
         params.update(options.named())
-        return self.call("send", params)
+        if request_id is not None:
+            params["request_id"] = check_request_id(request_id)
+            self._require_request_ids()
+        return self.rpc.call("send", params, timeout=SEND_TIMEOUT)
 
     def send_many(
         self,
         outputs: Iterable[Tuple[str, AmountInput]],
         fee_rate: Optional[int] = None,
         options: SpendOptions = SpendOptions(),
+        request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Pay several addresses in one transaction (``sendmany``). The service takes an object keyed
         by address, so an address may appear once: two payments to one address are refused here
-        rather than silently merged or dropped."""
+        rather than silently merged or dropped. ``request_id`` as for :meth:`send`."""
         out: Dict[str, str] = {}
         for address, amount in outputs:
             a = parse_address(address, self.network).address
@@ -262,7 +304,10 @@ class WalletClient:
         if fee_rate is not None:
             params["fee_rate"] = fee_rate
         params.update(options.named())
-        return self.call("sendmany", params)
+        if request_id is not None:
+            params["request_id"] = check_request_id(request_id)
+            self._require_request_ids()
+        return self.rpc.call("sendmany", params, timeout=SEND_TIMEOUT)
 
     def create_invoice(
         self, amount: AmountInput, label: Optional[str] = None, message: Optional[str] = None, expires_in: Optional[int] = None

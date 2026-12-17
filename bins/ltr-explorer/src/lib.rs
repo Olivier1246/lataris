@@ -18,8 +18,8 @@ pub mod wallet;
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use ltr_consensus::Params;
 use ltr_primitives::{BlockHash, Transaction, Txid};
@@ -304,36 +304,66 @@ impl MempoolView {
     }
 }
 
-/// A small bounded cache: the oldest insertion goes first.
+/// A small bounded cache: the oldest insertion goes first. It holds at most `capacity` entries
+/// and, when made with [`Cache::by_bytes`], at most `max_bytes` by its measure of each value,
+/// none over `max_entry` (a larger value is not kept).
 pub struct Cache<K, V> {
-    map: HashMap<K, V>,
+    map: HashMap<K, (V, usize)>,
     order: VecDeque<K>,
     capacity: usize,
+    bytes: usize,
+    max_bytes: usize,
+    max_entry: usize,
+    size_of: fn(&V) -> usize,
 }
 
 impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
     /// A cache of at most `capacity` entries.
     pub fn new(capacity: usize) -> Self {
+        Self::by_bytes(capacity, usize::MAX, usize::MAX, |_| 0)
+    }
+
+    /// A cache of at most `capacity` entries and `max_bytes` bytes, each value measured by
+    /// `size_of`; a value over `max_entry` bytes is not kept.
+    pub fn by_bytes(
+        capacity: usize,
+        max_bytes: usize,
+        max_entry: usize,
+        size_of: fn(&V) -> usize,
+    ) -> Self {
         Self {
             map: HashMap::new(),
             order: VecDeque::new(),
             capacity: capacity.max(1),
+            bytes: 0,
+            max_bytes,
+            max_entry: max_entry.min(max_bytes),
+            size_of,
         }
     }
 
     /// A cached value.
     pub fn get(&self, k: &K) -> Option<V> {
-        self.map.get(k).cloned()
+        self.map.get(k).map(|(v, _)| v.clone())
     }
 
-    /// Cache a value.
+    /// Cache a value (unless it is larger than an entry may be).
     pub fn put(&mut self, k: K, v: V) {
-        if self.map.insert(k.clone(), v).is_none() {
-            self.order.push_back(k);
-            while self.order.len() > self.capacity {
-                if let Some(old) = self.order.pop_front() {
-                    self.map.remove(&old);
-                }
+        let size = (self.size_of)(&v);
+        if size > self.max_entry {
+            return;
+        }
+        match self.map.insert(k.clone(), (v, size)) {
+            Some((_, old)) => self.bytes = self.bytes.saturating_sub(old),
+            None => self.order.push_back(k),
+        }
+        self.bytes = self.bytes.saturating_add(size);
+        while self.order.len() > self.capacity || self.bytes > self.max_bytes {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some((_, n)) = self.map.remove(&old) {
+                self.bytes = self.bytes.saturating_sub(n);
             }
         }
     }
@@ -347,6 +377,234 @@ impl<K: Eq + Hash + Clone, V: Clone> Cache<K, V> {
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
+
+    /// Bytes cached, by the cache's measure.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// Confirmed transactions kept at most, in bytes ([`tx_memory`]).
+pub const TX_CACHE_BYTES: usize = 64 << 20;
+/// The largest transaction kept, in bytes ([`tx_memory`]).
+pub const TX_CACHE_ENTRY: usize = 1 << 20;
+/// Blocks' transaction summaries kept at most, in bytes.
+pub const BLOCK_CACHE_BYTES: usize = 32 << 20;
+/// The largest block's summaries kept, in bytes (about 58,000 transactions).
+pub const BLOCK_CACHE_ENTRY: usize = 4 << 20;
+
+/// What a decoded transaction takes in memory, about: its serialized size, and a fixed overhead
+/// for each input, output and witness item (each its own allocation).
+pub fn tx_memory(tx: &Transaction) -> usize {
+    let items = tx.inputs.len()
+        + tx.outputs.len()
+        + tx.inputs
+            .iter()
+            .map(|i| i.witness.items().len())
+            .sum::<usize>();
+    tx.total_size().saturating_add(items.saturating_mul(64))
+}
+
+/// What a read from the node takes in memory per byte read, about: the hex text twice (the
+/// answer, then its result), the decoded bytes and the decoded structure.
+pub const NODE_READ_FACTOR: u64 = 6;
+/// What a transaction's answer (`/api/tx`) takes in memory per byte of the transaction while it
+/// is built, about: each output and input becomes a JSON object of several strings.
+pub const ANSWER_FACTOR: u64 = 16;
+/// Memory reads from the node may take at once by default, every request together (bytes).
+pub const DEFAULT_NODE_READ_BYTES: u64 = 128 << 20;
+/// How long a read waits for room by default before it is refused.
+pub const DEFAULT_NODE_READ_WAIT: Duration = Duration::from_secs(2);
+
+/// The memory that reads of blocks and transactions from the node, and the transaction answers
+/// built from them, may take at once, for every request together, in bytes. A read reserves
+/// what it will take, from the size the index knows, before it asks the node, and waits at most
+/// `wait` for room; then it is refused ([`ExplorerError::Busy`]). A read larger than the whole
+/// room waits until it has it alone. Blocking: readers are on blocking threads.
+pub(crate) struct ReadGate {
+    free: Mutex<u64>,
+    freed: Condvar,
+    capacity: u64,
+    wait: Duration,
+}
+
+/// Room reserved in a [`ReadGate`], given back when dropped.
+pub(crate) struct ReadRoom<'a> {
+    gate: &'a ReadGate,
+    bytes: u64,
+}
+
+impl ReadGate {
+    fn new(capacity: u64, wait: Duration) -> Self {
+        let capacity = capacity.max(1);
+        Self {
+            free: Mutex::new(capacity),
+            freed: Condvar::new(),
+            capacity,
+            wait,
+        }
+    }
+
+    /// Reserve `bytes`, waiting at most the gate's wait.
+    pub(crate) fn reserve(&self, bytes: u64) -> Result<ReadRoom<'_>> {
+        let bytes = bytes.clamp(1, self.capacity);
+        let deadline = Instant::now() + self.wait;
+        let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        while *free < bytes {
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or_else(|| {
+                    ExplorerError::Busy(
+                        "the explorer is reading as much from its node as it can at once: try \
+                         again in a moment"
+                            .into(),
+                    )
+                })?;
+            free = self
+                .freed
+                .wait_timeout(free, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        *free -= bytes;
+        Ok(ReadRoom { gate: self, bytes })
+    }
+
+    /// Bytes not reserved now.
+    #[cfg(test)]
+    pub(crate) fn free(&self) -> u64 {
+        *self.free.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for ReadRoom<'_> {
+    fn drop(&mut self) {
+        let mut free = self
+            .gate
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *free = free.saturating_add(self.bytes).min(self.gate.capacity);
+        self.gate.freed.notify_all();
+    }
+}
+
+/// What a block's read reserves: [`NODE_READ_FACTOR`] times its size.
+pub(crate) fn block_read_cost(size: u32) -> u64 {
+    u64::from(size).saturating_mul(NODE_READ_FACTOR)
+}
+
+/// What a confirmed transaction's read reserves: [`NODE_READ_FACTOR`] times its size (its
+/// block's when the index does not know it), and its block's size, which the node reads to
+/// find it.
+pub(crate) fn tx_read_cost(size: Option<u32>, block_size: u32) -> u64 {
+    u64::from(size.unwrap_or(block_size))
+        .saturating_mul(NODE_READ_FACTOR)
+        .saturating_add(u64::from(block_size))
+}
+
+/// What building a transaction's answer reserves: [`ANSWER_FACTOR`] times its size.
+pub(crate) fn answer_cost(size: usize) -> u64 {
+    (size as u64).saturating_mul(ANSWER_FACTOR)
+}
+
+/// One read from the node at a time per key (a block hash, a txid): a request for a key being
+/// read waits for that read and shares its result rather than read it again. A failed read is
+/// handed to those waiting and then forgotten: the next request reads again.
+pub(crate) struct Reads<K, V> {
+    open: Mutex<HashMap<K, Arc<OneRead<V>>>>,
+}
+
+/// One read under way: its result, once there.
+struct OneRead<V> {
+    result: Mutex<Option<Result<V>>>,
+    done: Condvar,
+}
+
+/// Ends a read: hands its result (a failure if it left none, as when it panicked) to those
+/// waiting, and forgets it.
+struct EndRead<'a, K: Eq + Hash, V: Clone> {
+    reads: &'a Reads<K, V>,
+    key: &'a K,
+    read: Arc<OneRead<V>>,
+}
+
+impl<K: Eq + Hash, V: Clone> Drop for EndRead<'_, K, V> {
+    fn drop(&mut self) {
+        {
+            let mut r = self
+                .read
+                .result
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if r.is_none() {
+                *r = Some(Err(ExplorerError::Node("the read did not finish".into())));
+            }
+        }
+        self.reads
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(self.key);
+        self.read.done.notify_all();
+    }
+}
+
+impl<K: Eq + Hash + Clone, V: Clone> Reads<K, V> {
+    fn new() -> Self {
+        Self {
+            open: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The value of `key`: `cached` if it has it, else the result of the read under way, else
+    /// `read`'s (which caches what it should before it returns).
+    pub(crate) fn get(
+        &self,
+        key: &K,
+        cached: impl Fn() -> Option<V>,
+        read: impl FnOnce() -> Result<V>,
+    ) -> Result<V> {
+        if let Some(v) = cached() {
+            return Ok(v);
+        }
+        let (one, mine) = {
+            let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(one) = open.get(key) {
+                (Arc::clone(one), false)
+            } else {
+                // A read that just ended cached its value before it left this table.
+                if let Some(v) = cached() {
+                    return Ok(v);
+                }
+                let one = Arc::new(OneRead {
+                    result: Mutex::new(None),
+                    done: Condvar::new(),
+                });
+                open.insert(key.clone(), Arc::clone(&one));
+                (one, true)
+            }
+        };
+        if !mine {
+            let mut r = one.result.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if let Some(result) = r.as_ref() {
+                    return result.clone();
+                }
+                r = one.done.wait(r).unwrap_or_else(PoisonError::into_inner);
+            }
+        }
+        let end = EndRead {
+            reads: self,
+            key,
+            read: Arc::clone(&one),
+        };
+        let result = read();
+        *one.result.lock().unwrap_or_else(PoisonError::into_inner) = Some(result.clone());
+        drop(end);
+        result
+    }
 }
 
 /// Everything the explorer shares between its sync thread and its HTTP handlers.
@@ -359,10 +617,16 @@ pub struct Explorer {
     pub node: NodeClient,
     /// The mempool as last read, and when (this machine's clock, Unix seconds; `None`: never).
     mempool: RwLock<(Arc<MempoolView>, Option<u64>)>,
-    /// Per-block transaction summaries (immutable once a block exists).
+    /// Per-block transaction summaries (immutable once a block exists), bounded by bytes.
     pub(crate) block_cache: Mutex<Cache<BlockHash, Arc<Vec<queries::TxSummary>>>>,
-    /// Confirmed transactions (immutable).
+    /// Confirmed transactions (immutable), bounded by bytes.
     pub(crate) tx_cache: Mutex<Cache<Txid, Arc<Transaction>>>,
+    /// The memory reads from the node may take at once ([`Explorer::with_node_reads`]).
+    pub(crate) node_reads: ReadGate,
+    /// Blocks being read from the node, one read each.
+    pub(crate) block_reads: Reads<BlockHash, Arc<Vec<queries::TxSummary>>>,
+    /// Transactions being read from the node, one read each.
+    pub(crate) tx_reads: Reads<Txid, Arc<Transaction>>,
     events: chan::Sender<Event>,
     synced: AtomicBool,
     node_height: AtomicU32,
@@ -378,7 +642,7 @@ pub struct Explorer {
     pub(crate) node_utxo: Mutex<Option<insights::NodeUtxo>>,
     pub(crate) node_utxo_fetching: AtomicBool,
     /// When the node's UTXO set was last asked for, whether the answer came or not.
-    pub(crate) node_utxo_attempt: Mutex<Option<std::time::Instant>>,
+    pub(crate) node_utxo_attempt: Mutex<Option<Instant>>,
     /// How often the node's UTXO set is fetched at most (`None`: never).
     pub(crate) node_utxo_interval: Option<Duration>,
     /// Queries answered at once ([`DEFAULT_MAX_QUERIES`]); a request waits at most
@@ -406,8 +670,21 @@ impl Explorer {
             index,
             node,
             mempool: RwLock::new((Arc::new(MempoolView::default()), None)),
-            block_cache: Mutex::new(Cache::new(64)),
-            tx_cache: Mutex::new(Cache::new(1024)),
+            block_cache: Mutex::new(Cache::by_bytes(
+                64,
+                BLOCK_CACHE_BYTES,
+                BLOCK_CACHE_ENTRY,
+                |txs| txs.len().saturating_mul(size_of::<queries::TxSummary>()),
+            )),
+            tx_cache: Mutex::new(Cache::by_bytes(
+                1024,
+                TX_CACHE_BYTES,
+                TX_CACHE_ENTRY,
+                |tx| tx_memory(tx),
+            )),
+            node_reads: ReadGate::new(DEFAULT_NODE_READ_BYTES, DEFAULT_NODE_READ_WAIT),
+            block_reads: Reads::new(),
+            tx_reads: Reads::new(),
             events,
             synced: AtomicBool::new(false),
             node_height: AtomicU32::new(0),
@@ -457,6 +734,15 @@ impl Explorer {
     pub fn with_max_queries(mut self, n: usize, wait: Duration) -> Self {
         self.queries = Arc::new(tokio::sync::Semaphore::new(n.max(1)));
         self.query_wait = wait;
+        self
+    }
+
+    /// Let reads of blocks and transactions from the node take at most `bytes` of memory at once,
+    /// every request together; a read waits at most `wait` for room, then is answered 503 with
+    /// `Retry-After` (default [`DEFAULT_NODE_READ_BYTES`], [`DEFAULT_NODE_READ_WAIT`]).
+    #[must_use]
+    pub fn with_node_reads(mut self, bytes: u64, wait: Duration) -> Self {
+        self.node_reads = ReadGate::new(bytes, wait);
         self
     }
 
@@ -663,6 +949,148 @@ mod tests {
         assert_eq!(shown_name(Network::Devnet), "testnet");
         assert_eq!(shown_name(Network::Main), "main");
         assert_eq!(shown_name(Network::Regtest), "regtest");
+    }
+
+    /// An explorer whose node is never asked.
+    fn idle_explorer(dir: &std::path::Path) -> super::Explorer {
+        let params = ltr_consensus::params(Network::Regtest);
+        super::Explorer::new(
+            params,
+            index::Index::open(&dir.join("index.redb"), params).unwrap(),
+            super::node::NodeClient::new(ltr_rpc::client::Client::with_user(
+                "http://127.0.0.1:9/",
+                "u",
+                "p",
+                std::time::Duration::from_secs(1),
+            )),
+        )
+    }
+
+    /// A transaction of about `outputs` × 90 bytes: data outputs of 80 bytes.
+    fn big_tx(outputs: usize) -> Arc<Transaction> {
+        Arc::new(Transaction {
+            version: 2,
+            inputs: Vec::new(),
+            outputs: (0..outputs)
+                .map(|_| TxOut {
+                    value: Amount::ZERO,
+                    lock: OutputLock::data(&[7; 80]).unwrap(),
+                })
+                .collect(),
+            lock_time: 0,
+        })
+    }
+
+    fn txid(n: u32) -> Txid {
+        let mut b = [0; 32];
+        b[..4].copy_from_slice(&n.to_le_bytes());
+        Txid(ltr_crypto::Hash256::from_bytes(b))
+    }
+
+    #[test]
+    fn the_transaction_cache_is_bounded_by_bytes() {
+        // Finding E-1: the cache counted transactions (1,024), not bytes, and a transaction can
+        // be as large as a block.
+        let dir = tempfile::tempdir().unwrap();
+        let ex = idle_explorer(dir.path());
+        let big = big_tx(6_500);
+        let size = big.total_size();
+        assert!(size > 500_000 && size < 1 << 20, "{size}");
+        let mut cache = ex.tx_cache.lock().unwrap();
+        for n in 0..200 {
+            cache.put(txid(n), Arc::clone(&big));
+        }
+        assert!(
+            cache.len() * size <= 64 << 20,
+            "{} transactions of {size} bytes kept",
+            cache.len()
+        );
+        assert!(cache.get(&txid(199)).is_some(), "the newest are kept");
+        let huge = big_tx(13_000);
+        assert!(huge.total_size() > 1 << 20);
+        cache.put(txid(1_000), huge);
+        assert!(
+            cache.get(&txid(1_000)).is_none(),
+            "nothing over 1 MB is kept"
+        );
+    }
+
+    #[test]
+    fn the_block_cache_is_bounded_by_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let ex = idle_explorer(dir.path());
+        let summary = super::queries::TxSummary {
+            txid: txid(0),
+            fee: Some(1),
+            value_out: 1,
+            inputs: 1,
+            outputs: 1,
+        };
+        // A block of 40,000 transactions (about 3 MB of summaries), kept under 64 hashes.
+        let txs = Arc::new(vec![summary; 40_000]);
+        let bytes = txs.len() * size_of::<super::queries::TxSummary>();
+        let mut cache = ex.block_cache.lock().unwrap();
+        for n in 0..64 {
+            cache.put(ltr_primitives::BlockHash(txid(n).0), Arc::clone(&txs));
+        }
+        assert!(
+            cache.len() * bytes <= 32 << 20,
+            "{} blocks of {bytes} bytes of summaries kept",
+            cache.len()
+        );
+    }
+
+    #[test]
+    fn node_reads_wait_for_room_then_are_refused_busy() {
+        let gate = super::ReadGate::new(100, std::time::Duration::from_millis(100));
+        let a = gate.reserve(60).unwrap();
+        assert_eq!(gate.free(), 40);
+        // No room for 60 more: refused after the wait, as Busy (503 with Retry-After).
+        let started = std::time::Instant::now();
+        assert!(matches!(
+            gate.reserve(60),
+            Err(super::ExplorerError::Busy(_))
+        ));
+        assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+        // Room given back wakes a waiting read.
+        std::thread::scope(|s| {
+            let waiting = s.spawn(|| gate.reserve(60).map(|r| r.bytes));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            drop(a);
+            assert_eq!(waiting.join().unwrap().unwrap(), 60);
+        });
+        assert_eq!(gate.free(), 100);
+        // A read larger than the whole room has it alone.
+        let big = gate.reserve(1_000).unwrap();
+        assert_eq!((big.bytes, gate.free()), (100, 0));
+    }
+
+    #[test]
+    fn one_read_per_key_and_a_failure_is_not_kept() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let reads: super::Reads<u8, u32> = super::Reads::new();
+        let calls = AtomicUsize::new(0);
+        let read = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            Ok(7)
+        };
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| reads.get(&1, || None, read)))
+                .collect();
+            for t in all {
+                assert_eq!(t.join().unwrap().unwrap(), 7);
+            }
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let failed: super::Result<u32> = reads.get(
+            &2,
+            || None,
+            || Err(super::ExplorerError::Node("down".into())),
+        );
+        assert!(failed.is_err());
+        assert_eq!(reads.get(&2, || None, || Ok(9)).unwrap(), 9, "read again");
     }
 
     #[test]

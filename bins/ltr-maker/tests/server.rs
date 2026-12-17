@@ -84,6 +84,7 @@ fn kit_with(per_ip: u32, change: impl FnOnce(&mut Config)) -> Kit {
         evm: None,
         config,
         limiter: Mutex::new(RateLimiter::default()),
+        clients: Arc::new(ltr_maker::store::MemClients::default()),
         clock: clock.clone(),
     });
     let listener = rt
@@ -293,4 +294,56 @@ fn one_client_cannot_use_up_the_ethereum_quotes_of_all() {
     // The next minute, each client starts again.
     k.clock.advance(60);
     admitted(a);
+}
+
+/// An acceptance of `quote` through the proxy as `client`: the HTTP status and body.
+fn accept_as(url: &str, client: &str, quote: &ltr_swap::terms::Signed, n: u32) -> (u16, String) {
+    use std::io::{Read, Write};
+    let keys = SwapKeys::from_seed(
+        &[9; 64],
+        SwapNetworks {
+            lataris: Network::Regtest,
+            bitcoin: BtcNetwork::Regtest,
+        },
+    )
+    .unwrap();
+    let req = ltr_swap::protocol::AcceptRequest {
+        quote: quote.clone(),
+        hash_lock: hex::encode(keys.hash_lock(n).unwrap()),
+        taker_ltr_pk: hex::encode(keys.lataris_key(n).unwrap().public_key().as_bytes()),
+        taker_btc_pk: hex::encode(keys.htlc_key(n).unwrap().public()),
+    };
+    let body = serde_json::to_string(&req).unwrap();
+    let mut s = std::net::TcpStream::connect(url.trim_start_matches("http://")).unwrap();
+    write!(
+        s,
+        "POST /v1/accept HTTP/1.1\r\nHost: maker\r\nContent-Type: application/json\r\n\
+         X-Forwarded-For: {client}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let status = out[9..12].parse().unwrap();
+    (status, out)
+}
+
+/// S-3: an order nobody pays holds the maker's reservation; one network address may hold one at a
+/// time, so its unpaid orders never block another customer.
+#[test]
+fn one_client_holds_one_unpaid_order_at_a_time() {
+    let k = kit_with(1_000, |c| {
+        c.behind_proxy = true;
+        c.risk.max_reserved = 5;
+    });
+    let (a, a_other_host, b) = ("2001:db8:1:2::5", "2001:db8:1:2::77", "192.0.2.7");
+    let (status, body) = accept_as(&k.url, a, &ask(&k, 1_000_000_000).unwrap(), 0);
+    assert_eq!(status, 200, "{body}");
+    for (n, who) in [(1, a), (2, a), (3, a_other_host)] {
+        let (status, body) = accept_as(&k.url, who, &ask(&k, 1_000_000_000).unwrap(), n);
+        assert_eq!(status, 409, "{who}: {body}");
+        assert!(body.contains("not yet paid"), "{body}");
+    }
+    let (status, body) = accept_as(&k.url, b, &ask(&k, 1_000_000_000).unwrap(), 4);
+    assert_eq!(status, 200, "another customer: {body}");
 }

@@ -80,8 +80,8 @@ const MAX_BUNDLE: usize = 64 << 20;
 #[derive(Debug, Default)]
 struct UpdateInfo {
     schedule: Schedule,
-    /// A newer version, when the last check found one.
-    available: Option<update::Version>,
+    /// A newer version, or a corrected build of this one, when the last check found one.
+    available: Option<update::Notice>,
     /// Why the last check gave no answer.
     error: Option<String>,
     /// A check is running.
@@ -164,13 +164,19 @@ struct AppInfo {
 
 /// The update notice, as the screen shows it.
 #[derive(Clone, Serialize)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the screen's view, each flag a separate fact it shows"
+)]
 struct UpdateView {
     /// Whether this build has release keys. Without them the check cannot run.
     keys_built_in: bool,
     /// Whether the daily check runs.
     enabled: bool,
-    /// A newer version, if one was found.
+    /// A newer version, or this version when a corrected build of it was found.
     available: Option<update::Version>,
+    /// `available` is a corrected build of this version (the same number, a later signed date).
+    corrected: bool,
     /// The fixed page to download it from.
     download_url: &'static str,
     /// When the last check was answered (Unix seconds).
@@ -553,7 +559,8 @@ fn update_view(state: &AppState, prefs: &Preferences) -> UpdateView {
     UpdateView {
         keys_built_in: update::keys_built_in(),
         enabled: prefs.update_check_on(update::keys_built_in()),
-        available: u.available,
+        available: u.available.map(update::Notice::version),
+        corrected: matches!(u.available, Some(update::Notice::Corrected(..))),
         download_url: update::DOWNLOAD_URL,
         checked_at: u.schedule.checked_at,
         error: u.error.clone(),
@@ -867,7 +874,11 @@ fn run_update_check(app: &AppHandle) -> UpdateView {
         let mut ui = lock(&state.ui_state);
         ui.update_checked_at = u.schedule.checked_at;
         ui.update_attempted_at = u.schedule.attempted_at;
-        ui.update_available = u.available.map(|v| v.to_string());
+        ui.update_available = u.available.map(|n| n.version().to_string());
+        ui.update_corrected_date = match u.available {
+            Some(update::Notice::Corrected(_, date)) => Some(date),
+            _ => None,
+        };
         let _ = config::save_ui_state(&state.ui_state_path, &ui);
     }
     update_view(&state, &lock(&state.prefs).clone())
@@ -1280,12 +1291,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         checked_at: ui_state.update_checked_at,
         attempted_at: ui_state.update_attempted_at,
     };
-    // A version found earlier counts only while it is still newer than this one.
+    // A version found earlier counts only while it is still newer than this one, or, for a corrected
+    // build, while its date is still later than this build's.
     let available = ui_state
         .update_available
         .as_deref()
         .and_then(|v| v.parse::<update::Version>().ok())
-        .and_then(|v| update::newer(update::current(), v));
+        .and_then(|v| {
+            let date = ui_state.update_corrected_date.unwrap_or(0);
+            update::notice(update::current(), update::build_epoch(), v, date)
+        });
     app.manage(AppState {
         sup,
         packaged,

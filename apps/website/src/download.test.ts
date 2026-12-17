@@ -11,6 +11,7 @@ import {
   ANDROID_MINIMUM,
   ANDROID_RELEASED,
   ANDROID_SUMS_URL,
+  MACOS_SUMS_URL,
   DOWNLOAD_BASE,
   downloadUrl,
   FILES,
@@ -157,6 +158,7 @@ describe("the page", () => {
   it("links every file of the release directly, and the installers are the doors' buttons", () => {
     for (const f of FILES) expect(hrefs, f.name).toContain(downloadUrl(f.id));
     expect(hrefs).toContain(SHA256SUMS_URL);
+    expect(hrefs).toContain(MACOS_SUMS_URL);
     if (ANDROID_RELEASED) expect(hrefs).toContain(ANDROID_SUMS_URL);
     expect(hrefs).toContain(RELEASE_PAGE_URL);
     for (const f of FILES) expect(text, f.name).toContain(f.name);
@@ -166,7 +168,7 @@ describe("the page", () => {
     const release = hrefs.filter((h) => h.includes("/releases/download/"));
     expect(release.length).toBeGreaterThanOrEqual(FILES.length + 1);
     for (const h of release) {
-      expect(h, h).toMatch(new RegExp(`^${RELEASE}/v\\d+\\.\\d+\\.\\d+/(Lataris_[\\w.-]+|lataris-[\\w.-]+|SHA256SUMS(\\.android)?)$`));
+      expect(h, h).toMatch(new RegExp(`^${RELEASE}/v\\d+\\.\\d+\\.\\d+/(Lataris_[\\w.-]+|lataris-[\\w.-]+|SHA256SUMS(\\.android|\\.macos)?)$`));
     }
   });
 
@@ -237,6 +239,14 @@ describe("the page", () => {
     expect(html).not.toMatch(/\b[0-9a-f]{64}\b/i);
     expect(html).not.toMatch(/\b[0-9a-f]{40,}\b/i);
     expect(hrefs.some((h) => /\/docs\/RELEASE\.md$/.test(h))).toBe(true);
+  });
+
+  it("checks the macOS files against SHA256SUMS.macos, where they are listed, and says the desktop app tells of a corrected build", () => {
+    expect(text).toContain("grep .dmg SHA256SUMS.macos");
+    expect(text).not.toMatch(/grep \.dmg SHA256SUMS(?!\.macos)/);
+    expect(text).toContain("The macOS files are listed in SHA256SUMS.macos, which the maintainers sign in the same way. Use it in place of SHA256SUMS for the .dmg files.");
+    expect(text).toContain("Each release lists the SHA-256 of its files in SHA256SUMS");
+    expect(text).toContain("The desktop app tells you when a corrected build of your version is out.");
   });
 
   it("guides the first run past SmartScreen and Gatekeeper with the exact buttons", () => {

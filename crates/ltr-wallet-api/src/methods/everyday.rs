@@ -1,7 +1,7 @@
 //! Sending everything, the search parameters of `listtransactions` and the past recipients:
 //! docs/WALLET.md, "Everyday features".
 
-use std::sync::PoisonError;
+use std::sync::Mutex;
 
 use ltr_json::error::RpcError;
 use ltr_json::json::{put_amount, set};
@@ -10,26 +10,34 @@ use ltr_wallet::{Direction, HistoryFilter, TxSummary, Wallet, WalletError, Walle
 use serde_json::{Value, json};
 
 use super::{
-    Params, R, WALLET_ERROR, address, broadcast, control, fee_rate, lock, required, status_json,
-    wallet_err,
+    Params, PaymentRequest, R, WALLET_ERROR, address, broadcast_payment, control, fee_rate, lock,
+    required, status_json, wallet_err,
 };
 use crate::host::Host;
 
 /// `sendall` and `createsendallpslt` (`address`, `fee_rate`?, then the spending options): every
-/// spendable coin to `address`, the fee taken from the amount. `sendall` signs and broadcasts
-/// (as `send`); `createsendallpslt` returns the unsigned PSLT.
-pub(super) fn send_all(svc: &dyn Host, p: &Params<'_>, send: bool) -> R {
+/// spendable coin to `address`, the fee taken from the amount. `sendall` (`paying`: the wallet,
+/// with the send lock held, and the request id if any) signs and broadcasts (as `send`);
+/// `createsendallpslt` returns the unsigned PSLT.
+pub(super) fn send_all(
+    svc: &dyn Host,
+    p: &Params<'_>,
+    paying: Option<(&Mutex<Wallet>, Option<&PaymentRequest>)>,
+) -> R {
     let to = address(svc, p.str(0, "address")?)?;
     let rate = fee_rate(svc, p.opt_u64(1, "fee_rate")?);
     let spend = control::Spend::parse(p, 2)?;
-    let w = required(svc)?;
-    let _one_at_a_time = send.then(|| {
-        svc.send_lock()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    });
+    let send = paying.is_some();
+    let request = paying.and_then(|(_, r)| r);
+    let held;
+    let w = if let Some((w, _)) = paying {
+        w
+    } else {
+        held = required(svc)?;
+        &*held
+    };
     let (pslt, tx) = {
-        let mut g = lock(&w);
+        let mut g = lock(w);
         if send {
             if g.kind() != WalletKind::Hd {
                 return Err(RpcError::new(
@@ -54,6 +62,9 @@ pub(super) fn send_all(svc: &dyn Host, p: &Params<'_>, send: bool) -> R {
             )
             .map_err(|e| wallet_err(&e))?;
             let tx = f.finalize().map_err(|e| wallet_err(&e))?;
+            if let Some(r) = request {
+                r.record(&mut g, &tx)?;
+            }
             (f, Some(tx))
         } else {
             (f, None)
@@ -64,7 +75,7 @@ pub(super) fn send_all(svc: &dyn Host, p: &Params<'_>, send: bool) -> R {
     let mut v = match tx {
         None => json!({ "pslt": pslt.to_base64(), "fee_rate": rate }),
         Some(tx) => {
-            let txid = broadcast(svc, &w, &tx)?;
+            let txid = broadcast_payment(svc, w, &tx, request)?;
             json!({ "txid": txid.to_string(), "vsize": tx.vsize(), "fee_rate": rate })
         }
     };

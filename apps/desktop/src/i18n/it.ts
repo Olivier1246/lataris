@@ -366,6 +366,7 @@ export const it: Readonly<Record<string, string>> = {
   "panels.checking": "Controllo in corso…",
   "panels.close": "Chiudi",
   "panels.version_available": "La versione {version} è disponibile",
+  "panels.corrected_build_available": "È disponibile una build corretta della tua versione, {version}",
   "panels.update_detail": "Scaricala da {url}. L’app non installa mai nulla da sola.",
   "panels.download": "Apri la pagina di download",
   "panels.preferences": "Preferenze",

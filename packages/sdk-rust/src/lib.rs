@@ -58,7 +58,7 @@ pub use uri::{
 };
 pub use wallet::{
     AddressCheck, Balances, DEFAULT_INVOICE_EXPIRY, FeeChoice, FeeEstimates, Invoice,
-    InvoiceRequest, InvoiceState, LoadedWallet, MAX_FEE_RATE, MAX_INVOICE_EXPIRY, SendRequest,
-    SendResult, SpendOptions, TxStatus, WalletClient, WalletInfo, WalletKind, WalletTransaction,
-    invoice_params, read_invoice,
+    InvoiceRequest, InvoiceState, LoadedWallet, MAX_FEE_RATE, MAX_INVOICE_EXPIRY, MAX_REQUEST_ID,
+    SEND_TIMEOUT, SendRequest, SendResult, SpendOptions, TxStatus, WalletClient, WalletInfo,
+    WalletKind, WalletTransaction, check_request_id, invoice_params, read_invoice,
 };

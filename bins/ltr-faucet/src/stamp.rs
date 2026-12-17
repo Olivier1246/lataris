@@ -12,14 +12,22 @@
 //! lowercase. A challenge pays once: the first valid claim uses it up until it expires. A restart
 //! draws a new secret, so challenges issued before it are refused (the web app asks again).
 //!
-//! The difficulty follows the load ([`bits_for_load`]): while the last hour's claims use up the
-//! hourly budget, each quarter of it used adds [`STEP_BITS`] to the configured base, up to a cap,
-//! and it falls back as claims age out of the hour. A challenge carries the difficulty it was
-//! issued with, under the tag, so a client cannot lower it; one issued below the difficulty in
-//! force when the claim arrives is refused ([`StampError::Raised`]), so challenges collected
-//! while the faucet was quiet cannot be spent cheaply once it is busy.
+//! A claim's stamp is checked first ([`Stamps::check`]: tag, expiry, difficulty, proof of work,
+//! not yet used), and only then are the claim's limits looked at; the challenge is used up
+//! ([`Stamps::use_up`]) only by a claim the limits allow, so a claim they refuse takes none of
+//! the used-challenge slots. Those slots are capped per client network too (an IPv4 /24, an
+//! IPv6 /48), so one network cannot take them all.
+//!
+//! The difficulty follows the load ([`bits_for_load`]): while the last hour's claims, or the
+//! stamps checked in it (paid or refused, each counted once), use up the hourly budget, each
+//! quarter of it used adds [`STEP_BITS`] to the configured base, up to a cap, and it falls back
+//! as they age out of the hour. A challenge carries the difficulty it was issued with, under the
+//! tag, so a client cannot lower it; one issued below the difficulty in force when the claim
+//! arrives is refused ([`StampError::Raised`]), so challenges collected while the faucet was
+//! quiet cannot be spent cheaply once it is busy.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -41,8 +49,14 @@ pub const MAX_BITS: u8 = 32;
 /// Bits added to the difficulty for each quarter of the hourly budget the last hour's claims used.
 pub const STEP_BITS: u8 = 2;
 /// Used challenges remembered at most until they expire. Each one cost its sender a solved
-/// stamp, so filling this is expensive; past it, claims are refused until some expire.
+/// stamp and passed the claim limits, so filling this is expensive; past it, claims are refused
+/// until some expire. It also bounds the stamps counted as checked in the last hour.
 const MAX_USED: usize = 1_000_000;
+/// Used challenges one client network (an IPv4 /24, an IPv6 /48) holds at most until they
+/// expire; past it, that network's claims are refused until some expire.
+const MAX_USED_PER_NETWORK: usize = 10_000;
+/// The window of the checked stamps the difficulty counts: one hour.
+const CHECKED_WINDOW: u64 = 3_600;
 
 /// Why a stamp is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -68,9 +82,69 @@ pub enum StampError {
     /// Already used by an earlier claim.
     #[error("the challenge has already been used: ask for a new one")]
     Reused,
-    /// Too many unexpired used challenges remembered.
+    /// Too many unexpired used challenges remembered, in all or from the client's network.
     #[error("the faucet is busy: try again in a few minutes")]
     Busy,
+}
+
+/// A stamp whose proof of work is verified and whose challenge was not used yet
+/// ([`Stamps::check`]); [`Stamps::use_up`] uses the challenge up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Checked {
+    rand: [u8; RANDOM_LEN],
+    expires_at: u64,
+}
+
+/// The network a client's used challenges count against: its IPv4 /24 (also for IPv4-mapped
+/// IPv6), or its IPv6 /48.
+pub fn slot_network(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => IpAddr::V4(Ipv4Addr::from(u32::from(v4) & !0xff)),
+        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !(u128::MAX >> 48))),
+    }
+}
+
+/// Used challenges (their random part), each with its expiry and network, and how many each
+/// network holds.
+#[derive(Default)]
+struct Used {
+    by_rand: HashMap<[u8; RANDOM_LEN], (u64, IpAddr)>,
+    per_network: HashMap<IpAddr, usize>,
+}
+
+impl Used {
+    /// Forget the challenges expired at `now`.
+    fn forget_expired(&mut self, now: u64) {
+        self.by_rand.retain(|_, (exp, _)| *exp >= now);
+        self.per_network.clear();
+        for (_, net) in self.by_rand.values() {
+            *self.per_network.entry(*net).or_default() += 1;
+        }
+    }
+
+    fn held_by(&self, net: &IpAddr) -> usize {
+        self.per_network.get(net).copied().unwrap_or(0)
+    }
+}
+
+/// The stamps checked in the last hour, each once (by its challenge's random part), oldest
+/// first.
+#[derive(Default)]
+struct CheckedLog {
+    seen: HashSet<[u8; RANDOM_LEN]>,
+    order: VecDeque<(u64, [u8; RANDOM_LEN])>,
+}
+
+impl CheckedLog {
+    fn forget_before(&mut self, now: u64) {
+        while let Some((at, rand)) = self.order.front().copied() {
+            if at.saturating_add(CHECKED_WINDOW) > now {
+                break;
+            }
+            self.order.pop_front();
+            self.seen.remove(&rand);
+        }
+    }
 }
 
 /// A challenge as the API returns it.
@@ -140,9 +214,12 @@ pub struct Stamps {
     /// challenge may ask for.
     bits: AtomicU8,
     ttl: u64,
-    /// Used challenges (their random part) and when they expire.
-    used: Mutex<HashMap<[u8; RANDOM_LEN], u64>>,
+    /// Used challenges.
+    used: Mutex<Used>,
     max_used: usize,
+    max_used_per_network: usize,
+    /// The stamps checked in the last hour.
+    checked: Mutex<CheckedLog>,
 }
 
 fn random<const N: usize>() -> Result<[u8; N], getrandom::Error> {
@@ -167,8 +244,10 @@ impl Stamps {
             max: base,
             bits: AtomicU8::new(base),
             ttl: ttl_secs.max(1),
-            used: Mutex::new(HashMap::new()),
+            used: Mutex::new(Used::default()),
             max_used: MAX_USED,
+            max_used_per_network: MAX_USED_PER_NETWORK,
+            checked: Mutex::new(CheckedLog::default()),
         }
     }
 
@@ -176,6 +255,13 @@ impl Stamps {
     #[must_use]
     pub fn with_max_used(mut self, n: usize) -> Self {
         self.max_used = n.max(1);
+        self
+    }
+
+    /// Let one client network ([`slot_network`]) hold at most `n` used challenges (tests).
+    #[must_use]
+    pub fn with_max_used_per_network(mut self, n: usize) -> Self {
+        self.max_used_per_network = n.max(1);
         self
     }
 
@@ -200,6 +286,14 @@ impl Stamps {
     /// The most the difficulty rises to.
     pub fn max_bits(&self) -> u8 {
         self.max
+    }
+
+    /// Stamps checked in the hour that ends at `now` ([`Stamps::check`]), each counted once
+    /// however often it was offered.
+    pub fn checked_last_hour(&self, now: u64) -> u64 {
+        let mut log = self.checked.lock().unwrap_or_else(PoisonError::into_inner);
+        log.forget_before(now);
+        log.seen.len() as u64
     }
 
     /// Set the difficulty for `used` units claimed in the last hour out of an hourly `budget`
@@ -249,9 +343,8 @@ impl Stamps {
         }
     }
 
-    /// Check a stamp for `address` (its lowercase form) at `now`, and use the challenge up. The
-    /// hash must meet the difficulty the challenge was issued with (bound by its tag), and that
-    /// difficulty must be at least the one in force now.
+    /// Check a stamp for `address` (its lowercase form) at `now`, and use the challenge up,
+    /// counted against the network `0.0.0.0/24` ([`Stamps::check`], then [`Stamps::use_up`]).
     pub fn verify(
         &self,
         challenge_hex: &str,
@@ -259,6 +352,22 @@ impl Stamps {
         nonce: u64,
         now: u64,
     ) -> Result<(), StampError> {
+        let checked = self.check(challenge_hex, address, nonce, now)?;
+        self.use_up(&checked, IpAddr::V4(Ipv4Addr::UNSPECIFIED), now)
+    }
+
+    /// Check a stamp for `address` (its lowercase form) at `now`, without using the challenge
+    /// up. The hash must meet the difficulty the challenge was issued with (bound by its tag),
+    /// that difficulty must be at least the one in force now, and the challenge must not have
+    /// been used. A stamp that passes counts as checked for the difficulty ([`bits_for_load`]),
+    /// once however often it is offered.
+    pub fn check(
+        &self,
+        challenge_hex: &str,
+        address: &str,
+        nonce: u64,
+        now: u64,
+    ) -> Result<Checked, StampError> {
         let bytes = hex::decode(challenge_hex).map_err(|_| StampError::Malformed)?;
         let (Some(body), Some(tag)) = (bytes.get(..BODY_LEN), bytes.get(BODY_LEN..)) else {
             return Err(StampError::Malformed);
@@ -288,17 +397,42 @@ impl Stamps {
         if leading_zero_bits(&stamp_hash(&bytes, address, nonce)) < u32::from(bits) {
             return Err(StampError::TooEasy);
         }
-        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
-        if used.contains_key(&rand) {
+        if self
+            .used
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .by_rand
+            .contains_key(&rand)
+        {
             return Err(StampError::Reused);
         }
-        if used.len() >= self.max_used {
-            used.retain(|_, exp| *exp >= now);
-            if used.len() >= self.max_used {
+        let mut log = self.checked.lock().unwrap_or_else(PoisonError::into_inner);
+        log.forget_before(now);
+        if log.seen.len() < self.max_used && log.seen.insert(rand) {
+            log.order.push_back((now, rand));
+        }
+        Ok(Checked { rand, expires_at })
+    }
+
+    /// Use up a checked stamp's challenge for a claim from `ip` at `now`: refused if another
+    /// claim used it meanwhile ([`StampError::Reused`]), or if the used challenges in all or of
+    /// `ip`'s network ([`slot_network`]) are at their cap ([`StampError::Busy`]).
+    pub fn use_up(&self, checked: &Checked, ip: IpAddr, now: u64) -> Result<(), StampError> {
+        let net = slot_network(ip);
+        let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
+        if used.by_rand.contains_key(&checked.rand) {
+            return Err(StampError::Reused);
+        }
+        if used.by_rand.len() >= self.max_used || used.held_by(&net) >= self.max_used_per_network {
+            used.forget_expired(now);
+            if used.by_rand.len() >= self.max_used
+                || used.held_by(&net) >= self.max_used_per_network
+            {
                 return Err(StampError::Busy);
             }
         }
-        used.insert(rand, expires_at);
+        used.by_rand.insert(checked.rand, (checked.expires_at, net));
+        *used.per_network.entry(net).or_default() += 1;
         Ok(())
     }
 }
@@ -520,6 +654,32 @@ mod tests {
             s.verify(&format!("{}00", c.hex), ADDR, 0, NOW),
             Err(StampError::Malformed)
         );
+    }
+
+    #[test]
+    fn checked_stamps_count_once_for_an_hour_and_use_up_per_network() {
+        let s = stamps().with_max_used_per_network(1);
+        let solved = |rand: u8| {
+            let issued = s.issue_with([rand; 16], NOW);
+            let bytes = hex::decode(&issued.hex).unwrap();
+            (issued.hex, solve(&bytes, ADDR, issued.bits))
+        };
+        let a = solved(30);
+        let b = solved(31);
+        let ca = s.check(&a.0, ADDR, a.1, NOW).unwrap();
+        assert_eq!(s.check(&a.0, ADDR, a.1, NOW + 1), Ok(ca), "not used up yet");
+        let cb = s.check(&b.0, ADDR, b.1, NOW + 2).unwrap();
+        assert_eq!(s.checked_last_hour(NOW + 2), 2, "each stamp once");
+        assert_eq!(s.checked_last_hour(NOW + 3_600), 1, "the first aged out");
+        assert_eq!(s.checked_last_hour(NOW + 3_602), 0);
+        // One slot per /24 here: a second address of the same /24 is busy, another /24 is not.
+        let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+        assert_eq!(s.use_up(&ca, ip("10.0.0.1"), NOW), Ok(()));
+        assert_eq!(s.use_up(&ca, ip("10.9.0.1"), NOW), Err(StampError::Reused));
+        assert_eq!(s.use_up(&cb, ip("10.0.0.2"), NOW), Err(StampError::Busy));
+        assert_eq!(s.use_up(&cb, ip("10.0.1.2"), NOW), Ok(()));
+        assert_eq!(s.check(&a.0, ADDR, a.1, NOW), Err(StampError::Reused));
+        assert_eq!(slot_network(ip("2001:db8:1:2::3")), ip("2001:db8:1::"));
     }
 
     #[test]

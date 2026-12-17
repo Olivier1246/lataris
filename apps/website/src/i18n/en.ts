@@ -49,9 +49,9 @@ export const en = {
   "route.wallets.h1": "Wallets",
   "route.wallets.title": "Wallets",
   "route.wallets.label": "Wallets",
-  "route.wallets.description": "The desktop app, the web wallet, swaps, payment requests, coin control, recovery words, offline signing and multisig.",
+  "route.wallets.description": "The desktop app, the web wallet, swaps on Testnet, payment requests, coin control, recovery words, offline signing and multisig.",
   "route.wallets.seo.title": "Lataris wallets: desktop, web and Android",
-  "route.wallets.seo.description": "The Lataris wallets: the desktop app, the web wallet and the Android app, with swaps, payment requests, coin control, recovery words, offline signing and multisig.",
+  "route.wallets.seo.description": "The Lataris wallets: the desktop app, the web wallet and the Android app, with swaps on Testnet, payment requests, coin control, recovery words, offline signing and multisig.",
   "route.run-a-node.h1": "Run a node",
   "route.run-a-node.title": "Run a node",
   "route.run-a-node.label": "Run a node",
@@ -154,7 +154,7 @@ export const en = {
   "dd.linux.appimage": "Download the AppImage",
   "dd.all": "[All downloads, and how to check them](/download)",
   "dd.check.title": "Check a download",
-  "dd.check.text": "Each release lists the SHA-256 of every file in SHA256SUMS, signed by the maintainers. The [Download page](/download#check) has the command for each system. A match shows that you have the file the maintainers built.",
+  "dd.check.text": "Each release lists the SHA-256 of its files in SHA256SUMS, signed by the maintainers. The [Download page](/download#check) has the command for each system. A match shows that you have the file the maintainers built.",
   "dd.check.more": "How to verify a release’s signatures",
 
   // ==== home
@@ -644,6 +644,8 @@ export const en = {
   "download.lede": "The desktop app runs a Lataris node and wallet on your computer. It joins the main network by itself, Testnet when you choose it in Settings, and your keys never leave the machine.",
   // {version} is the release's version number; the link goes to its release notes on GitHub
   "download.version": "Version {version}. [Release notes]({url})",
+  // Said under the version: the desktop app's own notice (a corrected build is a fix published under the same version number)
+  "download.corrected": "The desktop app tells you when a corrected build of your version is out.",
 
   // Shown instead of the doors' key tag to a visitor on a phone or tablet
   "download.phone.text": "**On a phone, use the wallet in your browser.** The app on this page is for Windows, macOS and Linux computers.",
@@ -674,7 +676,7 @@ export const en = {
 
   // How to check a download against the signed list of SHA-256 hashes. {file} is the list's file name, SHA256SUMS
   "download.check.title": "Check your download",
-  "download.check.p1": "Each release lists the SHA-256 of every file in [{file}]({url}), signed by the maintainers. Download it into the folder that holds your file, work out the hash of the file, and compare it with the file’s line in {file}. If they match, you have the file the maintainers built.",
+  "download.check.p1": "Each release lists the SHA-256 of its files in [{file}]({url}), signed by the maintainers. Download it into the folder that holds your file, work out the hash of the file, and compare it with the file’s line in {file}. If they match, you have the file the maintainers built.",
   "download.check.p2": "The command for your computer is beside this text. It prints a long line of letters and figures; the first and last eight are enough to compare by eye.",
   // Where to type the command: PowerShell and Terminal are the names of the programs
   "download.check.windows": "Windows, in PowerShell",
@@ -682,6 +684,8 @@ export const en = {
   "download.check.linux": "Linux",
   "download.check.android": "Android, on a computer or in a terminal app",
   // {file} is the Android files' list of hashes, SHA256SUMS.android; the link goes to it
+  // {file} is the macOS files' list of hashes, SHA256SUMS.macos; the link goes to it
+  "download.check.mac.note": "The macOS files are listed in [{file}]({url}), which the maintainers sign in the same way. Use it in place of SHA256SUMS for the .dmg files.",
   "download.check.android.note": "The Android files are listed in [{file}]({url}), which the maintainers sign in the same way. Use it in place of SHA256SUMS for the .apk files.",
   "download.check.caption": "Files of version {version}",
   "download.check.col.file": "File",
@@ -742,7 +746,7 @@ export const en = {
 
   // Swaps: Bitcoin, Ether and USDC are coin names and stay exactly as written, in Latin letters, never declined
   "wallets.swaps.title": "Swaps",
-  "wallets.swaps.p1": "Swap LTR for Bitcoin, Ether or USDC, or the other way, in the desktop app (on the main network and on Testnet) and in the Android app. Both coins are locked to one hash, and nobody holds both sides. Taking one coin reveals the secret that lets the other side take the other, and if anything stops, each side takes its own coins back after a timeout.",
+  "wallets.swaps.p1": "Swaps are closed on the main network: there, LTR comes from mining. On Testnet you can swap LTR for Bitcoin, Ether or USDC, or the other way, in the desktop app and in the Android app. A swap started earlier can still be finished or refunded. Both coins are locked to one hash, and nobody holds both sides. Taking one coin reveals the secret that lets the other side take the other, and if anything stops, each side takes its own coins back after a timeout.",
   "wallets.swaps.li1": "The app asks a maker for a quote, valid for {seconds} seconds, and you accept it.",
   "wallets.swaps.li2": "The Swap tab lists the pairs. A pair that is not open on your network shows as not open.",
   "wallets.swaps.li3": "Your swap keys come from your 24 recovery words. If the device is wiped, the app rebuilds your swaps from the words and the chains.",
@@ -1126,7 +1130,7 @@ export const en = {
 
   "faq.ltr.q": "Where do I get LTR?",
   // Bitcoin, Ether and USDC are coin names: keep them as written. They name what LTR is swapped with
-  "faq.ltr.a": "By mining it, or by swapping for it. [Mine](/mining) on your computer’s processor, solo or through a pool. Or swap Bitcoin, Ether or USDC for LTR in the desktop app: see [Swaps](/wallets#swaps). The project sells no LTR, and there is no premine, token sale or allocation: every coin is mined.",
+  "faq.ltr.a": "By mining it. [Mine](/mining) on your computer’s processor, solo or through a pool. Swapping Bitcoin, Ether or USDC for LTR is closed on the main network and runs on Testnet, where coins have no value: see [Swaps](/wallets#swaps). The project sells no LTR, and there is no premine, token sale or allocation: every coin is mined.",
 
   "faq.live.q": "When did the main network start?",
   "faq.live.a": "The main network started at {date}. Its genesis block is fixed in the code and carries that time. The first {blocks} blocks pay no subsidy, so there is no reward for racing the difficulty at the start. See [Mining](/mining#launch).",
@@ -1170,7 +1174,7 @@ export const en = {
   "faq.keeps.language": "**The language hint** looks up the country of a visitor’s address in a local file and keeps nothing. [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0).",
 
   "faq.updates.q": "Does the desktop app check for updates?",
-  "faq.updates.a": "Once a day it asks lataris.com for a small signed file that names the newest version. The request carries no cookie and a generic User-Agent, and nothing of yours: no address, key or identifier. When a newer version exists, the app shows a notice that links to the [Download page](/download); it never installs anything itself. Switch the check off in the app’s Settings.",
+  "faq.updates.a": "Once a day it asks lataris.com for a small signed file that names the newest version. The request carries no cookie and a generic User-Agent, and nothing of yours: no address, key or identifier. When a newer version exists, or a corrected build of your own version, the app shows a notice that links to the [Download page](/download); it never installs anything itself. Switch the check off in the app’s Settings.",
 
   "faq.report.q": "How do I report a security issue?",
   "faq.report.a": "Privately, through [GitHub’s private vulnerability reporting](url:report), never in a public issue. See [Security](/security#report) for what to include.",

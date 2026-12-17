@@ -24,8 +24,18 @@
 //! - only then is the file read, strictly: `{"date": "YYYY-MM-DD", "version": "1.2.3"[,
 //!   "signers_next": [{"key": "ssh-ed25519 …", "name": …}]]}`, no other or repeated field, a real
 //!   day at most [`DATE_SKEW_SECS`] ahead of the clock, three plain numbers;
-//! - what comes back is the version in the file, nothing else. A refusal is described in this
-//!   module's own words: no text from the file or the server reaches the log or the screen.
+//! - what comes back is the version and the date in the file, nothing else. A refusal is described
+//!   in this module's own words: no text from the file or the server reaches the log or the screen.
+//!
+//! **What is announced** ([`notice`]). A higher version than the app's; or the same version with a
+//! later date than this build's own: a corrected build of the version (fixes are published in
+//! place, without a new version number). The two dates compared are both the release commit's
+//! time, in whole UTC days: the build embeds its commit time ([`build_epoch`], `SOURCE_DATE_EPOCH`,
+//! which `scripts/release.sh` sets to the commit's time), and `scripts/release.sh` writes the same
+//! commit time, as its UTC day, as the file's `date`. So the app built from a commit never announces
+//! itself, although the release writes `latest.json` after building it, while every build of an
+//! earlier day hears of it. A build without that time (a development build) never announces a
+//! corrected build. Two corrected builds committed on one UTC day cannot be told apart.
 //!
 //! **Key rotation** (`signers_next`). The keys an accepted file names are kept in [`SIGNERS_FILE`]
 //! (owner-only) and trusted from then on besides the built-in ones, under these rules:
@@ -38,9 +48,10 @@
 //!   built with other keys ignores it: a release that changes the built-in keys starts afresh.
 //!
 //! **Replays.** A file older than one already accepted, validly signed but served again to hide a
-//! newer release, is refused: [`SEEN_FILE`] keeps the highest version and the latest date of the
-//! accepted files, and a file with both a lower version and an earlier date is refused (the notice
-//! already shown stays). A later file that names a lower version (a release withdrawn) is taken.
+//! newer release or a corrected build, is refused: [`SEEN_FILE`] keeps the highest version and the
+//! latest date of the accepted files, and a file with an earlier date and a version that is not
+//! higher is refused (the notice already shown stays). A later file that names a lower version (a
+//! release withdrawn) is taken.
 //!
 //! With no keys built in ([`keys_built_in`] is false), [`check`] does nothing and returns
 //! `Ok(None)`: the app is a development build, or no maintainer has listed a key yet.
@@ -198,35 +209,84 @@ pub fn newer(running: Version, latest: Version) -> Option<Version> {
     (latest > running).then_some(latest)
 }
 
+/// This build's commit time (Unix seconds): `SOURCE_DATE_EPOCH` when the app was built, which
+/// `scripts/release.sh` sets to the release commit's time (`build.rs` passes it on). `None` for a
+/// development build, which then never announces a corrected build of its own version.
+pub fn build_epoch() -> Option<u64> {
+    option_env!("LATARIS_BUILD_EPOCH").and_then(|s| s.parse().ok())
+}
+
+/// What the update notice says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// A higher version exists.
+    Newer(Version),
+    /// A corrected build of this version exists: the signed file's date (the start of its UTC day,
+    /// Unix seconds) is later than this build's commit day.
+    Corrected(Version, u64),
+}
+
+impl Notice {
+    /// The version it names.
+    pub fn version(self) -> Version {
+        match self {
+            Self::Newer(v) | Self::Corrected(v, _) => v,
+        }
+    }
+}
+
+/// What to announce, given this app's version `running` and commit time `built` ([`build_epoch`]),
+/// and an accepted file's `version` and `date` (the start of its UTC day): a higher version; or the
+/// same version whose date is a later UTC day than the build's commit time (see the module's
+/// contract); nothing otherwise.
+pub fn notice(running: Version, built: Option<u64>, version: Version, date: u64) -> Option<Notice> {
+    if version > running {
+        return Some(Notice::Newer(version));
+    }
+    let build_day = built.map(|t| t - t % 86_400);
+    (version == running && build_day.is_some_and(|day| date > day))
+        .then_some(Notice::Corrected(version, date))
+}
+
 /// Ask whether a version newer than this app exists. `now` is the time in Unix seconds, for the
 /// file's date. `store` is the file of the next signer keys ([`SIGNERS_FILE`] in the app's own
 /// directory); `log` receives what the app log should keep.
 ///
-/// `Ok(None)`: nothing newer, or this build has no release keys (nothing is fetched then).
-/// `Ok(Some(v))`: `v` is a signed, newer version.
+/// `Ok(None)`: nothing to announce, or this build has no release keys (nothing is fetched then).
+/// `Ok(Some(n))`: a signed, newer version, or a corrected build of this one ([`notice`]).
 pub fn check(
     now: u64,
     store: &Path,
     log: &mut dyn FnMut(&str),
-) -> Result<Option<Version>, UpdateError> {
+) -> Result<Option<Notice>, UpdateError> {
     let signers = signer_lines();
     if signers.is_empty() {
         return Ok(None);
     }
-    check_with(&mut Https::new(), now, current(), &signers, store, log)
+    check_with(
+        &mut Https::new(),
+        now,
+        current(),
+        build_epoch(),
+        &signers,
+        store,
+        log,
+    )
 }
 
-/// [`check`] with its parts given: the fetcher, the running version and the signer lines.
+/// [`check`] with its parts given: the fetcher, the running version and commit time, and the
+/// signer lines.
 fn check_with(
     fetch: &mut dyn Fetch,
     now: u64,
     running: Version,
+    built: Option<u64>,
     signers: &[&str],
     store: &Path,
     log: &mut dyn FnMut(&str),
-) -> Result<Option<Version>, UpdateError> {
-    let latest = fetch_verified(fetch, now, running, signers, store, log)?;
-    Ok(newer(running, latest))
+) -> Result<Option<Notice>, UpdateError> {
+    let (version, date) = fetch_verified(fetch, now, running, signers, store, log)?;
+    Ok(notice(running, built, version, date))
 }
 
 /// One `GET` over HTTPS (in the tests, files in memory).
@@ -745,8 +805,8 @@ fn day_start(date: &str) -> Option<u64> {
     Some((era * 146_097 + day_of_era - 719_468) * 86_400)
 }
 
-/// Fetch `latest.json` from [`LATEST_URL`] and return the version it names, if two distinct
-/// trusted keys signed it; keep the keys of its `signers_next` (see the module's contract).
+/// Fetch `latest.json` from [`LATEST_URL`] and return the version and the date (the start of its
+/// UTC day) it names, if two distinct trusted keys signed it; keep the keys of its `signers_next` (see the module's contract).
 /// `running` is this app's version, `signers` the built-in signer lines, `store` [`SIGNERS_FILE`].
 fn fetch_verified(
     fetch: &mut dyn Fetch,
@@ -755,7 +815,7 @@ fn fetch_verified(
     signers: &[&str],
     store: &Path,
     log: &mut dyn FnMut(&str),
-) -> Result<Version, UpdateError> {
+) -> Result<(Version, u64), UpdateError> {
     let built_in = built_in_signers(signers, log);
     let vouched = fingerprints(&built_in);
     let learned = load_learned(store, &vouched, log);
@@ -810,8 +870,10 @@ fn fetch_verified(
     }
     let seen_file = store.with_file_name(SEEN_FILE);
     let seen = load_seen(&seen_file);
+    // An earlier date with a version that is not higher: also the same version's older file, which
+    // would hide a corrected build.
     if let Some(s) = seen
-        && latest.version < s.version
+        && latest.version <= s.version
         && latest.date < s.date
     {
         return Err(UpdateError::Rejected(format!(
@@ -855,7 +917,7 @@ fn fetch_verified(
             }
         }
     }
-    Ok(latest.version)
+    Ok((latest.version, latest.date))
 }
 
 /// What the app remembers about the update check (kept in the screen's state file).
@@ -1118,8 +1180,19 @@ mod tests {
         signers: &[String],
         store: &Path,
     ) -> Result<Option<Version>, UpdateError> {
+        run_built(site, running, None, signers, store).map(|n| n.map(Notice::version))
+    }
+
+    /// [`run_as`] by an app built at `built` ([`build_epoch`]), with what it would announce.
+    fn run_built(
+        site: &mut Site,
+        running: &str,
+        built: Option<u64>,
+        signers: &[String],
+        store: &Path,
+    ) -> Result<Option<Notice>, UpdateError> {
         let signers: Vec<&str> = signers.iter().map(String::as_str).collect();
-        check_with(site, NOW, v(running), &signers, store, &mut |_| {})
+        check_with(site, NOW, v(running), built, &signers, store, &mut |_| {})
     }
 
     fn run(
@@ -1323,9 +1396,115 @@ mod tests {
         assert_eq!(check(&dated("2026-12-05", "0.3.0")), Ok(Some(v("0.3.0"))));
     }
 
+    /// 2026-12-14 21:30 UTC, and 2026-12-17 09:15 UTC: the commit times of two builds of one version.
+    const FIRST_BUILD: u64 = 1_797_283_800;
+    const CORRECTED_BUILD: u64 = 1_797_498_900;
+
+    #[test]
+    fn a_later_date_of_the_same_version_is_a_corrected_build_for_older_builds_only() {
+        let dir = TempDir::new("update-corrected");
+        let (a, b) = (TestKey::new("alice"), TestKey::new("bob"));
+        let keys = lines(&[&a, &b]);
+        // What scripts/release.sh writes for the corrected build: the UTC day of its commit time.
+        let body = br#"{"date": "2026-12-17", "version": "0.1.1"}"#;
+        let day = day_start("2026-12-17").unwrap();
+        let check = |built: Option<u64>, store: &Path| {
+            run_built(
+                &mut Site::signed(body, &[&a, &b]),
+                "0.1.1",
+                built,
+                &keys,
+                store,
+            )
+        };
+        // The build of 2026-12-14 hears of it.
+        assert_eq!(
+            check(Some(FIRST_BUILD), &store(&dir)),
+            Ok(Some(Notice::Corrected(v("0.1.1"), day)))
+        );
+        // The corrected build itself does not announce itself, although latest.json was written
+        // after it was built: both sides are its commit time.
+        let fresh = TempDir::new("update-corrected-fresh");
+        assert_eq!(check(Some(CORRECTED_BUILD), &store(&fresh)), Ok(None));
+        // Nor does a development build, which has no commit time.
+        assert_eq!(check(None, &store(&fresh)), Ok(None));
+        // A higher version is announced as before, whatever the build's time.
+        let higher = br#"{"date": "2026-12-17", "version": "0.1.2"}"#;
+        assert_eq!(
+            run_built(
+                &mut Site::signed(higher, &[&a, &b]),
+                "0.1.1",
+                Some(CORRECTED_BUILD),
+                &keys,
+                &store(&fresh)
+            ),
+            Ok(Some(Notice::Newer(v("0.1.2"))))
+        );
+    }
+
+    #[test]
+    fn the_older_file_of_the_same_version_served_again_is_refused() {
+        let dir = TempDir::new("update-corrected-replay");
+        let (a, b) = (TestKey::new("alice"), TestKey::new("bob"));
+        let keys = lines(&[&a, &b]);
+        let dated = |d: &str| format!(r#"{{"date": "{d}", "version": "0.1.1"}}"#).into_bytes();
+        let check = |body: &[u8]| {
+            run_built(
+                &mut Site::signed(body, &[&a, &b]),
+                "0.1.1",
+                Some(FIRST_BUILD),
+                &keys,
+                &store(&dir),
+            )
+        };
+        assert!(matches!(
+            check(&dated("2026-12-17")),
+            Ok(Some(Notice::Corrected(..)))
+        ));
+        // The first build's file, validly signed, served again to hide the corrected build.
+        let why = rejected(check(&dated("2026-12-14")).map(|n| n.map(Notice::version)));
+        assert!(why.contains("older"), "{why}");
+        // The same file again is taken.
+        assert!(matches!(
+            check(&dated("2026-12-17")),
+            Ok(Some(Notice::Corrected(..)))
+        ));
+    }
+
+    #[test]
+    fn notices_compare_whole_utc_days_of_the_commit_time() {
+        let day = |d: &str| day_start(d).unwrap();
+        let n = |built: Option<u64>, version: &str, date: &str| {
+            notice(v("0.1.1"), built, v(version), day(date))
+        };
+        assert_eq!(
+            n(Some(FIRST_BUILD), "0.1.1", "2026-12-14"),
+            None,
+            "the same day"
+        );
+        assert_eq!(
+            n(Some(FIRST_BUILD), "0.1.1", "2026-12-15"),
+            Some(Notice::Corrected(v("0.1.1"), day("2026-12-15")))
+        );
+        assert_eq!(
+            n(Some(CORRECTED_BUILD), "0.1.1", "2026-12-14"),
+            None,
+            "an older file"
+        );
+        assert_eq!(
+            n(Some(FIRST_BUILD), "0.1.0", "2026-12-20"),
+            None,
+            "a lower version"
+        );
+        assert_eq!(n(None, "0.1.1", "2027-01-01"), None, "a development build");
+        assert_eq!(
+            n(None, "0.2.0", "2026-12-01"),
+            Some(Notice::Newer(v("0.2.0")))
+        );
+    }
+
     #[test]
     fn the_date_is_a_real_day_not_in_the_future() {
-        let dir = TempDir::new("update-date");
         let (a, b) = (TestKey::new("alice"), TestKey::new("bob"));
         let dated = |d: &str| format!(r#"{{"date": "{d}", "version": "0.2.0"}}"#).into_bytes();
         // NOW is 2027-01-15 08:00 UTC: the next day is within the skew, the one after is not.
@@ -1344,7 +1523,10 @@ mod tests {
         ] {
             let body = dated(date);
             let mut site = Site::signed(&body, &[&a, &b]);
-            let r = run(&mut site, &lines(&[&a, &b]), &store(&dir));
+            // A store of its own for each: an earlier day of the same version after a later one would be
+            // an old file served again.
+            let fresh = TempDir::new("update-date-case");
+            let r = run(&mut site, &lines(&[&a, &b]), &store(&fresh));
             assert_eq!(r.is_ok(), ok, "{date}: {r:?}");
         }
     }

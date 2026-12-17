@@ -2757,3 +2757,84 @@ fn the_clock_offset_is_this_clock_minus_the_peers_median() {
     }
     assert_eq!(sim.engine.clock_offset(), Some(-60));
 }
+
+/// Review finding P-1: a block goes only to peers whose newest shown block is the tip itself,
+/// not merely a block at the tip's height. A peer that moved to another block at that height
+/// (equal work, so the client keeps its tip) is skipped: to it the block would add no work.
+#[test]
+fn a_submitted_block_skips_a_peer_on_another_branch_at_the_same_height() {
+    let c = chain(20, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    sim.add(1, SimPeer::honest(&c));
+    sim.add(2, SimPeer::honest(&c));
+    sim.settle();
+    assert_eq!(tip_height(&sim.status()), Some(20));
+    // Peer 2 now has another block 20, and shows it.
+    let other = Arc::new(grow(Some(&c), 19, 20, &Spec::default(), 7));
+    sim.peers.get_mut(&2).unwrap().chain = Arc::clone(&other);
+    sim.feed(Input::Message {
+        id: 2,
+        msg: Message::Headers(other.headers(20, 20)),
+    });
+    assert_eq!(
+        sim.status().tip.unwrap().hash,
+        c.hash(20),
+        "equal work keeps the tip"
+    );
+    for p in sim.peers.values_mut() {
+        p.sent.clear();
+    }
+    let grown = Arc::new(grow(Some(&c), 20, 21, &Spec::default(), 9));
+    let block = grown.blocks[21].clone();
+    sim.feed(Input::SubmitBlock(Box::new(block.clone())));
+    assert_eq!(sim.engine.submitted(&block.hash()), Some(1));
+    assert!(matches!(
+        sim.peers[&1].sent.first(),
+        Some(Message::Block(b)) if b.hash() == block.hash()
+    ));
+    assert!(
+        !sim.peers[&2]
+            .sent
+            .iter()
+            .any(|m| matches!(m, Message::Block(_))),
+        "{:?}",
+        sim.peers[&2].sent
+    );
+}
+
+/// A found block that no peer can take yet (none has shown the tip) is kept, and goes to the
+/// first peer that shows the tip while the block still builds on it: it is not lost.
+#[test]
+fn a_submitted_block_waits_for_a_peer_that_shows_the_tip() {
+    let c = chain(20, &Spec::default());
+    let mut sim = Sim::new(|cfg| cfg.headers_only = true);
+    sim.add(1, SimPeer::honest(&c));
+    sim.settle();
+    // Peer 2 has not shown the tip yet (its answers are held), and peer 1 leaves.
+    let mut behind = SimPeer::honest(&c);
+    behind.hold = true;
+    sim.add(2, behind);
+    sim.peers.remove(&1);
+    sim.feed(Input::Disconnected { id: 1 });
+    let grown = Arc::new(grow(Some(&c), 20, 21, &Spec::default(), 9));
+    let block = grown.blocks[21].clone();
+    sim.feed(Input::SubmitBlock(Box::new(block.clone())));
+    assert_eq!(sim.engine.submitted(&block.hash()), Some(0));
+    assert!(
+        !sim.peers[&2]
+            .sent
+            .iter()
+            .any(|m| matches!(m, Message::Block(_)))
+    );
+    // Peer 2 shows the tip: the block goes to it.
+    sim.release(2);
+    assert!(
+        sim.peers[&2]
+            .sent
+            .iter()
+            .any(|m| matches!(m, Message::Block(b) if b.hash() == block.hash())),
+        "{:?}",
+        sim.peers[&2].sent
+    );
+    assert_eq!(sim.engine.submitted(&block.hash()), Some(1));
+}

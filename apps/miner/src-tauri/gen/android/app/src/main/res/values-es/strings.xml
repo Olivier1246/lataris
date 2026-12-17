@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">En espera: el ahorro de batería está activado</string>
     <string name="notification_clock_wrong">En espera: el reloj del teléfono no es correcto</string>
     <string name="notification_error">Detenido: el minero no pudo funcionar</string>
+    <string name="notification_restarting">Iniciando de nuevo tras una interrupción</string>
+    <string name="notification_crashed">Detenido: el minero terminó de forma inesperada varias veces. Abre la app para iniciarlo de nuevo.</string>
+    <string name="notification_resume_blocked">La minería está activada, pero Android no la dejó continuar en segundo plano. Abre la app para continuar.</string>
     <string name="notification_stop">Detener</string>
 </resources>

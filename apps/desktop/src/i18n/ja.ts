@@ -269,7 +269,7 @@ export const ja: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "承認済み",
   "model.mining_running": "マイニング中",
   "model.mining_paused": "バッテリー駆動のため一時停止",
-  "model.mining_waiting": "まもなく再開します",
+  "model.mining_waiting": "再開を待っています",
   "model.mining_off": "オフ",
   "model.mining_miner_missing": "マイナーはアプリと一緒にはインストールされません。ウイルス対策ソフトは、どんな CPU マイナーも警告することがあるためです。Lataris のリリースから ltr-miner.exe をダウンロードし、ここで選んでください。アプリは、このバージョンが想定しているファイルとまったく同じ場合にのみ、それを使います。",
   "model.mining_miner_unavailable": "このビルドのアプリは別のマイナーを確認できないため、マイニングは利用できません。ダウンロードページから Lataris の最新バージョンをインストールしてください。",

@@ -450,17 +450,42 @@ foreground service, the wake lock and the notification belong to the miner alone
 the wallet (and the wallet's biometric permissions in the miner).
 
 ```
-Lataris Miner (one process)
- ├─ webview "main"   apps/miner/src, embedded (local origin), no network of its own
- │                    └─ IPC: miner_status / miner_start / miner_stop / miner_save_settings / miner_open_block
- ├─ Kotlin           MiningService.kt (the foreground service and its rules, MiningRules.kt),
- │                   MinerPlugin.kt (the phone's facts, start and stop of the service, the explorer link)
- └─ Rust (src-tauri/src)
-      ├─ controller.rs  what the page sees (Snapshot), the settings, the core's life
-      ├─ adapter.rs     the one place that knows ltr-light-miner (its Config, Status and Found)
-      ├─ native.rs      the JNI functions the service calls (start, stop, pause, state, hash rate)
-      └─ settings.rs, device.rs   the saved settings and the limits of this phone
+Lataris Miner (two processes, one app)
+ ├─ the window's process "org.lataris.miner"   owns nothing but the page; ends when the app is closed
+ │    ├─ webview "main"   apps/miner/src, embedded (local origin), no network of its own
+ │    │                    └─ IPC: miner_status / miner_start / miner_stop / miner_save_settings / miner_open_block /
+ │    │                            miner_background
+ │    ├─ Kotlin           MinerPlugin.kt (the private connection to the miner, start and stop of the service,
+ │    │                   Android's question about background use, the explorer link)
+ │    └─ Rust             lib.rs (the commands: each one a request over the connection), device.rs
+ │                              │  Messenger, bindService to MinerLink (exported="false": this app only)
+ └─ the miner's process "org.lataris.miner:miner"   owns the miner, its state and the settings file
+      ├─ Kotlin           MiningService.kt (the foreground service, sticky; its rules, MiningRules.kt; its restarts,
+      │                   ResumeRules.kt), MinerLink.kt (the connection's other end), BootReceiver.kt (boot, update),
+      │                   PhoneFacts.kt (what the phone is), NativeMiner.kt (the library)
+      └─ Rust (src-tauri/src, the same library, Tauri never started here)
+           ├─ native.rs      the JNI functions: init over the data folder, the connection's requests (JSON),
+           │                 start, stop, pause, state, hash rate
+           ├─ link.rs        the requests (status, want, unwant, stop_core, save, facts)
+           ├─ controller.rs  what the page sees (Snapshot), the settings, the core's life
+           ├─ adapter.rs     the one place that knows ltr-light-miner (its Config, Status and Found)
+           └─ settings.rs, device.rs   the saved settings and the limits of this phone
 ```
+
+**Two processes.** `MiningService`, `MinerLink` and `BootReceiver` run in `android:process=":miner"`, so closing the
+app (Tauri ends the window's process when its window is closed) or Android ending the window's process never touches
+the miner. Its controller is created without Tauri by `native::init`, over `Context.getDataDir()`: the folder Tauri's
+`app_data_dir()` gives on Android (tauri 2.13, `src/path/android.rs` and `PathPlugin.kt`'s `getDataDir`; no
+`appDirectoriesOverride` in `tauri.conf.json`), so the settings of earlier versions are the ones read
+(`tests/native_init.rs`). Loading the library starts nothing: it has no `JNI_OnLoad`, and Tauri and the WebView start
+only when the window's activity calls them. **One owner per thing**: the miner's process owns the core, its state and
+`settings.json`, which only its one controller writes (every change, the page's and the service's, under the
+controller's lock, the file written whole and renamed, so no change is lost); the window asks it for the snapshot and
+sends start, stop and the settings as requests over the private connection (`link.rs`, a Messenger bound with
+`BIND_AUTO_CREATE`, answers checked to come from the app's own uid). While the miner's process cannot be reached the
+page shows the saved settings, read and never written, and "stopped" (or "starting" when mining is on). A separate
+process rather than a sticky restart of the one process: on Android 12 and newer a service restarted from the
+background may be refused the foreground (below), and closing the app would end the miner every time.
 
 **The service.** Mining runs in a foreground service (`foregroundServiceType="specialUse"`: `dataSync` has a six-hour
 limit on Android 15, and an APK that is not in a store needs no store justification), with an ongoing notification that
@@ -472,7 +497,40 @@ that fails for good ends the service too: the page keeps the reason, mining is t
 number, so an old service that ends late after a quick Stop then Start stops nothing of the new run. The service owns
 the miner: starting it is slow, so it happens on a thread of its own. Permissions: `INTERNET`, `FOREGROUND_SERVICE`,
 `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `POST_NOTIFICATIONS` (asked once, when mining is first started; without it
-mining goes on and the page says the Stop button is hidden). No boot receiver, no `RECEIVE_BOOT_COMPLETED`.
+mining goes on and the page says the Stop button is hidden), `RECEIVE_BOOT_COMPLETED` (the boot receiver) and
+`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` (Settings, "Allow background use"; offered, never required).
+
+**Until Stop** (`ResumeRules.kt`, unit-tested). The person presses Start once; mining then goes on until they press
+Stop, in the page or in the notification, and it is never hidden: whenever the service runs, its ongoing notification
+with the state, the hash rate and Stop is there. It goes on:
+
+| After | How it comes back |
+|---|---|
+| the app is closed from the recent apps list | nothing to do: the miner's process is not the window's |
+| Android ends the miner's process | the service is `START_STICKY`: Android starts it again with a null intent, and it mines again only if the saved settings say mining is on (otherwise it ends at once) |
+| a reboot | `BootReceiver` (`BOOT_COMPLETED`, sent once the phone has been unlocked: the app's files are in credential-encrypted storage) starts the service if mining was on |
+| an update of the app | `BootReceiver` (`MY_PACKAGE_REPLACED`), the same |
+| a refusal by Android, or a Force stop in the phone's settings | the app, when opened, starts the service again if mining is on (a Force stop ends everything, the boot receiver too, until the app is opened) |
+
+Stop is saved (`mining_on` false), so none of these brings it back, after a reboot neither. The receiver is
+`exported="false"`: both broadcasts come from the system itself, which may deliver to a component that is not
+exported (AOSP `ActivityManager.checkComponentPermission`, "Root, system server get to do everything"). Starting a
+foreground service from these broadcasts is an exemption from Android 12's rule against starting one from the
+background ("Restrictions on starting a foreground service from the background", developer.android.com); Android 15
+forbids `BOOT_COMPLETED` receivers to start the types dataSync, camera, mediaPlayback, phoneCall, mediaProjection and
+microphone, not `specialUse`, and Android 16 and 17 add none (developer.android.com, "Changes to foreground services",
+read 2026-12-17). Should Android refuse a start all the same (a sticky restart from the background has no exemption of
+its own on paper; AOSP keeps the service's earlier permission across the restart, and the emulator test checks it on
+Android 17), nothing crashes: a plain notification says that mining could not continue in the background and opens
+the app, and mining stays on. "Allow background use" in Settings shows whether Android's battery optimisation limits
+the app and opens Android's own question (`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`); an app outside battery
+optimisation is itself an exemption. The hint also says that some phone makers (Xiaomi, Huawei, Samsung and others)
+have a switch of their own for background activity or automatic start, which no app can set. **Crashes**: a core that
+fails for good still ends the service and turns mining off. A process that ends under the miner (a crash, or Android)
+is the case for coming back, without a tight loop: a run whose process ended within two minutes of its miner's start
+is a quick end; quick ends in a row wait 0, 15, 60 and 300 s before the miner starts again (on top of Android's own
+restart delay), and the fifth gives up: mining off, a notification that says so. A run that lasted longer ends the
+streak, and the person's Start begins afresh.
 
 **A wrong clock.** The core compares the phone's clock with the peers' median and, from 100 minutes of difference, hashes
 nothing (blocks it found would be refused as too far in the future, or the chain's newest headers refused as too far
@@ -491,14 +549,11 @@ itself once the clock is right.
 It resumes by itself when the reason is gone. Threads: 1 up to the phone's fast cores (those whose maximum frequency is at
 least 65 % of the fastest; half the cores if the phone does not say), 2 by default. **Fast mode** (the 2 GiB dataset,
 several times the hash rate) is offered only on a phone with at least 7 GiB of memory (what a phone sold as 8 GB
-reports) and is off by default; the light mode needs 256 MiB. Nothing starts by itself after a reboot or an update: the
-service is not sticky, and if the user left mining on, it goes on when the app is next opened (the one automatic resume).
-Stop (the page's or the notification's) turns it off until the user starts it again. **Closing the app from the recent
-apps list stops mining** (Tauri ends the process when its window is closed, and the app ends the miner with it, leaving
-mining "on" so the next open continues): the Settings text says so in the 13 languages ("Mining stops when you close the
-app from the recent apps list; open it again to continue."). Keeping the miner alive without the window (`prevent_exit`
-while mining) is not done: it cannot be checked on an emulator here, and a half-working version would be worse than the
-plain rule.
+reports) and is off by default; the light mode needs 256 MiB. Once started it goes on until Stop ("Until Stop" above):
+the Settings text says so in the 13 languages ("Once you start it, it keeps mining until you press Stop, in the app or
+in the notification: also after you close the app from the recent apps list, after the phone restarts (once it has been
+unlocked) and after the app is updated. Stop keeps it off, also after a restart."), and that a Force stop in the phone's
+settings stops it until the app is opened.
 
 **The screen** is one page and Settings. The page shows the state (and why it waits), the phone's hash rate, the
 network's, the expected time to a block (the network finds one a minute: expected time = 60 s over the phone's share,
@@ -506,15 +561,16 @@ said as "about N minutes, hours or days"), the blocks found with a link to the e
 `testnet-explorer.lataris.com` on the testnet; the app's own command checks the hash and the Kotlin side opens only those
 two addresses), while the next block is within the launch period "Blocks up to 4,320 pay no reward. Rewards start at
 block 4,321, in about ...", always that a reward can be spent 1,000 blocks after its block (100 on the testnet), and
-an honest line that a phone rarely finds a block when the network is large. Settings: the payout address (checked by the
-core when it starts, and at once by the app), the network (Main, or Testnet), threads, charging only, fast mode and the
-language. There is no QR scanner (it needs the camera permission, which the miner does without).
+an honest line that a phone rarely finds a block when the network is large. The connected peers are labelled "Network
+nodes connected", with a hint that they are the Lataris nodes the phone talks to and not the number of the person's
+devices. Settings: the payout address (checked by the core when it starts, and at once by the app), the network (Main,
+or Testnet), threads, charging only, fast mode, background use and the language. There is no QR scanner (it needs the camera permission, which the miner does without).
 
 **Limits.** A phone hashes tens of hashes a second per thread in light mode: on a network of any size it will rarely, if
 ever, find a block, and the page says so. Heat and battery wear are the user's to weigh; the defaults (charging only, two
 threads, a stop at 40 C) are the cautious ones. The notification's words follow the phone's language; the page's follow its
 own choice (Settings), and both come from the same catalogues (`apps/miner/src/i18n`, `android.test.ts` keeps the
-`res/values-*/strings.xml` in step). The rules for charging and heat are exercised on the emulator by the smoke test (`dumpsys battery`) once it has run (it has not yet), and not yet on a phone.
+`res/values-*/strings.xml` in step). The rules for charging and heat are exercised on the emulator by the smoke test (`dumpsys battery`), and not yet on a phone.
 
 **Checks.** `apps/miner/scripts/icons_test.sh` (the launcher icon is the mark on the key-tag red tile of the miner tone,
 `brand/tools/make_marks.py`, so that a phone with both apps shows two different icons; `brand/tools/export.sh --android`
@@ -526,9 +582,18 @@ Start on the battery (the first Start asks for the notification, the test taps "
 must not call notifications off afterwards; the service waits for the charger and holds no wake lock), Stop, then Start on
 the charger, which must mine (a pause of the earlier run must not stick); then the foreground service, wake lock and
 notification, the blocks the node accepted paying that address, the rules for charging and heat (`dumpsys battery`), a
-quick Stop then Start that must go on mining after the old service has ended, Stop, and no start by itself after a kill.
-**It has not run yet**: the first run is `rehearsal.yml` by hand with `only` set to `miner-smoke` (Actions, "rehearsal",
-Run workflow), which skips the other jobs; it is also part of the full rehearsal. `check.yml`'s `android` job builds
+quick Stop then Start that must go on mining after the old service has ended, and Stop; then mining in the background:
+Start, the app swiped away (its task removed, as the recents screen does), and the service, its notification and the
+node's accepted blocks must go on with no window; the miner's process killed by PID with no window, and Android must
+start it again as a foreground service that mines; the app updated in place (`install -r`, `MY_PACKAGE_REPLACED`) and
+the emulator rebooted (`BOOT_COMPLETED`), and it must mine again without being opened; the app opened again, and the page
+must show the running miner, with one miner process and one service; the miner's process killed with the window open,
+and it must come back with the page following; Stop, a reboot, and it must stay off. Each run mines two minutes before
+the test ends it, so no quick end is counted. This image restarts its whole framework when an activity's task is
+removed: if the swipe does that, the test reports "not checked" for the miner outliving the swipe itself (every app's
+process ends with such a restart) and requires it to come back by itself. It runs in `rehearsal.yml` (where the earlier
+version of the test passed); by hand with `only` set to `miner-smoke` (Actions, "rehearsal", Run workflow) it skips the
+other jobs. `check.yml`'s `android` job builds
 both apps (clippy, tests, the APKs debug-signed, the JUnit tests); `rehearsal.yml`'s `miner-smoke` job runs the emulator
 test beside the wallet's (weekly, on `v*` tags, by hand; by hand it can run alone, see above). `release-android.yml` builds the miner's unsigned APKs after the
 wallet's in the same build job, and the sign and check jobs treat the four APKs alike; the file names are

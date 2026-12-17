@@ -52,6 +52,11 @@ sha2 = { version = "0.11", default-features = false }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Linux: whether the desktop shows tray icons (`tray.rs`), asked on the session bus. The same zbus the
+# plugins use.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
 # Windows: the children's job object, Ctrl-Break, and owner-only files through ACLs (the main
 # workspace's one crate that calls the Windows API).
 [target.'cfg(windows)'.dependencies]

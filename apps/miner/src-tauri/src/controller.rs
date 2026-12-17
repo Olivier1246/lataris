@@ -4,6 +4,10 @@
 //! calls of [`crate::native`]) starts and ends the core and says when the phone's conditions hold it (not charging,
 //! too hot, battery saver). The conditions' rules are the service's ([`MiningRules.kt`]); what this module keeps is
 //! their result, so the page can say why the miner waits.
+//!
+//! On Android there is one controller, in the miner's own process (`:miner`, created by [`crate::native::init`] without
+//! Tauri), and it is the only writer of the settings file: every change, the page's (through [`crate::link`]) and the
+//! service's, is applied under its lock and the file is written whole each time, so no change can be lost.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,6 +112,8 @@ pub struct Snapshot {
     pub explorer: Option<&'static str>,
     /// Whether the notification may be shown.
     pub notifications: bool,
+    /// Whether the app may run in the background without battery optimisation (Settings, "Allow background use").
+    pub background_allowed: bool,
 }
 
 /// Why the miner did not start.
@@ -567,6 +573,7 @@ impl Controller {
             network: crate::network_id(network),
             explorer: explorer(network),
             notifications: facts.notifications,
+            background_allowed: facts.background_allowed,
         }
     }
 
@@ -719,6 +726,7 @@ mod tests {
             big_cores: 4,
             ram_mb: 4_000,
             notifications: true,
+            background_allowed: false,
         };
         Rig {
             c: Controller::new(dir.path(), facts, start, None),
@@ -958,6 +966,7 @@ mod tests {
             big_cores: 4,
             ram_mb: 3_000,
             notifications: true,
+            background_allowed: false,
         });
         let on_disk = settings::load(dir.path());
         assert_eq!((on_disk.threads, on_disk.fast_mode), (4, false));
@@ -970,6 +979,7 @@ mod tests {
             big_cores: 4,
             ram_mb: 4_000,
             notifications: false,
+            background_allowed: false,
         };
         r.c.set_facts(off);
         assert!(
@@ -1203,6 +1213,7 @@ mod tests {
             big_cores: 2,
             ram_mb: 3_000,
             notifications: true,
+            background_allowed: false,
         });
         let s = c.settings();
         assert_eq!(s.threads, 2);

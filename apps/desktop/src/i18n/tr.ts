@@ -271,7 +271,7 @@ export const tr: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "Onaylandı",
   "model.mining_running": "Madencilik yapılıyor",
   "model.mining_paused": "Pil gücünde duraklatıldı",
-  "model.mining_waiting": "Birazdan yeniden başlıyor",
+  "model.mining_waiting": "Yeniden başlamayı bekliyor",
   "model.mining_off": "Kapalı",
   "model.mining_miner_missing": "Madenci uygulamayla birlikte kurulmaz, çünkü antivirüs programları her işlemci madencisini işaretleyebilir. ltr-miner.exe dosyasını Lataris sürümünden indirin ve burada seçin. Uygulama onu yalnızca bu sürümün beklediği dosyanın aynısıysa kullanır.",
   "model.mining_miner_unavailable": "Uygulamanın bu derlemesi ayrı bir madenciyi denetleyemez, bu yüzden madencilik bunda kullanılamaz. İndirme sayfasından güncel Lataris sürümünü kurun.",

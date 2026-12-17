@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Android 13 and newer: the service's notification (state, hash rate, Stop). Asked once; mining does not need it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- BootReceiver: after a reboot (once the phone is unlocked), mining goes on if the person left it on. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Settings, "Allow background use": opens Android's own question about battery optimisation. Offered, never
+         required; mining works without it. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:allowBackup="false"
@@ -33,14 +38,34 @@
             </intent-filter>
         </activity>
 
-        <!-- Never started by the system or another app: the page's Start (or the app opened with mining left on) starts it. -->
+        <!-- The miner, in a process of its own (":miner"): closing the app's window, or Android ending the window's
+             process, never touches it. Private to the app. Started by the page's Start, by the app opened with mining
+             left on, by BootReceiver after a reboot or an update, and by Android itself after it ended the process
+             (sticky): in each case it mines only if the person left mining on. -->
         <service
             android:name=".MiningService"
+            android:process=":miner"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="proof-of-work mining that the user turned on, with a notification to stop it" />
         </service>
+        <!-- The window's private connection to the miner (a Messenger): only this app can bind it. -->
+        <service
+            android:name=".MinerLink"
+            android:process=":miner"
+            android:exported="false" />
+        <!-- After a boot or an update of the app, starts the miner again if mining was on. Not exported: the system
+             itself sends both broadcasts, and may deliver to a component that is not exported (BootReceiver.kt). -->
+        <receiver
+            android:name=".BootReceiver"
+            android:process=":miner"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

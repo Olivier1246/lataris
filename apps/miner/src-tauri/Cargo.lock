@@ -2465,6 +2465,7 @@ name = "lataris-miner"
 version = "0.1.1"
 dependencies = [
  "android_logger",
+ "jni",
  "log",
  "ltr-consensus",
  "ltr-light-miner",

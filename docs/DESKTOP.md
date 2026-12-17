@@ -761,10 +761,13 @@ on the card) means that Start is remembered, with its network (`mining_on`), unt
 - Quit in the tray menu ends everything until the app is next started or the person signs in again.
 - Mining started on one network never goes on on another: choosing another network in Settings ends it.
 - A miner that stops by itself is started again after 10 s, then 20, 40 and so on up to 5 minutes; the card says
-  "Starting again soon", and Stop ends it. One that antivirus software took waits for the person.
+  "Waiting to start again", and Stop ends it. The card says the same, with Stop, whenever mining is wanted and cannot run
+  (the programs are starting, or a problem stopped them). One that antivirus software took waits for the person.
 - A node or wallet service that stops by itself while the app runs is started again, mining or not, at most 3 times in
   10 minutes; then the problem is shown as before. One that never came up, whose port is taken, or that was blocked is
-  shown at once.
+  shown at once, and so is one that ended in good order: somebody asked it to (`lataris-cli stop`, the system shutting down).
+- On Linux the app hides in the tray only while the desktop shows tray icons (it asks the session bus); on one that does
+  not, such as GNOME without its AppIndicator extension, the window opens at sign-in and closing it quits.
 - On Windows an app installed over an older one expects its own `ltr-miner.exe`: after an update the card asks for the
   new file once, and mining waits for it.
 

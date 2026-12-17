@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">في الانتظار: وضع توفير الطاقة مفعّل</string>
     <string name="notification_clock_wrong">في الانتظار: ساعة الهاتف غير صحيحة</string>
     <string name="notification_error">توقف: تعذّر تشغيل المُعدِّن</string>
+    <string name="notification_restarting">جارٍ البدء من جديد بعد انقطاع</string>
+    <string name="notification_crashed">توقف: انتهى المُعدِّن بشكل غير متوقع عدة مرات. افتح التطبيق لتشغيله من جديد.</string>
+    <string name="notification_resume_blocked">التعدين مفعّل، لكن Android لم يسمح له بالمتابعة في الخلفية. افتح التطبيق للمتابعة.</string>
     <string name="notification_stop">إيقاف</string>
 </resources>

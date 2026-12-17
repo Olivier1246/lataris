@@ -11,8 +11,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Console::{
-    CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode,
-    ReadConsoleW, SetConsoleMode,
+    CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
+    FlushConsoleInputBuffer, GetConsoleMode, ReadConsoleW, SetConsoleMode,
 };
 use zeroize::Zeroizing;
 
@@ -23,6 +23,14 @@ use crate::sys::{check, owned, wide_str};
 pub const MAX_LINE: usize = 1_024;
 /// UTF-16 units read per call.
 const CHUNK: usize = 128;
+
+/// Forget what was typed into the console and not read yet. Nothing happens without a console.
+pub fn discard_typed() {
+    if let Ok(input) = open("CONIN$") {
+        // SAFETY: the handle is an open console input.
+        unsafe { FlushConsoleInputBuffer(input.as_raw_handle()) };
+    }
+}
 
 /// Open the console device `name` (`CONIN$` or `CONOUT$`) for reading and writing.
 fn open(name: &str) -> io::Result<File> {

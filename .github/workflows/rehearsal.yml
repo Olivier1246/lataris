@@ -504,7 +504,10 @@ jobs:
   miner-smoke:
     name: Lataris Miner - emulator smoke test (x86_64, 16 KB pages, KVM)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Two reboots of the emulator, an update in place and two kills of the miner's process, each followed by a block the
+    # node accepts, and a run of two minutes before each (no quick end): a run takes longer than it did, and a failed
+    # first attempt is run once more.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash

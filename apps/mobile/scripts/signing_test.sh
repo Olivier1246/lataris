@@ -58,8 +58,22 @@ cat >"$sdk2/build-tools/99.0.0/aapt2" <<'EOF'
 #!/usr/bin/env bash
 case "$2" in
   badging) echo "package: name='${FAKE_PKG:-org.lataris.wallet}' versionCode='1001' versionName='0.1.1'"; for p in $FAKE_PERMS; do echo "uses-permission: name='$p'"; done ;;
-  xmltree) echo "A: android:allowBackup(0x01010280)=false"; echo "A: android:dataExtractionRules(0x0101063e)=@0x7f150000"
-           echo "A: android:foregroundServiceType(0x01010599)=0x40000000"; [ -z "${FAKE_BOOT:-}" ] || echo "A: android:name(0x01010003)=\"android.intent.action.BOOT_COMPLETED\"" ;;
+  xmltree)
+    echo "  E: uses-permission (line=3)"; echo "    A: android:name(0x01010003)=\"android.permission.RECEIVE_BOOT_COMPLETED\""
+    echo "  E: application (line=9)"; echo "    A: android:allowBackup(0x01010280)=false"; echo "    A: android:dataExtractionRules(0x0101063e)=@0x7f150000"
+    echo "    E: activity (line=20)"; echo "      A: android:name(0x01010003)=\"org.lataris.miner.MainActivity\""; echo "      A: android:exported(0x01010010)=true"
+    [ "${FAKE_BOOT:-}" != activity ] || { echo "      E: intent-filter (line=25)"; echo "        E: action (line=26)"; echo "          A: android:name(0x01010003)=\"android.intent.action.BOOT_COMPLETED\""; }
+    if [ "${FAKE_PKG:-}" = org.lataris.miner ]; then
+      for c in MiningService MinerLink; do
+        echo "    E: service (line=30)"; echo "      A: android:name(0x01010003)=\"org.lataris.miner.$c\""; echo "      A: android:exported(0x01010010)=false"
+        echo "      A: android:process(0x01010011)=\":miner\" (Raw: \":miner\")"
+        [ "$c" != MiningService ] || echo "      A: android:foregroundServiceType(0x01010599)=0x40000000"
+      done
+      echo "    E: receiver (line=40)"; echo "      A: android:name(0x01010003)=\"org.lataris.miner.BootReceiver\""
+      echo "      A: android:exported(0x01010010)=${FAKE_RECEIVER_EXPORTED:-false}"; echo "      A: android:process(0x01010011)=\"${FAKE_RECEIVER_PROCESS:-:miner}\""
+      echo "      E: intent-filter (line=44)"; echo "        E: action (line=45)"; echo "          A: android:name(0x01010003)=\"android.intent.action.BOOT_COMPLETED\""
+      echo "        E: action (line=46)"; echo "          A: android:name(0x01010003)=\"android.intent.action.MY_PACKAGE_REPLACED\""
+    fi ;;
 esac
 EOF
 chmod +x "$sdk2/build-tools/99.0.0/"*
@@ -71,16 +85,27 @@ out="$(FAKE_PERMS="android.permission.INTERNET android.permission.CAMERA" ANDROI
   fail "check-apk passed a dangerous permission"
 grep -q "unexpected permission android.permission.CAMERA" <<<"$out" || fail "check-apk did not name the dangerous permission: $out"
 
-# Lataris Miner (org.lataris.miner) has its own permissions: the foreground service, the wake lock and the
-# notification, no biometrics and no boot; the wallet has none of them.
-miner="android.permission.INTERNET android.permission.FOREGROUND_SERVICE android.permission.FOREGROUND_SERVICE_SPECIAL_USE android.permission.WAKE_LOCK android.permission.POST_NOTIFICATIONS"
+# Lataris Miner (org.lataris.miner) has its own permissions: the foreground service, the wake lock, the notification,
+# the boot and the question about battery optimisation, no biometrics; the wallet has none of them.
+miner="android.permission.INTERNET android.permission.FOREGROUND_SERVICE android.permission.FOREGROUND_SERVICE_SPECIAL_USE android.permission.WAKE_LOCK android.permission.POST_NOTIFICATIONS android.permission.RECEIVE_BOOT_COMPLETED android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
 out="$(FAKE_PKG=org.lataris.miner FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" || true
 grep -q "== native libraries" <<<"$out" || fail "check-apk refused the miner's own permissions: $out"
 out="$(FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk let the wallet have a foreground service"
 grep -q "only Lataris Miner runs a foreground service" <<<"$out" || fail "check-apk did not say why: $out"
 out="$(FAKE_PKG=org.lataris.miner FAKE_PERMS="$miner android.permission.USE_BIOMETRIC" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk let the miner unlock by biometrics"
-out="$(FAKE_PKG=org.lataris.miner FAKE_BOOT=1 FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed a miner that listens for the boot"
-grep -q "listens for the boot" <<<"$out" || fail "check-apk did not name the boot listener: $out"
+for p in android.permission.RECEIVE_BOOT_COMPLETED android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS; do
+  out="$(FAKE_PERMS="android.permission.INTERNET $p" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk let the wallet have $p"
+  grep -q "asks for $p: only Lataris Miner" <<<"$out" || fail "check-apk did not refuse the wallet $p: $out"
+done
+# Only the miner's private boot receiver, in the miner's own process, hears the boot; the wallet never does.
+out="$(FAKE_PKG=org.lataris.miner FAKE_BOOT=activity FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed a miner whose activity listens for the boot"
+grep -q "listens for the boot elsewhere" <<<"$out" || fail "check-apk did not name the boot listener: $out"
+out="$(FAKE_PKG=org.lataris.miner FAKE_RECEIVER_EXPORTED=true FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed an exported boot receiver"
+grep -q "BootReceiver is exported" <<<"$out" || fail "check-apk did not name the exported receiver: $out"
+out="$(FAKE_PKG=org.lataris.miner FAKE_RECEIVER_PROCESS=:other FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed a boot receiver outside :miner"
+grep -q "BootReceiver is not in the miner's own process" <<<"$out" || fail "check-apk did not name the process: $out"
+out="$(FAKE_BOOT=activity FAKE_PERMS="android.permission.INTERNET" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed a wallet that listens for the boot"
+grep -q "org.lataris.wallet listens for the boot" <<<"$out" || fail "check-apk did not name the wallet's boot listener: $out"
 out="$(FAKE_PKG=org.example.other FAKE_PERMS="$miner" ANDROID_HOME="$sdk2" "$here/check-apk.sh" "$tmp/app.apk" 2>&1)" && fail "check-apk passed an unknown package"
 
 # sign-release.sh (the release machine's signing): a signature whose certificate is not the one

@@ -56,7 +56,7 @@ pub struct Preferences {
     #[serde(default = "yes")]
     pub keep_mining: bool,
     /// The network the person started mining on and has not stopped. The app writes it, never the
-    /// screen's switches ([`Self::from_screen`]).
+    /// screen ([`Change`] has no such field).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mining_on: Option<Network>,
     /// Starting mining turned [`Self::start_at_login`] on, so stopping it turns it off again.
@@ -65,6 +65,25 @@ pub struct Preferences {
     /// The same for [`Self::keep_running`].
     #[serde(default)]
     pub background_for_mining: bool,
+}
+
+/// What the screen changed: only the switches it names, so a screen that has not heard of another change
+/// yet cannot undo it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Change {
+    /// [`Preferences::keep_running`].
+    pub keep_running: Option<bool>,
+    /// [`Preferences::start_at_login`].
+    pub start_at_login: Option<bool>,
+    /// [`Preferences::payment_notifications`].
+    pub payment_notifications: Option<bool>,
+    /// [`Preferences::update_check`].
+    pub update_check: Option<bool>,
+    /// [`Preferences::mine_percent`].
+    pub mine_percent: Option<u8>,
+    /// [`Preferences::keep_mining`].
+    pub keep_mining: Option<bool>,
 }
 
 impl Default for Preferences {
@@ -115,19 +134,50 @@ impl Preferences {
         }
     }
 
-    /// The screen's switches applied to what is saved. Whether mining is on is not the screen's to
-    /// say, and a switch the person changes is theirs from then on: mining no longer turns it back.
+    /// The switches the person changed, applied to what is saved. One they change is theirs from then
+    /// on: mining no longer turns it back.
     #[must_use]
-    pub fn from_screen(&self, screen: Self) -> Self {
-        let mut new = Self {
-            mining_on: self.mining_on,
-            login_for_mining: self.login_for_mining && screen.start_at_login == self.start_at_login,
-            background_for_mining: self.background_for_mining
-                && screen.keep_running == self.keep_running,
-            ..screen
-        };
-        if new.keep_mining != self.keep_mining {
+    pub fn changed(&self, change: Change) -> Self {
+        let mut new = self.clone();
+        if let Some(on) = change.keep_running {
+            new.keep_running = on;
+            new.background_for_mining = false;
+        }
+        if let Some(on) = change.start_at_login {
+            new.start_at_login = on;
+            new.login_for_mining = false;
+        }
+        if let Some(on) = change.payment_notifications {
+            new.payment_notifications = on;
+        }
+        if let Some(on) = change.update_check {
+            new.update_check = Some(on);
+        }
+        if let Some(percent) = change.mine_percent {
+            new.mine_percent = percent;
+        }
+        if let Some(on) = change.keep_mining
+            && on != self.keep_mining
+        {
+            new.keep_mining = on;
             new.help_mining();
+        }
+        new
+    }
+
+    /// When the app starts, `at_login` being whether the system starts it at login: mining that was on
+    /// without [`Self::keep_mining`] ended with the last run, so that turning the switch on later never
+    /// brings it back; and a login entry that is gone (an uninstall, the system's own settings) is not
+    /// shown as on.
+    #[must_use]
+    pub fn at_launch(&self, at_login: bool) -> Self {
+        let mut new = self.clone();
+        if !new.keep_mining {
+            new.mining_stopped();
+        }
+        if !at_login {
+            new.start_at_login = false;
+            new.login_for_mining = false;
         }
         new
     }
@@ -198,55 +248,70 @@ mod tests {
     fn a_switch_the_person_changes_is_theirs() {
         let mut saved = Preferences::default();
         saved.mining_started(Network::Main);
-        // The screen cannot say whether mining is on.
-        let forged = Preferences {
-            mining_on: None,
-            ..saved.clone()
+        let login = |on| Change {
+            start_at_login: Some(on),
+            ..Change::default()
         };
-        assert_eq!(saved.from_screen(forged), saved);
-        // Start at login off while mining: it stays off, and off after Stop.
-        let mut p = saved.from_screen(Preferences {
-            start_at_login: false,
-            ..saved.clone()
+        // Another change, from a screen that knows nothing of mining yet, undoes nothing.
+        let share = saved.changed(Change {
+            mine_percent: Some(50),
+            ..Change::default()
         });
-        assert!(!p.start_at_login && p.keep_running);
+        assert_eq!(
+            share,
+            Preferences {
+                mine_percent: 50,
+                ..saved.clone()
+            }
+        );
+        // Start at login off while mining: it stays off, and off after Stop.
+        let mut p = saved.changed(login(false));
+        assert!(!p.start_at_login && p.keep_running && p.mining_on.is_some());
         p.mining_stopped();
         assert!(!p.start_at_login && !p.keep_running);
         // Off and on again by hand: it is the person's, and stays on after Stop.
-        let off = saved.from_screen(Preferences {
-            start_at_login: false,
-            ..saved.clone()
-        });
-        let mut p = off.from_screen(Preferences {
-            start_at_login: true,
-            ..off.clone()
-        });
+        let mut p = saved.changed(login(false)).changed(login(true));
         p.mining_stopped();
         assert!(p.start_at_login && !p.keep_running);
+        // The screen cannot say that mining is on.
+        assert!(serde_json::from_str::<Change>(r#"{"mining_on":"main"}"#).is_err());
     }
 
     #[test]
     fn without_keep_mining_nothing_resumes_and_nothing_else_is_turned_on() {
-        let mut p = Preferences {
-            keep_mining: false,
-            ..Preferences::default()
+        let keep = |on| Change {
+            keep_mining: Some(on),
+            ..Change::default()
         };
+        let mut p = Preferences::default().changed(keep(false));
         p.mining_started(Network::Main);
         assert!(!p.start_at_login && !p.keep_running);
         assert_eq!(p.resume_mining(), None);
         // Switched on and off while mining: what it needs follows.
-        let on = p.from_screen(Preferences {
-            keep_mining: true,
-            ..p.clone()
-        });
+        let on = p.changed(keep(true));
         assert!(on.start_at_login && on.keep_running);
         assert_eq!(on.resume_mining(), Some(Network::Main));
-        let off = on.from_screen(Preferences {
-            keep_mining: false,
-            ..on.clone()
-        });
+        let off = on.changed(keep(false));
         assert!(!off.start_at_login && !off.keep_running);
         assert_eq!(off.resume_mining(), None);
+        // The app ended without Stop, and weeks later the switch is turned on: nothing comes back.
+        let later = off.at_launch(false).changed(keep(true));
+        assert_eq!(later.resume_mining(), None);
+        assert!(!later.start_at_login && !later.keep_running);
+    }
+
+    #[test]
+    fn a_login_entry_that_is_gone_is_not_shown_as_on() {
+        let mut p = Preferences::default();
+        p.mining_started(Network::Main);
+        assert_eq!(p.at_launch(true), p);
+        let gone = p.at_launch(false);
+        assert!(!gone.start_at_login && gone.keep_running);
+        assert_eq!(
+            gone.resume_mining(),
+            Some(Network::Main),
+            "Stop was never pressed"
+        );
     }
 
     #[test]

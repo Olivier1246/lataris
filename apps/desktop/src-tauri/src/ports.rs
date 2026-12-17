@@ -4,6 +4,7 @@
 //! anyway).
 
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::time::{Duration, Instant};
 
 use crate::config::{Mode, Ports};
 
@@ -61,6 +62,19 @@ pub fn is_free(port: u16) -> bool {
     free_on(Ipv4Addr::LOCALHOST) && free_on(Ipv4Addr::UNSPECIFIED)
 }
 
+/// [`first_taken`], once it has stayed so for `patience`: a program that has just ended (the app's own
+/// node, before it is started again) can hold its port a moment longer.
+pub fn still_taken(needs: &[Need], patience: Duration) -> Option<String> {
+    let end = Instant::now() + patience;
+    loop {
+        let taken = first_taken(needs)?;
+        if Instant::now() >= end {
+            return Some(taken);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// The first needed port another program holds, as a message for the operator.
 pub fn first_taken(needs: &[Need]) -> Option<String> {
     needs.iter().find(|n| !is_free(n.port)).map(|n| {
@@ -114,13 +128,13 @@ mod tests {
         // A child that another test thread forked while `held` (or one of the checks' own
         // listeners) was open keeps a copy of it until it runs its program: allow for that,
         // briefly. No message means binding the port succeeded.
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let end = Instant::now() + Duration::from_secs(5);
         while let Some(msg) = first_taken(&needs) {
             assert!(
-                std::time::Instant::now() < end,
+                Instant::now() < end,
                 "still taken 5 s after its listener closed: {msg}"
             );
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -129,5 +143,21 @@ mod tests {
         let held = TcpListener::bind("0.0.0.0:0").unwrap();
         let port = held.local_addr().unwrap().port();
         assert!(!is_free(port));
+    }
+
+    #[test]
+    fn a_port_that_is_let_go_in_time_is_free() {
+        let held = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let need = [Need {
+            port: held.local_addr().unwrap().port(),
+            role: "the node’s RPC",
+        }];
+        assert!(still_taken(&need, Duration::from_millis(150)).is_some());
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        assert_eq!(still_taken(&need, Duration::from_secs(10)), None);
+        letting_go.join().unwrap();
     }
 }

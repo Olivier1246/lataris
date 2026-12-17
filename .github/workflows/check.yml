@@ -392,7 +392,7 @@ jobs:
           cargo test --locked
       - name: Lataris Miner APKs - arm64 and x86_64, debug-signed (apps/miner/scripts/build-apk.sh)
         run: scripts/heavy.sh apps/miner/scripts/build-apk.sh --debug-sign
-      - name: Lataris Miner APK checks (check-apk.sh) - signature, 16 KB alignment, its own permissions, no boot receiver, no smoke override
+      - name: Lataris Miner APK checks (check-apk.sh) - signature, 16 KB alignment, its own permissions, the private components in :miner, only BootReceiver hears the boot, no smoke override
         run: |
           for abi in arm64 x86_64; do
             echo "::group::lataris-miner-$abi.apk"

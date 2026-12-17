@@ -1,6 +1,9 @@
-//! What the phone tells the app, and what the app asks of it: the Kotlin plugin `MinerPlugin` on Android (the
-//! foreground service, the phone's facts, the browser). Elsewhere (a host build, the tests) there is no phone: the
-//! facts are the host's and nothing is started.
+//! What the phone tells the app, and what the app asks of it.
+//!
+//! [`Facts`] are what the phone is: the miner's process reads them itself (Kotlin, `PhoneFacts`) and gives them to its
+//! controller through [`crate::link`]. [`Device`] is the window's side, the Kotlin plugin `MinerPlugin` on Android: the
+//! private connection to the miner's process, the start and stop of the foreground service, the question about
+//! background use, and the browser. Elsewhere (a host build, the tests) there is no phone: nothing is started.
 
 use serde::Deserialize;
 
@@ -16,6 +19,9 @@ pub struct Facts {
     pub ram_mb: u64,
     /// Whether the app may show its notification (Android 13 and newer ask for it).
     pub notifications: bool,
+    /// Whether the person has let the app run in the background without Android's battery optimisation ("Allow
+    /// background use"). Mining works either way; with it, Android lets the miner come back by itself more often.
+    pub background_allowed: bool,
 }
 
 impl Default for Facts {
@@ -24,6 +30,7 @@ impl Default for Facts {
             big_cores: 0,
             ram_mb: 0,
             notifications: true,
+            background_allowed: false,
         }
     }
 }
@@ -37,6 +44,7 @@ impl Facts {
             big_cores: (cores / 2).max(1),
             ram_mb: 0,
             notifications: true,
+            background_allowed: true,
         }
     }
 
@@ -94,24 +102,25 @@ impl Device {
             .map_err(|e| e.to_string())
     }
 
-    /// What the phone is; an error if it could not say (the caller keeps what it knew and asks again later).
+    /// Send the request `op` with `body` to the miner's process over the private connection ([`crate::link`]); its
+    /// JSON answer, or an error when the miner's process could not be reached.
     #[cfg(target_os = "android")]
-    pub async fn facts(&self) -> Result<Facts, String> {
-        self.run::<Facts>("facts", serde_json::json!({})).await
+    pub async fn call(&self, op: &str, body: &str) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Reply {
+            body: String,
+        }
+        self.run::<Reply>("call", serde_json::json!({ "op": op, "body": body }))
+            .await
+            .map(|r| r.body)
     }
 
-    /// What a host build is.
-    #[cfg(not(target_os = "android"))]
-    #[allow(clippy::unused_self)]
-    pub fn facts(&self) -> std::future::Ready<Result<Facts, String>> {
-        std::future::ready(Ok(Facts::host()))
-    }
-
-    /// Ask for the notification permission (Android 13 and newer), then start the foreground service: it starts
-    /// the core and keeps the phone awake while it mines. Without the permission it still runs.
+    /// Ask for the notification permission (Android 13 and newer, once), then start the foreground service: it starts
+    /// the core and keeps the phone awake while it mines. Without the permission it still runs. `resume`: the app was
+    /// opened with mining left on (the service goes on where it was; a Start of the person begins afresh).
     #[cfg(target_os = "android")]
-    pub async fn start_service(&self) -> Result<(), String> {
-        self.run::<serde_json::Value>("startService", serde_json::json!({}))
+    pub async fn start_service(&self, resume: bool) -> Result<(), String> {
+        self.run::<serde_json::Value>("startService", serde_json::json!({ "resume": resume }))
             .await
             .map(|_| ())
     }
@@ -119,7 +128,23 @@ impl Device {
     /// No service in this build.
     #[cfg(not(target_os = "android"))]
     #[allow(clippy::unused_self)]
-    pub fn start_service(&self) -> std::future::Ready<Result<(), String>> {
+    pub fn start_service(&self, resume: bool) -> std::future::Ready<Result<(), String>> {
+        let _ = resume;
+        std::future::ready(Ok(()))
+    }
+
+    /// Open Android's own question whether the app may run in the background without battery optimisation.
+    #[cfg(target_os = "android")]
+    pub async fn ask_background(&self) -> Result<(), String> {
+        self.run::<serde_json::Value>("askBackgroundUse", serde_json::json!({}))
+            .await
+            .map(|_| ())
+    }
+
+    /// No such question in this build.
+    #[cfg(not(target_os = "android"))]
+    #[allow(clippy::unused_self)]
+    pub fn ask_background(&self) -> std::future::Ready<Result<(), String>> {
         std::future::ready(Ok(()))
     }
 
@@ -165,6 +190,7 @@ mod tests {
             big_cores,
             ram_mb,
             notifications: true,
+            background_allowed: false,
         };
         assert_eq!(f(4, 0).limits().max_threads, 4);
         assert_eq!(f(1, 0).limits().max_threads, 1);
@@ -178,6 +204,7 @@ mod tests {
                 big_cores: 4,
                 ram_mb,
                 notifications: true,
+                background_allowed: false,
             }
             .limits()
             .fast_allowed
@@ -196,5 +223,8 @@ mod tests {
         assert_eq!(f.big_cores, 4);
         assert_eq!(f.ram_mb, 7600);
         assert!(f.notifications);
+        assert!(!f.background_allowed, "not known: not allowed");
+        let g: Facts = serde_json::from_str(r#"{"backgroundAllowed":true}"#).unwrap_or_default();
+        assert!(g.background_allowed);
     }
 }

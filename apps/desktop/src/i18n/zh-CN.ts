@@ -269,7 +269,7 @@ export const zhCN: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "已确认",
   "model.mining_running": "挖矿中",
   "model.mining_paused": "使用电池供电时已暂停",
-  "model.mining_waiting": "即将重新开始",
+  "model.mining_waiting": "正在等待重新开始",
   "model.mining_off": "关闭",
   "model.mining_miner_missing": "矿工程序不随应用一起安装，因为杀毒软件可能会把任何 CPU 矿工程序标记为可疑。请从 Lataris 发布页面下载 ltr-miner.exe，然后在此选择它。只有当它恰好是此版本所期望的文件时，应用才会使用它。",
   "model.mining_miner_unavailable": "此版本的应用无法检查单独的矿工程序，因此其中无法挖矿。请从下载页面安装 Lataris 的当前版本。",

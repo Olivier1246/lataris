@@ -15,8 +15,18 @@
 //   -> Stop -> plugged in -> Start mining (an earlier pause must not stick) -> the foreground service runs (foreground,
 //   with a wake lock and its notification) -> the app mines until the node has accepted blocks that pay the address ->
 //   unplugged: it waits (mine only while charging) -> plugged in: it mines again -> hot: it waits -> cool: it mines
-//   again -> a quick Stop then Start goes on mining -> Stop mining ends the service -> the app killed while mining was on does not start by itself, and mines
-//   again when it is opened -> uninstall.
+//   again -> a quick Stop then Start goes on mining -> Stop mining ends the service -> mining in the background, which
+//   goes on until Stop (docs/ANDROID.md, "Lataris Miner"): Start, then the app swiped away from the recent apps (its
+//   task removed, as the recents screen does): the service, its notification and the node's accepted blocks go on
+//   without the window -> the miner's process killed by PID with no window: Android starts it again and it mines ->
+//   the app updated in place (install -r): it mines again without being opened -> the emulator rebooted: it mines again
+//   without being opened -> the app opened: the page shows the running miner, one miner process, one service -> the
+//   miner's process killed with the window open: it comes back and the page follows -> Stop, reboot: it stays off ->
+//   uninstall.
+//
+// This image restarts its whole framework when an activity's task is removed (see settle): if the swipe does that,
+// every app's process ends with it, and the test says so plainly instead of claiming the miner outlived the swipe; the
+// miner must then still come back by itself (Android sends BOOT_COMPLETED again after such a restart).
 //
 // --dry runs the node and the wallet only (no emulator): their RPC and the payout check of the regtest blocks, a
 // development aid. It stops everything it started, by PID, when it ends or fails. Exit 0 only if every check passed.
@@ -279,6 +289,51 @@ function killApp() {
   }, { timeout: 30_000, every: 1000 });
 }
 
+/** The miner's own process (`org.lataris.miner:miner`, where the service runs), its PID(s) or "". */
+const minerPid = () => (tryShell(`pidof ${PKG}:miner`) ?? "").trim();
+/** The window's process, its PID or "". */
+const windowPid = () => (tryShell(`pidof ${PKG}`) ?? "").trim();
+/** The app's lines in the log (Kotlin's and Rust's tag). */
+const minerLog = () => tryShell("logcat -d -s lataris-miner:*", 60_000) ?? "";
+
+/** Kill the miner's process by its PID, as Android's low-memory killer does; its PID. */
+async function killMiner() {
+  adb("root");
+  execFileSync(adbBin, ["wait-for-device"], { timeout: 120_000 });
+  const pid = await until("the miner's process", () => minerPid(), { timeout: 60_000, every: 1000 });
+  shell(`kill -9 ${pid}`);
+  await until("the miner's process to end", () => minerPid() !== pid, { timeout: 30_000, every: 500 });
+  return pid;
+}
+
+/** The app's task in the recent apps, its id or null. */
+function taskId() {
+  const stacks = tryShell("am stack list") ?? "";
+  const m = stacks.match(new RegExp(`taskId=(\\d+): ${PKG.replace(/\./g, "\\.")}/`));
+  if (m) return m[1];
+  const recents = tryShell("dumpsys activity recents") ?? "";
+  return recents.match(new RegExp(`#(\\d+) [^\\n]*A=\\d+:${PKG.replace(/\./g, "\\.")}\\b`))?.[1] ?? null;
+}
+
+/** Reboot the emulator and wait until its framework has booted and settled (the setup of startEmulator persists in /data). */
+async function reboot() {
+  log("rebooting the emulator");
+  if (ws) ws.onclose = null;
+  try {
+    ws?.close();
+  } catch {}
+  try {
+    adb("reboot");
+  } catch {}
+  await sleep(10_000);
+  execFileSync(adbBin, ["wait-for-device"], { timeout: 420_000 });
+  await until("the emulator to boot again", booted, { timeout: 420_000, every: 3000 });
+  const fw = await settle();
+  // Back on the charger at 25 C: a reboot forgets the test's battery values.
+  tryShell("dumpsys battery set ac 1; dumpsys battery set temp 250");
+  log("rebooted, framework", fw);
+}
+
 async function startEmulator() {
   // One place for the AVD, whatever XDG_CONFIG_HOME says (avdmanager and the emulator must agree).
   const avdHome = process.env.ANDROID_AVD_HOME ?? path.join(os.homedir(), ".android/avd");
@@ -520,6 +575,36 @@ const wakeLocked = () => {
   const n = Number(lines[i].match(/size=(\d+)/)[1]);
   return lines.slice(i + 1, i + 1 + n).some((l) => l.includes("LatarisMiner:mining"));
 };
+/** The miner's ongoing notification (its record in `dumpsys notification`, with the Stop action), or "". */
+function miningNotice() {
+  const notice = tryShell("dumpsys notification --noredact") ?? "";
+  return notice.split(/\n(?=\s*NotificationRecord)/).find((r) => r.includes(PKG) && /Stop/.test(r)) ?? "";
+}
+/** How many MiningService records Android has (one miner: at most one). */
+const serviceCount = () => (serviceRecord().match(/ServiceRecord\{[^}]*org\.lataris\.miner\/\.MiningService/g) ?? []).length;
+/** Wait until the node has accepted a block paying `address` that it did not have before; the scan. */
+async function morePaying(address, what, timeout = 360_000) {
+  const before = (await blocksPaying(address)).paying.length;
+  return until(what, async () => {
+    const r = await blocksPaying(address);
+    return r.paying.length > before ? r : null;
+  }, { timeout, every: 3000 });
+}
+/**
+ * A run of the miner that ends within two minutes of its start counts as a quick end (ResumeRules.QUICK_MS), and
+ * quick ends in a row make the service wait longer each time: the test lets each run mine that long before it ends it,
+ * so what it checks is the plain coming back.
+ */
+const RUN_MS = 130_000;
+let runSince = 0;
+async function letItRun() {
+  const left = RUN_MS - (Date.now() - runSince);
+  if (left > 0) {
+    log(`letting this run mine ${Math.ceil(left / 1000)} s more before it is ended (no quick end)`);
+    await sleep(left);
+  }
+}
+
 /** Tap "Allow" on the system's notification permission dialog (Android 13 and newer), found in the screen's UI dump. */
 const allowNotifications = () =>
   until("the notification permission dialog", () => {
@@ -623,8 +708,7 @@ async function main() {
   const record = serviceRecord();
   check("the foreground service runs in the foreground, with its type", serviceRuns() && /isForeground=true/.test(record), record.slice(0, 300));
   check("the partial wake lock is held while mining", wakeLocked());
-  const notice = tryShell("dumpsys notification --noredact") ?? "";
-  const mine = notice.split(/\n(?=\s*NotificationRecord)/).find((r) => r.includes(PKG)) ?? "";
+  const mine = miningNotice();
   check("its notification has a Stop action", /Stop/.test(mine) && /Mining|Reading|Starting/.test(mine), mine.slice(0, 400).replace(/\s+/g, " "));
   const start = await node.call("getblockcount");
   const accepted = await until("the node to accept blocks that pay the address", async () => {
@@ -672,20 +756,114 @@ async function main() {
   check("Stop mining ends the miner and the service, and keeps it off", stopped.phase === "stopped" && stopped.settings.mining_on === false);
   check("no wake lock is left", !wakeLocked());
 
-  // No start by itself: the app killed while mining was on stays down, and mines again when it is opened.
+  // ------------------------------------------------------------------ in the background, until Stop
   await click(/Start mining/i);
   await untilStatus("the app to mine", (s) => s.phase === "mining", 240_000);
-  await killApp();
-  await sleep(3000);
-  check("the app killed while mining does not start by itself", !serviceRuns() && shell(`pidof ${PKG} || true`).trim() === "");
+  runSince = Date.now();
+  tryShell("logcat -c");
+
+  // Swiped away: the app's task removed, as the recent apps screen does.
+  const task = taskId();
+  check("the app has a task in the recent apps", task !== null, String(task));
+  const beforeSwipe = { fw: framework(), miner: minerPid(), window: windowPid() };
+  shell(`am stack remove ${task}`);
+  await until("the app's task to be gone", () => taskId() === null, { timeout: 30_000, every: 1000 });
+  if (ws) ws.onclose = null;
+  const fwAfterSwipe = await settle();
+  const restartedBySwipe = fwAfterSwipe !== beforeSwipe.fw;
+  // The window's process ends with its task (Android kills a removed task's processes that run no foreground service);
+  // should it linger here, it is ended by PID, as Android would, so what follows runs with no window at all.
+  if (!restartedBySwipe && windowPid() !== "") {
+    log("the window's process outlived its task; ending it by PID");
+    await killApp();
+  }
+  log("swiped away:", JSON.stringify({ before: beforeSwipe, framework: fwAfterSwipe, window: windowPid(), miner: minerPid() }));
+  if (restartedBySwipe) {
+    notChecked("the miner's process outlives the swipe itself", "this image restarted its whole framework when the task was removed, which ends every app's process (see settle)");
+    await until("the miner to come back by itself after the framework restart", () => serviceRuns() && minerPid() !== "", { timeout: 300_000, every: 2000 });
+    check("after that restart the miner came back by itself (BOOT_COMPLETED, mining was on)", /BOOT_COMPLETED: mining was on/.test(minerLog()), minerLog().slice(-400));
+    runSince = Date.now();
+  } else {
+    check("swiped away, the miner's process lives on (same PID) and the window's process is gone",
+      minerPid() === beforeSwipe.miner && beforeSwipe.miner !== "" && windowPid() === "",
+      JSON.stringify({ before: beforeSwipe, miner: minerPid(), window: windowPid() }));
+  }
+  check("swiped away, the foreground service runs, with its notification and Stop", serviceRuns() && /isForeground=true/.test(serviceRecord()) && miningNotice() !== "",
+    miningNotice().slice(0, 300).replace(/\s+/g, " "));
+  const afterSwipe = await morePaying(address, "the node to accept a block mined after the swipe");
+  check("swiped away, the node goes on accepting the app's blocks", true, `paying at ${afterSwipe.paying.slice(-3).join(",")}, tip ${afterSwipe.tip}`);
+
+  // Android ends the miner's process (no window): it starts the service again, which mines again.
+  await letItRun();
+  tryShell("logcat -c");
+  const killed = await killMiner();
+  await until("the miner's process to come back by itself", () => minerPid() !== "" && minerPid() !== killed && serviceRuns(), { timeout: 300_000, every: 2000 });
+  runSince = Date.now();
+  const restartLog = minerLog();
+  check("killed with no window, Android starts the miner again and it may be a foreground service",
+    /service start \([^)]*\): mining is on/.test(restartLog) && !/refused the foreground service/.test(restartLog) && /isForeground=true/.test(serviceRecord()),
+    restartLog.slice(-500));
+  await morePaying(address, "the node to accept a block mined after the kill");
+  check("killed with no window, it mines again (the node accepts its blocks)", windowPid() === "", `window ${windowPid() || "not running"}`);
+
+  // Updated in place (the same APK again, as an update does): it mines again without being opened.
+  await letItRun();
+  tryShell("logcat -c");
+  adb("install", "-r", APK);
+  await until("the miner to come back after the update", () => serviceRuns() && /MY_PACKAGE_REPLACED: mining was on/.test(minerLog()), { timeout: 300_000, every: 2000 });
+  runSince = Date.now();
+  await morePaying(address, "the node to accept a block mined after the update");
+  check("updated, it mines again without being opened (MY_PACKAGE_REPLACED)", windowPid() === "", `window ${windowPid() || "not running"}`);
+
+  // Rebooted: once the phone is unlocked (this image has no lock screen), it mines again without being opened.
+  await letItRun();
+  await reboot();
+  await until("the miner to start after the reboot", () => serviceRuns() && minerPid() !== "", { timeout: 300_000, every: 2000 });
+  runSince = Date.now();
+  check("rebooted, the boot receiver starts the miner because mining was on", /BOOT_COMPLETED: mining was on/.test(minerLog()), minerLog().slice(-400));
+  await morePaying(address, "the node to accept a block mined after the reboot");
+  check("rebooted, it mines without the app being opened", windowPid() === "" && miningNotice() !== "", `window ${windowPid() || "not running"}`);
+  check("no quick end was counted along the way (no pause, nothing given up)", !/ended quickly/.test(minerLog()), minerLog().slice(-300));
+
+  // Opened again: the page shows the running miner, not "off", and only one miner runs.
   await startApp();
   await sleep(4000);
   await attach();
-  const resumed = await untilStatus("the app to mine again after it is opened", (s) => s.phase === "mining", 240_000);
-  check("opened again, it mines again (mining was left on)", resumed.phase === "mining");
-  screenshot("07-after-restart");
+  const reopened = await untilStatus("the page's first state", () => true, 60_000);
+  check("opened again, the page shows mining on, not off", reopened.wanted === true && reopened.phase !== "stopped", JSON.stringify({ phase: reopened.phase, wanted: reopened.wanted }));
+  await untilStatus("the page to show the miner mining", (s) => s.phase === "mining", 240_000);
+  await sleep(5000);
+  check("one miner: one miner process and one service", minerPid() !== "" && !minerPid().includes(" ") && serviceCount() === 1,
+    `miner pids "${minerPid()}", service records ${serviceCount()}`);
+  screenshot("07-reopened-mining");
+
+  // The miner's process killed with the window open: it comes back and the page follows.
+  await letItRun();
+  const killedOpen = await killMiner();
+  await until("the miner's process to come back", () => minerPid() !== "" && minerPid() !== killedOpen && serviceRuns(), { timeout: 300_000, every: 2000 });
+  runSince = Date.now();
+  const back = await untilStatus("the page to show the miner mining again", (s) => s.phase === "mining", 300_000);
+  check("killed with the window open, the miner comes back and the page shows it mining", back.phase === "mining" && back.wanted === true);
+
+  // Stop, then a reboot: it stays off.
   await click(/Stop mining/i);
-  await untilStatus("the app to stop", (s) => s.phase === "stopped", 60_000);
+  const off = await untilStatus("the app to stop", (s) => s.phase === "stopped", 60_000);
+  await until("the service to end", () => !serviceRuns(), { timeout: 30_000, every: 1000 });
+  check("Stop turns mining off and keeps it off", off.settings.mining_on === false && off.wanted === false);
+  await reboot();
+  await until("the boot receiver to have read the settings", () => /BOOT_COMPLETED: mining is off/.test(minerLog()), { timeout: 240_000, every: 3000 });
+  const offAt = (await blocksPaying(address)).paying.length;
+  await sleep(60_000);
+  check("stopped, then rebooted: no service, no notification, no new block", !serviceRuns() && miningNotice() === "" && (await blocksPaying(address)).paying.length === offAt,
+    `service ${serviceRuns()}, paying blocks ${offAt}`);
+  await startApp();
+  await sleep(4000);
+  await attach();
+  const stillOff = await untilStatus("the page's state after the reboot", () => true, 60_000);
+  await sleep(5000);
+  check("opened after the reboot, the page shows it off and nothing started", stillOff.phase === "stopped" && stillOff.wanted === false && !serviceRuns(),
+    JSON.stringify({ phase: stillOff.phase, wanted: stillOff.wanted }));
+  screenshot("08-stopped-after-reboot");
 
   // Uninstall.
   await killApp().catch(() => {});

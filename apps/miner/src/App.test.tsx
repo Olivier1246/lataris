@@ -28,6 +28,7 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     network: "main",
     explorer: "https://explorer.lataris.com",
     notifications: true,
+    background_allowed: false,
     ...over,
   };
 }
@@ -47,7 +48,7 @@ const settings = (s: Snapshot, problem: string | null = null) =>
   plain(
     renderToStaticMarkup(
     <LocaleProvider initial="en">
-      <SettingsView snapshot={s} problem={problem} saved={false} onSave={noop} />
+      <SettingsView snapshot={s} problem={problem} saved={false} onSave={noop} onBackground={noop} />
     </LocaleProvider>,
     ),
   );
@@ -63,6 +64,14 @@ describe("the main view", () => {
     expect(html).toContain("finds a block only rarely");
     expect(html).toContain(`href="https://explorer.lataris.com/block/${HASH}"`);
     expect(html).toContain("Block 990");
+  });
+
+  it("names the peers row as the network nodes this phone is connected to, the number once, and the hash rate as this phone's", () => {
+    const html = main(snapshot({ peers: 1 }));
+    expect(html).toContain("Network nodes connected");
+    expect(html).toContain("It is not the number of your devices.");
+    expect(html).toContain("This phone&#x27;s hash rate");
+    expect(html).not.toMatch(/1 peer/);
   });
 
   it("never says a reward can be spent after 0 blocks: with no value the line is not shown", () => {
@@ -133,6 +142,27 @@ describe("the settings view", () => {
     expect(html).not.toContain('<option value="5"');
     expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*disabled/);
     expect(html).toContain("less than 8 GB");
+  });
+
+  it("says whether background use is allowed, offers Android's question only when it is not, and names the phone makers' own switch", () => {
+    const off = settings(snapshot());
+    expect(off).toContain("Background use");
+    expect(off).toContain("Not allowed");
+    expect(off).toContain("Allow background use");
+    expect(off).toContain("Mining also works without it");
+    expect(off).toContain("Xiaomi, Huawei, Samsung");
+    const on = settings(snapshot({ background_allowed: true }));
+    expect(on).toContain("Allowed: Android does not limit");
+    expect(on).not.toContain("Allow background use");
+  });
+
+  it("says that mining goes on until Stop, after the recent apps list, a restart and an update, and that Stop is kept", () => {
+    const html = settings(snapshot());
+    expect(html).toContain("keeps mining until you press Stop");
+    expect(html).toContain("recent apps list");
+    expect(html).toContain("after the phone restarts");
+    expect(html).toContain("Stop keeps it off, also after a restart");
+    expect(html).not.toContain("does not start by itself");
   });
 
   it("enables fast mode when the phone has the memory", () => {

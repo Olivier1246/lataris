@@ -271,7 +271,7 @@ export const sq: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "Konfirmuar",
   "model.mining_running": "Minim",
   "model.mining_paused": "Pezulluar në bateri",
-  "model.mining_waiting": "Rifillon së shpejti",
+  "model.mining_waiting": "Në pritje për të rifilluar",
   "model.mining_off": "Joaktiv",
   "model.mining_miner_missing": "Minatori nuk instalohet me aplikacionin, sepse programet antivirus mund të shënojnë çdo minator për procesor. Shkarkoni ltr-miner.exe nga botimi i Lataris dhe zgjidheni këtu. Aplikacioni e përdor vetëm nëse është saktësisht skedari që pret ky version.",
   "model.mining_miner_unavailable": "Ky version i aplikacionit nuk mund të kontrollojë një minator të veçantë, ndaj minimi nuk është i disponueshëm në të. Instaloni versionin aktual të Lataris nga faqja e shkarkimit.",

@@ -419,6 +419,7 @@ enum Cmd {
     SetMining {
         on: bool,
         percent: u8,
+        reply: Sender<Option<config::Network>>,
     },
     LinkProblem(Option<deeplink::Problem>),
     AcceptMiner {
@@ -607,9 +608,17 @@ impl Supervisor {
         });
     }
 
-    /// Start or stop "Mine testnet coins", with `percent` of the cores.
-    pub fn set_mining(&self, on: bool, percent: u8) {
-        self.send(Cmd::SetMining { on, percent });
+    /// Start or stop mining, with `percent` of the cores. Blocks until done; the answer is the network
+    /// mining is now wanted on, which is what is to be remembered (none: it was stopped, or refused).
+    pub fn set_mining(&self, on: bool, percent: u8) -> Result<Option<config::Network>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Cmd::SetMining {
+            on,
+            percent,
+            reply: tx,
+        });
+        rx.recv_timeout(Duration::from_secs(60))
+            .map_err(|_| "The app did not answer in time".to_owned())
     }
 
     /// Take the `ltr-miner.exe` the person chose, if it is the one this build expects, and copy it
@@ -784,6 +793,8 @@ struct Worker {
 
 /// How long an RPC call from the supervisor may take.
 const RPC_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a port may stay taken before it is another program's.
+const PORT_PATIENCE: Duration = Duration::from_secs(3);
 /// After how long a wait for a child says more (on the screen, and why in the log).
 const SLOW: Duration = Duration::from_secs(20);
 /// How many log lines a problem shows.
@@ -813,7 +824,10 @@ impl Worker {
                 },
                 Ok(Cmd::OpenWallet { sign_in }) => self.open_wallet(sign_in, false, None),
                 Ok(Cmd::OpenLink { path, confirmed }) => self.open_link(path, confirmed),
-                Ok(Cmd::SetMining { on, percent }) => self.set_mining(on, percent),
+                Ok(Cmd::SetMining { on, percent, reply }) => {
+                    self.ask_mining(on, percent);
+                    let _ = reply.send(self.mine_wish);
+                }
                 Ok(Cmd::LinkProblem(p)) => self.update(|s| s.link_problem = p),
                 Ok(Cmd::AcceptMiner { file, reply }) => {
                     let _ = reply.send(self.accept_miner(file));
@@ -1197,7 +1211,8 @@ impl Worker {
         self.refresh_miner_file();
         self.publish_mining(None);
         let ports = (self.env.ports)(settings.network);
-        if let Some(e) = ports::first_taken(&ports::needed_for(settings.mode, ports)) {
+        let needs = ports::needed_for(settings.mode, ports);
+        if let Some(e) = ports::still_taken(&needs, PORT_PATIENCE) {
             return self.fail(ProblemKind::PortInUse, e, None);
         }
         if let Err(e) = config::claim_datadir(&settings.datadir) {
@@ -1333,6 +1348,10 @@ impl Worker {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one look at everything, read top to bottom"
+    )]
     fn tick(&mut self) {
         if self.stage == Stage::Cold {
             self.refresh_cold();
@@ -1366,7 +1385,9 @@ impl Worker {
             }
             let program = self.programs.as_ref().and_then(|p| p.node.as_deref());
             let kind = ProblemKind::of_exit(cfg!(windows), program);
-            if self.start_again(kind, &format!("latarisd exited ({status})"), window) {
+            if !status.success()
+                && self.start_again(kind, &format!("latarisd exited ({status})"), window)
+            {
                 return;
             }
             return self.fail(
@@ -1386,7 +1407,9 @@ impl Worker {
             };
             let program = self.programs.as_ref().map(|p| p.wallet.as_path());
             let kind = ProblemKind::of_exit(cfg!(windows), program);
-            if self.start_again(kind, &format!("ltr-walletd exited ({status})"), window) {
+            if !status.success()
+                && self.start_again(kind, &format!("ltr-walletd exited ({status})"), window)
+            {
                 return;
             }
             return self.fail(
@@ -1437,8 +1460,8 @@ impl Worker {
     }
 
     /// A program stopped by itself while everything ran: start the programs again, so nobody has to
-    /// press Restart on a computer that mines alone. `false` when that is not the answer: it never got
-    /// to run, antivirus software took it, or it happened [`Env::max_restarts`] times already.
+    /// press Restart on a computer that mines alone. Not one that ended in good order: it was asked to
+    /// (`lataris-cli stop`, the system shutting down). `false` when it is not the answer: it never got to run, antivirus software took it, or it happened [`Env::max_restarts`] times already.
     /// The wallet window opens again only if it was open (`window`).
     fn start_again(&mut self, kind: ProblemKind, what: &str, window: bool) -> bool {
         self.restarts.retain(|t| t.elapsed() < RESTARTS_WITHIN);
@@ -1471,8 +1494,9 @@ impl Worker {
             .as_ref()
             .is_some_and(|w| w.loaded);
         if self.mine_resume && loaded {
-            self.log("mining goes on: it was on before the restart");
-            self.set_mining(true, self.mine_percent);
+            self.mine_resume = false;
+            self.log("mining goes on: it was not stopped");
+            self.begin_mining();
         }
     }
 
@@ -1818,18 +1842,38 @@ impl Worker {
         miner::threads((self.env.cores)(), self.mine_percent)
     }
 
-    fn set_mining(&mut self, on: bool, percent: u8) {
+    /// The person pressed Start or Stop.
+    fn ask_mining(&mut self, on: bool, percent: u8) {
         self.mine_percent = percent.clamp(1, 100);
         self.mine_resume = false;
         self.mine_failures = 0;
         self.mine_retry_at = None;
+        self.mine_wish = None;
         if !on {
-            self.mine_wish = None;
             self.mine_wanted = false;
             self.stop_miner();
             self.publish_mining(None);
             return;
         }
+        let possible = self.settings.as_ref().is_some_and(|s| {
+            s.mode == Mode::Local && miner::offered() && miner::network_allowed(s.network)
+        });
+        if possible && matches!(self.stage, Stage::WaitNode | Stage::WaitWallet) {
+            // The programs are just starting (again): mining starts with the wallet.
+            self.mine_wish = self.settings.as_ref().map(|s| s.network);
+            self.mine_resume = true;
+            self.publish_mining(None);
+            return;
+        }
+        self.begin_mining();
+        // What was refused is not a wish to come back to later.
+        if self.mine_wanted {
+            self.mine_wish = self.settings.as_ref().map(|s| s.network);
+        }
+    }
+
+    /// Start mining, or say why not.
+    fn begin_mining(&mut self) {
         let refusal = match (&self.settings, &self.programs) {
             _ if self.stage != Stage::Running => Some("mining starts once the wallet service runs"),
             (Some(s), _) if s.mode != Mode::Local => Some("mining needs the app's own node"),
@@ -1858,7 +1902,6 @@ impl Worker {
             }
         }
         self.mine_wanted = true;
-        self.mine_wish = self.settings.as_ref().map(|s| s.network);
         let network = self
             .settings
             .as_ref()
@@ -2047,10 +2090,11 @@ impl Worker {
                 .is_some_and(|p| p.miner.is_some() || self.env.miner_guard.is_some());
         let state = if self.miner.as_mut().is_some_and(|p| p.exited().is_none()) {
             miner::State::Running
-        } else if self.mine_resume || (self.mine_wanted && self.mine_retry_at.is_some()) {
-            miner::State::Waiting
-        } else if self.mine_wanted {
+        } else if self.mine_wanted && self.on_battery == Some(true) {
             miner::State::PausedOnBattery
+        } else if self.mine_wanted || self.mine_wish.is_some() {
+            // Wanted and not running, whatever the reason: the card must offer Stop.
+            miner::State::Waiting
         } else {
             miner::State::Off
         };
@@ -2197,6 +2241,8 @@ impl Worker {
                 self.miner_refused = None;
                 self.refresh_miner_file();
                 self.update(|s| s.mining.note = None);
+                // Mining that waited for this file, or that was stopped to replace it, goes on.
+                self.mine_resume = self.mine_wish.is_some();
                 self.publish_mining(None);
                 Ok(self.miner_file)
             }
@@ -2797,6 +2843,12 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         let s = wait_until(&sup, "running", |s| s.phase == Phase::Running);
         let wallet_pid = s.wallet.pid.unwrap();
         let old_node = s.node.pid.unwrap();
+        // The first window opens just after the phase says Running: the service must not go before it.
+        let end = Instant::now() + Duration::from_secs(20);
+        while !ui.wallet_open() {
+            assert!(Instant::now() < end, "the first wallet window");
+            thread::sleep(Duration::from_millis(20));
+        }
         // Kill the wallet service behind the app's back.
         #[allow(unsafe_code)]
         // SAFETY: a PID this test's supervisor started and still holds.
@@ -3548,9 +3600,15 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         assert_eq!(s.mining.state, miner::State::Off);
         assert_eq!(s.mining.threads, 2, "a quarter of 8 cores");
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "mining", |s| s.mining.state == miner::State::Running);
         assert_eq!(s.mining.threads, 2);
+        // Its first line comes a moment after it runs.
+        let end = Instant::now() + Duration::from_secs(10);
+        while !log_text(&sup).join("\n").contains("miner up") {
+            assert!(Instant::now() < end, "{:?}", log_text(&sup));
+            thread::sleep(Duration::from_millis(20));
+        }
         let args = read(
             &f.settings
                 .bin_dir
@@ -3570,8 +3628,6 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             "{args}"
         );
         assert!(!args.contains("gpu"), "{args}");
-        let logged = log_text(&sup).join("\n");
-        assert!(logged.contains("miner up"), "{logged}");
         // On battery the miner stops and mining waits; with the charger it goes on.
         BATTERY.store(true, Ordering::SeqCst);
         wait_until(&sup, "paused", |s| {
@@ -3581,7 +3637,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         wait_until(&sup, "mining again", |s| {
             s.mining.state == miner::State::Running
         });
-        sup.set_mining(false, 25);
+        let _ = sup.set_mining(false, 25);
         wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
         assert!(sup.quit(Duration::from_secs(30)));
     }
@@ -3637,7 +3693,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         wait_until(&sup, "mining after the restart", |s| {
             s.mining.state == miner::State::Running
         });
-        sup.set_mining(false, 50);
+        let _ = sup.set_mining(false, 50);
         wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
         sup.restart();
         wait_until(&sup, "the second restart", |s| s.phase != Phase::Running);
@@ -3671,7 +3727,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         wait_until(&sup, "running", |s| {
             s.phase == Phase::Running && s.mining.offered
         });
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         wait_until(&sup, "the pause", |s| {
             s.mining.state == miner::State::Waiting
         });
@@ -3681,14 +3737,57 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         // Stop during a pause ends it for good.
         write_program(&bin, "#!/bin/sh\necho x >> \"$0.runs\"\nexit 1\n");
-        sup.set_mining(false, 25);
+        let _ = sup.set_mining(false, 25);
         wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         wait_until(&sup, "the pause again", |s| {
             s.mining.state == miner::State::Waiting
         });
-        sup.set_mining(false, 25);
+        let _ = sup.set_mining(false, 25);
         stays_off(&sup);
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    static CALM_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+    static EARLY_PORTS: std::sync::LazyLock<Ports> = std::sync::LazyLock::new(free_ports);
+
+    #[test]
+    fn a_node_that_was_asked_to_stop_is_not_started_again() {
+        need_python();
+        let mut f = miner_fixture("calm", |_| *CALM_PORTS, Network::Devnet);
+        f.env.power = || Some(false);
+        let sup = launch(&f);
+        let s = wait_until(&sup, "running", |s| s.phase == Phase::Running);
+        let client = Client::new(
+            CALM_PORTS.rpc,
+            &f.settings.node_cookie(),
+            Duration::from_secs(5),
+        );
+        client.call("stop", &json!([])).unwrap();
+        let s2 = wait_until(&sup, "the problem", |s| s.phase == Phase::Failed);
+        assert_eq!(s2.problem.unwrap().kind, ProblemKind::Exited);
+        assert!(!pid_alive(s.node.pid.unwrap()));
+        assert!(sup.quit(Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn start_pressed_while_the_programs_start_waits_for_them_and_what_is_refused_is_not_remembered()
+    {
+        need_python();
+        let mut f = miner_fixture("early", |_| *EARLY_PORTS, Network::Devnet);
+        f.env.power = || Some(false);
+        let sup = launch(&f);
+        wait_until(&sup, "the start", |s| {
+            s.phase == Phase::Starting && s.node.pid.is_some()
+        });
+        assert_eq!(sup.set_mining(true, 25), Ok(Some(Network::Devnet)));
+        wait_until(&sup, "mining", |s| s.mining.state == miner::State::Running);
+        assert_eq!(sup.set_mining(false, 25), Ok(None));
+        std::fs::remove_file(f.settings.bin_dir.clone().unwrap().join(config::MINER_BIN)).unwrap();
+        sup.restart();
+        wait_until(&sup, "the restart", |s| s.phase != Phase::Running);
+        wait_until(&sup, "running", |s| s.phase == Phase::Running);
+        assert_eq!(sup.set_mining(true, 25), Ok(None), "this app has no miner");
         assert!(sup.quit(Duration::from_secs(30)));
     }
 
@@ -3726,7 +3825,12 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         }
         let s = wait_until(&sup, "the problem", |s| s.phase == Phase::Failed);
         assert_eq!(s.problem.unwrap().kind, ProblemKind::Exited);
-        assert_eq!(s.mining.state, miner::State::Off);
+        // Not "Mining", and not "Off" either: it would go on with Restart, so Stop is offered.
+        assert_eq!(s.mining.state, miner::State::Waiting);
+        assert_eq!(sup.set_mining(false, 25), Ok(None));
+        assert_eq!(sup.status().mining.state, miner::State::Off);
+        sup.restart();
+        stays_off(&sup);
         assert!(sup.quit(Duration::from_secs(30)));
     }
 
@@ -3783,7 +3887,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         assert_eq!((s.mining.block_seconds, s.mining.maturity), (60, 1_000));
         assert_eq!(s.mining.hashrate, None);
         assert!(s.mining.found.is_empty());
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "the miner's report", |s| {
             s.mining.hashrate.is_some() && !s.mining.found.is_empty()
         });
@@ -3798,7 +3902,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             (3_001, hash.as_str())
         );
         // Stopped: no hash rate any more, the block stays for the session.
-        sup.set_mining(false, 25);
+        let _ = sup.set_mining(false, 25);
         let s = wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
         assert_eq!(s.mining.hashrate, None);
         assert_eq!(s.mining.found.len(), 1);
@@ -3877,7 +3981,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         assert_eq!(s.mining.miner_file, MinerFile::Missing);
         // Mining asked for anyway does not start, and says why.
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "still off", |s| s.mining.state == miner::State::Off);
         assert_eq!(s.mining.miner_file, MinerFile::Missing);
         assert!(!target.exists());
@@ -3907,7 +4011,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             // Windows needs no execute bit; the test's own system does.
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "mining", |s| s.mining.state == miner::State::Running);
         assert_eq!(s.mining.miner_file, MinerFile::Ready);
         assert_eq!(s.mining.refused, None, "starting clears the last refusal");
@@ -3918,18 +4022,32 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         assert_eq!(s.mining.state, miner::State::Running);
         assert_eq!(s.mining.miner_file, MinerFile::Ready);
         assert_eq!(s.mining.refused, Some(MinerFile::WrongFile));
-        sup.set_mining(false, 25);
+        let _ = sup.set_mining(false, 25);
+        wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
+        // While it mines, the file chosen again is copied and mining goes on.
+        let _ = sup.set_mining(true, 25);
+        wait_until(&sup, "mining", |s| s.mining.state == miner::State::Running);
+        assert_eq!(sup.accept_miner(right.clone()), Ok(MinerFile::Ready));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        wait_until(&sup, "mining with the new copy", |s| {
+            s.mining.state == miner::State::Running
+        });
+        let _ = sup.set_mining(false, 25);
         wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
         // The copy is changed by something else: it is not run.
         std::fs::write(&target, "#!/bin/sh\necho changed\n").unwrap();
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "refused", |s| {
             s.mining.miner_file == MinerFile::Changed
         });
         assert_eq!(s.mining.state, miner::State::Off);
         // The copy is gone (antivirus software): the card says it was blocked, not just missing.
         std::fs::remove_file(&target).unwrap();
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "blocked", |s| {
             s.mining.miner_file == MinerFile::Blocked
         });
@@ -3961,7 +4079,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
         });
         assert_eq!(s.mining.miner_file, MinerFile::NotAvailable);
         assert_eq!(sup.accept_miner(file), Ok(MinerFile::NotAvailable));
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "off", |s| s.mining.state == miner::State::Off);
         assert_eq!(s.mining.miner_file, MinerFile::NotAvailable);
         assert!(sup.quit(Duration::from_secs(30)));
@@ -3998,7 +4116,7 @@ http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
             &f.settings,
         );
         wait_until(&sup, "running", |s| s.phase == Phase::Running);
-        sup.set_mining(true, 25);
+        let _ = sup.set_mining(true, 25);
         let s = wait_until(&sup, "a reason", |s| s.mining.note.is_some());
         assert!(!s.mining.offered);
         assert_eq!(s.mining.state, miner::State::Off);

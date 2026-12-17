@@ -27,6 +27,7 @@ export function devBackend(): Backend {
     network: "main",
     explorer: "https://explorer.lataris.com",
     notifications: true,
+    background_allowed: false,
   };
   const problem = (p: Problem): Answer => ({ snapshot: snap, problem: p });
   const params = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
@@ -58,5 +59,8 @@ export function devBackend(): Backend {
       return { snapshot: snap, problem: null };
     },
     openBlock: async () => {},
+    askBackground: async () => {
+      snap = { ...snap, background_allowed: true };
+    },
   };
 }

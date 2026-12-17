@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-miner-background"
+description = "Enables the miner_background command without any pre-configured scope."
+commands.allow = ["miner_background"]
+
+[[permission]]
+identifier = "deny-miner-background"
+description = "Denies the miner_background command without any pre-configured scope."
+commands.deny = ["miner_background"]

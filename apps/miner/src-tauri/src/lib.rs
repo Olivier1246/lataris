@@ -1,24 +1,26 @@
 //! Lataris Miner, the Android app that mines Lataris on a phone.
 //!
 //! The app has no wallet and no keys. It mines solo to a payout address the user pastes, with the light miner
-//! (`ltr-light-miner`), in a foreground service ([`native`] is what the service calls; its rules for charging, heat and
-//! the battery saver are Kotlin's, `MiningRules.kt`). The page shows the miner's [`controller::Snapshot`] and
-//! saves the settings; it opens no port and the app asks for no wallet permission. docs/ANDROID.md, "Lataris Miner".
+//! (`ltr-light-miner`), in a foreground service that runs in a process of its own, `:miner` ([`native`] is what that
+//! process calls; its rules for charging, heat and the battery saver are Kotlin's, `MiningRules.kt`). The window's
+//! process holds only the page: it asks the miner's process for the [`controller::Snapshot`] and sends start, stop
+//! and the settings over a private connection ([`link`]), so closing the window touches nothing of the miner. It
+//! opens no port and the app asks for no wallet permission. docs/ANDROID.md, "Lataris Miner".
 
 pub mod adapter;
 pub mod controller;
 pub mod device;
+pub mod link;
 pub mod native;
 pub mod settings;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use controller::{Controller, Pinned, Snapshot, StartError};
+use controller::{Controller, Pinned};
 use device::Device;
 use ltr_primitives::Network;
-use serde::Serialize;
-use settings::{AddressProblem, Settings};
+use settings::Settings;
 use tauri::Manager;
 
 /// The identifier the page uses for `network`.
@@ -39,7 +41,7 @@ pub const SMOKE_MARKER: &str = "LATARIS-SMOKE-OVERRIDE";
 /// (`regtest` by default). A build without the `smoke` feature has no such code, so a release cannot be pointed
 /// anywhere.
 #[cfg(feature = "smoke")]
-fn pinned() -> Option<Pinned> {
+pub(crate) fn pinned() -> Option<Pinned> {
     let peers = option_env!("LATARIS_SMOKE_PEER")?
         .split(',')
         .map(|p| p.trim().parse().ok())
@@ -55,131 +57,138 @@ fn pinned() -> Option<Pinned> {
 
 /// A release build is pinned to nothing.
 #[cfg(not(feature = "smoke"))]
-const fn pinned() -> Option<Pinned> {
+pub(crate) const fn pinned() -> Option<Pinned> {
     None
 }
 
-/// The page's answer to a command that can fail: the state now, and what went wrong (a code the page words itself).
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Answer {
-    /// The state now.
-    pub snapshot: Snapshot,
-    /// What went wrong: `address_empty`, `address_invalid`, `address_wrong_network`, `core` (the miner could not
-    /// start) or `service` (the phone would not start the foreground service).
-    pub problem: Option<&'static str>,
-}
+/// The app's data folder (Tauri's `app_data_dir()`, Android's `Context.getDataDir()`): read, never written, by the
+/// window while the miner's process cannot be reached.
+struct DataDir(PathBuf);
 
-const fn address_code(p: AddressProblem) -> &'static str {
-    match p {
-        AddressProblem::Empty => "address_empty",
-        AddressProblem::Invalid => "address_invalid",
-        AddressProblem::WrongNetwork => "address_wrong_network",
+/// A request to the miner over the private connection ([`link`]): on Android to the miner's own process, in a host
+/// build to a controller in this one. An answer that is an error (the miner's process cannot be reached, or the
+/// request failed there) is an `Err`.
+#[cfg_attr(not(target_os = "android"), allow(clippy::unused_async))]
+async fn remote(app: &tauri::AppHandle, op: &str, body: &str) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "android")]
+    let text = app.state::<Device>().call(op, body).await?;
+    #[cfg(not(target_os = "android"))]
+    let text = link::dispatch(&app.state::<Arc<Controller>>(), op, body);
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    match value.get("error").and_then(serde_json::Value::as_str) {
+        Some(e) => Err(e.to_owned()),
+        None => Ok(value),
     }
 }
 
-/// Ask the phone what it is and tell the controller; a read that fails changes nothing.
-async fn read_facts(controller: &Controller, device: &Device) {
-    match device.facts().await {
-        Ok(facts) => controller.set_facts(facts),
-        Err(e) => log::warn!("the phone's facts could not be read: {e}"),
+/// The saved settings, mining off or on its way: what the page shows while the miner cannot be reached.
+fn offline(app: &tauri::AppHandle) -> serde_json::Value {
+    let files = app.state::<DataDir>();
+    serde_json::to_value(link::offline_snapshot(&files.0)).unwrap_or(serde_json::Value::Null)
+}
+
+/// An answer of the window itself: the snapshot and a problem code.
+fn answer(snapshot: serde_json::Value, problem: Option<&str>) -> serde_json::Value {
+    serde_json::json!({ "snapshot": snapshot, "problem": problem })
+}
+
+/// The miner's state now, from the miner's process.
+async fn snapshot(app: &tauri::AppHandle) -> serde_json::Value {
+    match remote(app, "status", "").await {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("the miner did not answer: {e}");
+            offline(app)
+        }
     }
 }
 
 /// The page's state (it asks every two seconds).
 #[tauri::command]
-fn miner_status(controller: tauri::State<'_, Arc<Controller>>) -> Snapshot {
-    controller.snapshot()
+async fn miner_status(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    Ok(snapshot(&app).await)
 }
 
-/// Turn mining on: checks the address, keeps the choice, and has the phone start the foreground service, which
-/// starts the miner.
+/// Turn mining on: the miner's process checks the address and keeps the choice, then the phone starts the foreground
+/// service, which starts the miner.
 #[tauri::command]
-async fn miner_start(
-    controller: tauri::State<'_, Arc<Controller>>,
-    device: tauri::State<'_, Device>,
-) -> Result<Answer, String> {
-    let problem = match controller.want() {
-        Err(StartError::Address(p)) => Some(address_code(p)),
-        Err(StartError::Core(_)) => Some("core"),
-        Ok(()) => match device.start_service().await {
-            Ok(()) => {
-                // The person may have just allowed notifications (Android 13 and newer ask at this first start), and
-                // a first read of the facts that failed is tried again.
-                read_facts(&controller, &device).await;
-                None
-            }
-            Err(e) => {
-                log::error!("the foreground service did not start: {e}");
-                controller.unwant();
-                Some("service")
-            }
-        },
+async fn miner_start(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let wanted = match remote(&app, "want", "").await {
+        Ok(a) => a,
+        Err(e) => {
+            log::error!("the miner could not be reached: {e}");
+            return Ok(answer(offline(&app), Some("service")));
+        }
     };
-    Ok(Answer {
-        snapshot: controller.snapshot(),
-        problem,
-    })
+    if wanted.get("problem").is_some_and(|p| !p.is_null()) {
+        return Ok(wanted);
+    }
+    let device = app.state::<Device>();
+    if let Err(e) = device.start_service(false).await {
+        log::error!("the foreground service did not start: {e}");
+        let off = remote(&app, "unwant", "").await;
+        let snap = off
+            .ok()
+            .and_then(|a| a.get("snapshot").cloned())
+            .unwrap_or_else(|| offline(&app));
+        return Ok(answer(snap, Some("service")));
+    }
+    Ok(answer(snapshot(&app).await, None))
 }
 
 /// Turn mining off: the choice is kept off, the service ends and the miner stops.
 #[tauri::command]
-async fn miner_stop(
-    controller: tauri::State<'_, Arc<Controller>>,
-    device: tauri::State<'_, Device>,
-) -> Result<Answer, String> {
-    controller.unwant();
-    if let Err(e) = device.stop_service().await {
+async fn miner_stop(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    if let Err(e) = remote(&app, "unwant", "").await {
+        log::warn!("the miner could not be reached to turn it off: {e}");
+    }
+    if let Err(e) = app.state::<Device>().stop_service().await {
         log::warn!("the foreground service did not stop: {e}");
     }
-    // The service stops the miner as it ends; with no service (a host build) this does.
-    let c = Arc::clone(&controller);
-    tauri::async_runtime::spawn_blocking(move || c.stop_core())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(Answer {
-        snapshot: controller.snapshot(),
-        problem: None,
+    // The service stops the miner as it ends; this makes it at once (and does it in a host build, with no service).
+    Ok(match remote(&app, "stop_core", "").await {
+        Ok(a) => a,
+        Err(_) => answer(offline(&app), None),
     })
 }
 
 /// Save the settings (the page sends them whole; whether mining is on is not among them).
 #[tauri::command]
 async fn miner_save_settings(
-    controller: tauri::State<'_, Arc<Controller>>,
+    app: tauri::AppHandle,
     settings: Settings,
-) -> Result<Answer, String> {
-    let c = Arc::clone(&controller);
-    let saved = tauri::async_runtime::spawn_blocking(move || c.save_settings(settings))
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(match saved {
-        Ok(snapshot) => Answer {
-            snapshot,
-            problem: None,
-        },
-        Err(p) => Answer {
-            snapshot: controller.snapshot(),
-            problem: Some(address_code(p)),
-        },
-    })
+) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+    remote(&app, "save", &body).await
 }
 
 /// Open a block of the miner's network in the phone's browser: only a hash (64 hex digits) is taken, and the address
 /// is the app's own.
 #[tauri::command]
-async fn miner_open_block(
-    controller: tauri::State<'_, Arc<Controller>>,
-    device: tauri::State<'_, Device>,
-    hash: String,
-) -> Result<(), String> {
-    let url = controller
-        .block_url(&hash)
+async fn miner_open_block(app: tauri::AppHandle, hash: String) -> Result<(), String> {
+    let network = match snapshot(&app)
+        .await
+        .get("network")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("main") => Network::Main,
+        Some("devnet") => Network::Devnet,
+        _ => Network::Regtest,
+    };
+    let url = controller::block_url(network, &hash)
         .ok_or_else(|| "not a block of this network".to_owned())?;
-    device.open_url(&url).await
+    app.state::<Device>().open_url(&url).await
 }
 
-/// The Kotlin plugin as app state: the foreground service, the phone's facts and the browser (none if it cannot be
-/// loaded: the page then says the miner cannot run; none elsewhere).
+/// Open Android's own question whether the app may run in the background without battery optimisation (Settings,
+/// "Allow background use"). Offered, never required: mining works either way.
+#[tauri::command]
+async fn miner_background(app: tauri::AppHandle) -> Result<(), String> {
+    app.state::<Device>().ask_background().await
+}
+
+/// The Kotlin plugin as app state: the connection to the miner's process, the foreground service, the question about
+/// background use and the browser (none if it cannot be loaded: the page then shows the saved settings; none elsewhere).
 fn phone_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("phone")
         .setup(|app, api| {
@@ -202,8 +211,8 @@ fn phone_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
-/// Start the miner's state over `files`.
-fn controller_over(files: &Path) -> Arc<Controller> {
+/// The miner's state over `files` (on Android, in the miner's own process: [`native::init`]).
+pub(crate) fn controller_over(files: &Path) -> Arc<Controller> {
     let controller = Controller::new(
         files,
         device::Facts::default(),
@@ -231,21 +240,22 @@ pub fn run() {
             miner_start,
             miner_stop,
             miner_save_settings,
-            miner_open_block
+            miner_open_block,
+            miner_background
         ])
         .setup(|app| {
             let files = app.path().app_data_dir()?;
-            let controller = controller_over(&files);
-            native::install(Arc::clone(&controller));
-            app.manage(Arc::clone(&controller));
-            // What the phone is, then (only when the user had mining on and left it on) the service again: an
-            // update or a restart of the phone ended it, and nothing starts it by itself but this open app.
+            // A host build has no miner's process: its controller is here. On Android the window keeps none.
+            #[cfg(not(target_os = "android"))]
+            app.manage(controller_over(&files));
+            app.manage(DataDir(files));
+            // Mining left on: the service again, if it is not running (an earlier refusal of Android, or a Force
+            // stop in the phone's settings, which ends everything until the app is opened). It comes back by itself
+            // after a reboot, an update or the end of its process; a running service just goes on.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let device = handle.state::<Device>();
-                read_facts(&controller, &device).await;
-                if controller.wanted()
-                    && let Err(e) = device.start_service().await
+                if snapshot(&handle).await.get("wanted") == Some(&serde_json::Value::Bool(true))
+                    && let Err(e) = handle.state::<Device>().start_service(true).await
                 {
                     log::warn!("the miner was left on, and the service did not start: {e}");
                 }
@@ -264,14 +274,9 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!());
+    // Closing the window ends this process and nothing else: the miner lives in its own.
     match built {
-        Ok(app) => app.run(|handle, event| {
-            if matches!(event, tauri::RunEvent::Exit)
-                && let Some(c) = handle.try_state::<Arc<Controller>>()
-            {
-                c.stop_core();
-            }
-        }),
+        Ok(app) => app.run(|_, _| {}),
         Err(e) => log::error!("the app could not start: {e}"),
     }
 }

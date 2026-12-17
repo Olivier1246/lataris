@@ -162,7 +162,7 @@ function keysFor(code: string): string[] {
 }
 /** Keys that are the product's own name or a sentence-less unit: the same text in every language. */
 /** Plus words that several languages write the same as English: Status, Threads, Block, and the loanword peer. */
-const SAME_EVERYWHERE = ["app.product", "app.sub", "state.title", "settings.threads", "found.block", "figures.peers"];
+const SAME_EVERYWHERE = ["app.product", "app.sub", "state.title", "settings.threads", "found.block"];
 const LOADS_EVERY_LANGUAGE = 30_000;
 
 describe("the English catalogue", () => {
@@ -233,14 +233,14 @@ describe("the English catalogue", () => {
     await Promise.all(["ru", "ar", "ja"].map(loadLanguage));
     try {
       setLanguage("ru");
-      expect(new Set([1, 2, 5, 21].map((n) => t("figures.peers", { count: n }).replace(/^\d+\s*/, ""))).size).toBe(3);
+      expect(new Set([1, 2, 5, 21].map((n) => t("note.maturity", { count: n }).replace(/[\d\s]+/g, ""))).size).toBe(3);
       setLanguage("ja");
-      expect(new Set([0, 1, 2, 50].map((n) => t("figures.peers", { count: n }).replace(/[\d⁦⁩\s]+/g, ""))).size).toBe(1);
+      expect(new Set([0, 1, 2, 50].map((n) => t("note.maturity", { count: n }).replace(/[\d⁦⁩\s]+/g, ""))).size).toBe(1);
     } finally {
       setLanguage("en");
     }
-    expect(t("figures.peers", { count: 1 })).toBe("1 peer");
-    expect(t("figures.peers", { count: 5 })).toBe("5 peers");
+    expect(t("note.maturity", { count: 1 })).toBe("A block's reward can be spent 1 block after that block.");
+    expect(t("note.maturity", { count: 5 })).toBe("A block's reward can be spent 5 blocks after that block.");
     expect(t("time.about_hours", { count: 1 })).toBe("about 1 hour");
   });
 });

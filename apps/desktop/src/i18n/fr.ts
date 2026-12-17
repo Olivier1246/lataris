@@ -277,7 +277,7 @@ export const fr: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "Confirmé",
   "model.mining_running": "Minage",
   "model.mining_paused": "En pause sur batterie",
-  "model.mining_waiting": "Reprise dans un instant",
+  "model.mining_waiting": "En attente de reprise",
   "model.mining_off": "Désactivé",
   "model.mining_miner_missing": "Le mineur n’est pas installé avec l’application, car les logiciels antivirus peuvent signaler tout mineur de processeur. Téléchargez ltr-miner.exe depuis la version de Lataris, puis choisissez-le ici. L’application ne l’utilise que si c’est exactement le fichier que cette version attend.",
   "model.mining_miner_unavailable": "Cette version de l’application ne peut pas vérifier un mineur distinct, donc le minage n’y est pas disponible. Installez la version actuelle de Lataris depuis la page de téléchargement.",

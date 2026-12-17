@@ -277,7 +277,7 @@ export const ptBR: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "Confirmado",
   "model.mining_running": "Minerando",
   "model.mining_paused": "Pausada com a bateria",
-  "model.mining_waiting": "Recomeça em breve",
+  "model.mining_waiting": "Aguardando para recomeçar",
   "model.mining_off": "Desligada",
   "model.mining_miner_missing": "O minerador não é instalado com o aplicativo, porque programas antivírus podem sinalizar qualquer minerador de CPU. Baixe o ltr-miner.exe da versão do Lataris e escolha-o aqui. O aplicativo só o usa se for exatamente o arquivo que esta versão espera.",
   "model.mining_miner_unavailable": "Esta versão do aplicativo não consegue verificar um minerador separado, então a mineração não está disponível nela. Instale a versão atual do Lataris pela página de download.",

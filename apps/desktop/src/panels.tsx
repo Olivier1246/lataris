@@ -3,7 +3,7 @@
 
 import { Amount, Badge, Card, Digits, ErrorMessage, Field, formatDateL, formatRelativeL, Icon, Ledger, type LedgerRow, Table, useAnnounce, useLocale } from "@ltr/ui-kit";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { desktop, errorText, type LinkRequest, type Peer, type Preferences, type Status as AppStatus, type UpdateView } from "./api";
+import { desktop, errorText, type LinkRequest, type Peer, type Preferences, type PreferencesChange, type Status as AppStatus, type UpdateView } from "./api";
 import { num, t as tr } from "./i18n/t";
 import {
   expectedBlockSeconds,
@@ -304,8 +304,8 @@ export function PreferencesCard({ status }: { status: AppStatus }) {
   // The app's answer is the truth: after a change it is shown, not the guess.
   useEffect(() => setPrefs(status.preferences), [status.preferences]);
   const update = status.update;
-  const change = async (patch: Partial<Preferences>) => {
-    const saved = await act(() => desktop.setPreferences({ ...prefs, ...patch }));
+  const change = async (patch: PreferencesChange) => {
+    const saved = await act(() => desktop.setPreferences(patch));
     if (saved) setPrefs(saved);
   };
   return (
@@ -513,7 +513,7 @@ export function MiningCard({ status }: { status: AppStatus }) {
           <select
             {...c}
             value={prefs.mine_percent}
-            onChange={(e) => act(() => desktop.setPreferences({ ...prefs, mine_percent: Number(e.target.value) }))}
+            onChange={(e) => act(() => desktop.setPreferences({ mine_percent: Number(e.target.value) }))}
           >
             {[...new Set<number>([...MINE_SHARES, prefs.mine_percent])]
               .sort((a, b) => a - b)
@@ -531,7 +531,7 @@ export function MiningCard({ status }: { status: AppStatus }) {
           checked={prefs.keep_mining}
           label={tr("panels.keep_mining")}
           hint={tr("panels.keep_mining_hint")}
-          onChange={(v) => void act(() => desktop.setPreferences({ ...prefs, keep_mining: v }))}
+          onChange={(v) => void act(() => desktop.setPreferences({ keep_mining: v }))}
         />
       </div>
       {note && (
@@ -543,6 +543,11 @@ export function MiningCard({ status }: { status: AppStatus }) {
         {fileNote ? (
           minerFileChoosable(m.miner_file) && (
             <>
+              {on && (
+                <button type="button" className="button-secondary" onClick={() => act(() => desktop.setMining(false))}>
+                  {tr("panels.stop_mining")}
+                </button>
+              )}
               <button type="button" onClick={() => act(() => desktop.chooseMiner())}>
                 {tr("panels.choose_miner")}
               </button>

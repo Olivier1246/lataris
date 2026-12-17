@@ -33,14 +33,14 @@ export const en = {
   "state.sync_progress": "Headers read",
 
   "figures.title": "Your mining",
-  "figures.hashrate": "Your hash rate",
+  "figures.hashrate": "This phone's hash rate",
   "figures.network_hashrate": "Network hash rate",
   "figures.expected": "Expected time to a block",
   "figures.expected_note": "The whole network finds one block a minute. At your share of the network you can expect a block in this time, on average.",
   "figures.unknown": "Not known yet",
   "figures.height": "Block height",
-  "figures.peers.one": "{count} peer",
-  "figures.peers.other": "{count} peers",
+  "figures.nodes": "Network nodes connected",
+  "figures.nodes_note": "The Lataris nodes this phone is connected to. One is enough. It is not the number of your devices.",
 
   "time.under_a_minute": "less than a minute",
   "time.about_minutes.one": "about {count} minute",
@@ -81,9 +81,14 @@ export const en = {
   "settings.fast_mode": "Fast mode",
   "settings.fast_hint": "Several times the hash rate, with a data set of 2 GB in memory. It is offered on phones with 8 GB of memory or more.",
   "settings.fast_unavailable": "Not available: this phone has less than 8 GB of memory.",
+  "settings.background": "Background use",
+  "settings.background_on": "Allowed: Android does not limit this app in the background to save battery.",
+  "settings.background_off": "Not allowed: Android may limit this app in the background to save battery.",
+  "settings.background_ask": "Allow background use",
+  "settings.background_hint": "Mining also works without it. With it, Android stops the miner less often and lets it continue by itself more reliably. Some phone makers (Xiaomi, Huawei, Samsung and others) also have their own switch for background activity or automatic start in the phone's settings; allow it there for this app as well.",
   "settings.save": "Save",
   "settings.saved": "Saved.",
-  "settings.rules": "The miner waits when the phone is warm, when battery saver is on and, by default, when the phone is not charging. It does not start by itself after the phone restarts or the app is updated: open the app, and it goes on if you left mining on. Mining stops when you close the app from the recent apps list; open it again to continue.",
+  "settings.rules": "The miner waits when the phone is warm, when battery saver is on and, by default, when the phone is not charging. Once you start it, it keeps mining until you press Stop, in the app or in the notification: also after you close the app from the recent apps list, after the phone restarts (once it has been unlocked) and after the app is updated. Stop keeps it off, also after a restart. If you force stop the app in the phone's settings, mining stops until you open the app again.",
 
   "problem.address_empty": "Enter a payout address.",
   "problem.address_invalid": "This is not a valid address. Check it for a mistake or a missing part.",
@@ -101,6 +106,9 @@ export const en = {
   "notification.paused_battery_saver": "Waiting: battery saver is on",
   "notification.clock_wrong": "Waiting: the phone's clock is wrong",
   "notification.error": "Stopped: the miner could not run",
+  "notification.restarting": "Starting again after an interruption",
+  "notification.crashed": "Stopped: the miner ended unexpectedly several times. Open the app to start it again.",
+  "notification.resume_blocked": "Mining is on, but Android did not let it continue in the background. Open the app to continue.",
   "notification.stop": "Stop",
 } as const;
 

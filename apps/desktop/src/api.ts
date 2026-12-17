@@ -181,6 +181,11 @@ export interface Preferences {
   background_for_mining: boolean;
 }
 
+/** The switches a person can change. */
+export type PreferencesChange = Partial<
+  Pick<Preferences, "keep_running" | "start_at_login" | "payment_notifications" | "update_check" | "mine_percent" | "keep_mining">
+>;
+
 export interface AppInfo {
   version: string;
   os: string;
@@ -372,7 +377,8 @@ export const desktop = {
   dismissBackupReminder: () => invoke<null>("dismiss_backup_reminder"),
   /** The log of earlier runs, read from the files on disk (oldest first). */
   logHistory: (max: number) => invoke<LogLine[]>("log_history", { max }),
-  setPreferences: (preferences: Preferences) => invoke<Preferences>("set_preferences", { preferences }),
+  /** Only what changed: a copy that is a second old must not undo what the app changed since. */
+  setPreferences: (change: PreferencesChange) => invoke<Preferences>("set_preferences", { change }),
   setNativeText: (text: NativeText) => invoke<null>("set_native_text", { text }),
   setMining: (on: boolean) => invoke<null>("set_mining", { on }),
   /** Windows: a file dialog for the downloaded ltr-miner.exe; the app takes it only if it is the expected one. Null: the dialog was closed. */

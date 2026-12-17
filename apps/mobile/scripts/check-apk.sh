@@ -48,8 +48,9 @@ for p in $perms; do
     android.permission.USE_BIOMETRIC|android.permission.USE_FINGERPRINT)
       [ "$pkg" = org.lataris.wallet ] || fail "$pkg asks for $p: only the wallet unlocks by biometrics" ;;
     # Lataris Miner's foreground service (docs/ANDROID.md, "Lataris Miner"): the service and its type, the wake lock held
-    # only while mining, and the notification. No boot permission: it never starts by itself after a reboot.
-    android.permission.FOREGROUND_SERVICE|android.permission.FOREGROUND_SERVICE_SPECIAL_USE|android.permission.WAKE_LOCK|android.permission.POST_NOTIFICATIONS)
+    # only while mining, and the notification; the boot, so mining the person left on goes on after a reboot; and
+    # Android's question about battery optimisation ("Allow background use", offered, never required).
+    android.permission.FOREGROUND_SERVICE|android.permission.FOREGROUND_SERVICE_SPECIAL_USE|android.permission.WAKE_LOCK|android.permission.POST_NOTIFICATIONS|android.permission.RECEIVE_BOOT_COMPLETED|android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
       [ "$pkg" = org.lataris.miner ] || fail "$pkg asks for $p: only Lataris Miner runs a foreground service" ;;
     android.permission.ACCESS_LOCAL_NETWORK)         # the emulator smoke build's host loopback only
       [ "$smoke" = "--smoke" ] || fail "a release build asks for the local network" ;;
@@ -60,11 +61,31 @@ grep -Eq "allowBackup.*=(false|\(type 0x12\)0x0)" "$tmp/manifest.txt" || fail "a
 grep -q "dataExtractionRules" "$tmp/manifest.txt" || fail "no dataExtractionRules"
 grep -Eq "debuggable.*=(true|\(type 0x12\)0xffffffff)" "$tmp/manifest.txt" && fail "the APK is debuggable"
 echo "backup off, extraction rules set, not debuggable"
+# The components, one line each: tag|name|exported|process|whether it listens for the boot or an update of the app.
+components="$(awk '
+  function out() { if (tag != "" || boot) printf "%s|%s|%s|%s|%d\n", tag, name, exported, process, boot }
+  /E: (application|activity|activity-alias|service|receiver|provider)( |$)/ { out(); tag = $2; name = ""; exported = ""; process = ""; boot = 0; next }
+  /android:name\(/ && name == "" && tag != "" { v = $0; sub(/.*android:name\([^)]*\)="/, "", v); sub(/".*/, "", v); name = v; next }
+  /android:exported\(/ { exported = ($0 ~ /=(false|\(type 0x12\)0x0)/) ? "false" : "true" }
+  /android:process\(/ { v = $0; sub(/.*android:process\([^)]*\)="/, "", v); sub(/".*/, "", v); process = v }
+  /"android\.intent\.action\.(BOOT_COMPLETED|LOCKED_BOOT_COMPLETED|MY_PACKAGE_REPLACED)"/ { boot = 1 }
+  END { out() }' "$tmp/manifest.txt")"
+boot_listeners="$(awk -F'|' '$5 == 1 { printf "%s %s;", $1, $2 }' <<<"$components")"
 if [ "$pkg" = org.lataris.miner ]; then
-  # Never started by the phone's boot, and its one service is private.
-  grep -q "BOOT_COMPLETED" "$tmp/manifest.txt" && fail "Lataris Miner listens for the boot"
+  # The miner, its private connection and its boot receiver live in the miner's own process (closing the window never
+  # touches the miner), and none of them is reachable by another app. Only the boot receiver hears the boot.
+  for c in MiningService MinerLink BootReceiver; do
+    line="$(grep -E "^(service|receiver)\|org\.lataris\.miner\.$c\|" <<<"$components" || true)"
+    [ -n "$line" ] || fail "Lataris Miner has no $c"
+    [ "$(cut -d'|' -f3 <<<"$line")" = false ] || fail "Lataris Miner's $c is exported: it must be private to the app"
+    [ "$(cut -d'|' -f4 <<<"$line")" = ":miner" ] || fail "Lataris Miner's $c is not in the miner's own process (:miner)"
+  done
+  [ "$boot_listeners" = "receiver org.lataris.miner.BootReceiver;" ] ||
+    fail "Lataris Miner listens for the boot elsewhere than its private BootReceiver: $boot_listeners"
   grep -q "foregroundServiceType" "$tmp/manifest.txt" || fail "Lataris Miner's service has no foregroundServiceType"
-  echo "miner: no boot receiver, the service has its foreground type"
+  echo "miner: service, link and boot receiver private and in :miner, only the boot receiver hears the boot, the service has its foreground type"
+else
+  [ -z "$boot_listeners" ] || fail "$pkg listens for the boot: $boot_listeners"
 fi
 
 echo "== native libraries (ELF segments 16 KB aligned)"

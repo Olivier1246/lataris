@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">Bekliyor: pil tasarrufu açık</string>
     <string name="notification_clock_wrong">Bekliyor: telefonun saati yanlış</string>
     <string name="notification_error">Durdu: madenci çalışamadı</string>
+    <string name="notification_restarting">Bir kesintiden sonra yeniden başlatılıyor</string>
+    <string name="notification_crashed">Durdu: madenci birkaç kez beklenmedik şekilde kapandı. Yeniden başlatmak için uygulamayı açın.</string>
+    <string name="notification_resume_blocked">Madencilik açık, ancak Android arka planda devam etmesine izin vermedi. Devam etmek için uygulamayı açın.</string>
     <string name="notification_stop">Durdur</string>
 </resources>

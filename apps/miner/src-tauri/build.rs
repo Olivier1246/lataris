@@ -12,6 +12,7 @@ fn main() {
             "miner_stop",
             "miner_save_settings",
             "miner_open_block",
+            "miner_background",
         ]));
     if let Err(e) = tauri_build::try_build(attrs) {
         eprintln!("tauri-build failed: {e:#}");

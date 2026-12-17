@@ -96,6 +96,8 @@ struct AppState {
     ui_state_path: PathBuf,
     ui_state: Mutex<UiState>,
     prefs_path: PathBuf,
+    /// Held while the preferences are read, changed and saved: one change at a time.
+    prefs_change: Mutex<()>,
     prefs: Mutex<Preferences>,
     /// The words of the tray menu and the notifications (the screen sends its translations).
     native: Mutex<NativeText>,
@@ -380,7 +382,7 @@ fn configure(
     // Mining was started on one network: choosing another ends it.
     let mining = lock(&state.prefs).mining_on;
     if mining.is_some_and(|n| n != settings.network || settings.mode != Mode::Local) {
-        remember_mining(&app, &state, None);
+        remember_mining(&app, &state, None)?;
     }
     state.sup.start(settings);
     Ok(())
@@ -559,20 +561,26 @@ fn update_view(state: &AppState, prefs: &Preferences) -> UpdateView {
     }
 }
 
-/// Change the app's switches. Start at login is changed in the system first: if the system
-/// refuses, nothing is saved and the screen says why.
+/// Change the app's switches, the ones the screen names. Start at login is changed in the system first:
+/// if the system refuses, nothing is saved and the screen says why.
 #[tauri::command(async)]
 fn set_preferences(
     webview: Webview,
     app: AppHandle,
     state: State<'_, AppState>,
-    preferences: Preferences,
+    change: prefs::Change,
 ) -> Result<Preferences, String> {
     only_main(&webview)?;
+    let _one = lock(&state.prefs_change);
+    let before = lock(&state.prefs).clone();
+    let preferences = before.changed(change);
     preferences.validate()?;
-    let preferences = lock(&state.prefs).from_screen(preferences);
-    set_autostart(&app, preferences.start_at_login)?;
-    keep_preferences(&state, &preferences)?;
+    if preferences.start_at_login != before.start_at_login {
+        set_autostart(&app, preferences.start_at_login)?;
+    }
+    prefs::save(&state.prefs_path, &preferences)
+        .map_err(|e| format!("cannot save {}: {e}", state.prefs_path.display()))?;
+    *lock(&state.prefs) = preferences.clone();
     Ok(preferences)
 }
 
@@ -591,37 +599,40 @@ fn set_autostart(app: &AppHandle, wanted: bool) -> Result<(), String> {
     }
 }
 
-/// Save `preferences` and use them.
-fn keep_preferences(state: &AppState, preferences: &Preferences) -> Result<(), String> {
-    prefs::save(&state.prefs_path, preferences)
-        .map_err(|e| format!("cannot save {}: {e}", state.prefs_path.display()))?;
-    *lock(&state.prefs) = preferences.clone();
-    Ok(())
-}
-
-/// Remember that mining was started on `network`, or stopped (`None`), with what goes with it. Mining
-/// itself does not wait for this: a system that refuses the login entry is told of in the log.
-fn remember_mining(app: &AppHandle, state: &AppState, network: Option<Network>) {
-    let mut p = lock(&state.prefs).clone();
-    let before = p.clone();
+/// Remember that mining is on on `network`, or off (`None`), with what goes with it. It holds for this
+/// run even when the file cannot be written (a full disk): a Stop must not come undone with the next
+/// change that can be saved. `Err`: what could not be done, for the screen.
+fn remember_mining(
+    app: &AppHandle,
+    state: &AppState,
+    network: Option<Network>,
+) -> Result<(), String> {
+    let _one = lock(&state.prefs_change);
+    let before = lock(&state.prefs).clone();
+    let mut p = before.clone();
     match network {
         Some(n) => p.mining_started(n),
         None => p.mining_stopped(),
     }
     if p == before {
-        return;
+        return Ok(());
     }
-    let log = |why: String| state.sup.logs().push(process::Source::App, &why);
-    if p.start_at_login != before.start_at_login
-        && let Err(e) = set_autostart(app, p.start_at_login)
-    {
-        log(e);
-        p.start_at_login = before.start_at_login;
-        p.login_for_mining = before.login_for_mining;
+    let mut refused = Ok(());
+    if p.start_at_login != before.start_at_login {
+        refused = set_autostart(app, p.start_at_login);
+        if refused.is_err() {
+            p.start_at_login = before.start_at_login;
+            p.login_for_mining = before.login_for_mining;
+        }
     }
-    if let Err(e) = keep_preferences(state, &p) {
-        log(e);
-    }
+    *lock(&state.prefs) = p.clone();
+    prefs::save(&state.prefs_path, &p).map_err(|e| {
+        format!(
+            "{} could not be written ({e}): after a restart mining is as it was before",
+            state.prefs_path.display()
+        )
+    })?;
+    refused
 }
 
 /// The texts of the tray menu and the notifications, in the screen's language.
@@ -650,10 +661,8 @@ fn set_mining(
 ) -> Result<(), String> {
     only_main(&webview)?;
     let percent = lock(&state.prefs).mine_percent;
-    state.sup.set_mining(on, percent);
-    let network = state.sup.status().settings.map(|s| s.network);
-    remember_mining(&app, &state, network.filter(|_| on));
-    Ok(())
+    let wanted = state.sup.set_mining(on, percent)?;
+    remember_mining(&app, &state, wanted)
 }
 
 /// Windows: let the person choose the `ltr-miner.exe` they downloaded (a file dialog), and take it if
@@ -923,6 +932,13 @@ fn handle_link(app: &AppHandle, raw: &str) {
     }
 }
 
+/// Whether the tray icon can be seen now.
+fn set_tray_seen(app: &AppHandle, seen: bool) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.tray.store(seen, Ordering::SeqCst);
+    }
+}
+
 /// The tray's "Open the wallet".
 fn open_wallet_from_tray(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
@@ -1175,6 +1191,29 @@ fn search_path(product: &str, tauri_resource_dir: Option<PathBuf>, packaged: boo
     }
 }
 
+/// The saved preferences, put right for a new run ([`Preferences::at_launch`]). A login entry that is
+/// there is written again: the app may have been moved since.
+fn preferences_at_launch(app: &AppHandle, path: &Path) -> Preferences {
+    let saved = prefs::load(path);
+    let at_login = app
+        .autolaunch()
+        .is_enabled()
+        .unwrap_or(saved.start_at_login);
+    let now = saved.at_launch(at_login);
+    if now != saved {
+        // Best effort: the next start does the same again.
+        let _ = prefs::save(path, &now);
+    }
+    if now.start_at_login {
+        let _ = app.autolaunch().enable();
+    }
+    now
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one start-up sequence, read top to bottom"
+)]
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let home = app.path().home_dir()?;
@@ -1184,7 +1223,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let prefs_path = config_dir.join(prefs::PREFS_FILE);
     let update_store = config_dir.join(update::SIGNERS_FILE);
     let ui_state = config::load_ui_state(&ui_state_path);
-    let prefs = prefs::load(&prefs_path);
+    let prefs = preferences_at_launch(&handle, &prefs_path);
     let (settings, problem) = match config::load(&settings_path) {
         Ok(s) => (s, None),
         Err(e) => (None, Some(format!("{e}. Choose the settings again."))),
@@ -1204,8 +1243,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // (no tray library on this system, or no tray) the app runs on: its window's close button quits it.
     let native = NativeText::for_system();
     let no_tray = tray::create(&handle, &native).err();
-    let tray_exists = no_tray.is_none();
     let args: Vec<String> = std::env::args().collect();
+    // Made is not yet seen: on Linux a desktop may have nothing that shows tray icons.
+    let tray_made = no_tray.is_none();
+    let tray_exists = tray_made && tray::shown_by_now(tray::starts_hidden(&args, true));
     let hidden = tray::starts_hidden(&args, tray_exists);
     WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Lataris")
@@ -1252,6 +1293,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         ui_state_path,
         ui_state: Mutex::new(ui_state),
         prefs_path,
+        prefs_change: Mutex::new(()),
         prefs: Mutex::new(prefs),
         native: Mutex::new(native),
         tray: AtomicBool::new(tray_exists),
@@ -1277,6 +1319,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             handle_link(&for_links, url.as_str());
         }
     });
+    if tray_made {
+        tray::watch(&handle);
+    }
     spawn_update_scheduler(handle);
     startup::started();
     Ok(())

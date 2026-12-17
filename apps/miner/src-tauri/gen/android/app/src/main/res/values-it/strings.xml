@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">In attesa: il risparmio energetico è attivo</string>
     <string name="notification_clock_wrong">In attesa: l’orologio del telefono non è corretto</string>
     <string name="notification_error">Fermato: il miner non ha potuto funzionare</string>
+    <string name="notification_restarting">Nuovo avvio dopo un’interruzione</string>
+    <string name="notification_crashed">Fermato: il miner si è chiuso in modo imprevisto più volte. Apri l’app per avviarlo di nuovo.</string>
+    <string name="notification_resume_blocked">Il mining è attivo, ma Android non gli ha permesso di continuare in background. Apri l’app per continuare.</string>
     <string name="notification_stop">Ferma</string>
 </resources>

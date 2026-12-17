@@ -54,6 +54,8 @@ export interface Snapshot {
   network: "main" | "devnet" | "regtest";
   explorer: string | null;
   notifications: boolean;
+  /** Whether the app may run in the background without Android's battery optimisation (Settings, "Background use"). */
+  background_allowed: boolean;
 }
 
 /** What went wrong in a command (`Answer.problem`); the page words each itself. */

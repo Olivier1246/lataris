@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">待機中：バッテリーセーバーがオンです</string>
     <string name="notification_clock_wrong">待機中：スマートフォンの時計が合っていません</string>
     <string name="notification_error">停止：マイナーを実行できませんでした</string>
+    <string name="notification_restarting">中断のあと、もう一度開始しています</string>
+    <string name="notification_crashed">停止：マイナーが何度も予期せず終了しました。もう一度開始するには、アプリを開いてください。</string>
+    <string name="notification_resume_blocked">マイニングはオンですが、Android がバックグラウンドでの継続を許可しませんでした。続けるには、アプリを開いてください。</string>
     <string name="notification_stop">停止</string>
 </resources>

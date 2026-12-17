@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "main",
-  "description": "The app's own window: the miner's commands (state, start and stop, the settings, opening a block in the explorer), and no plugin command.",
+  "description": "The app's own window: the miner's commands (state, start and stop, the settings, opening a block in the explorer, the question about background use), and no plugin command.",
   "local": true,
   "windows": ["main"],
   "permissions": [
@@ -9,6 +9,7 @@
     "allow-miner-start",
     "allow-miner-stop",
     "allow-miner-save-settings",
-    "allow-miner-open-block"
+    "allow-miner-open-block",
+    "allow-miner-background"
   ]
 }

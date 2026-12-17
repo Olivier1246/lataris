@@ -1,7 +1,7 @@
 // The translation helper: t("key") is the text of `key` in the current language, English by default (docs/ANDROID.md,
 // "Lataris Miner"). Placeholders in the text are written {name} and filled from `vars`. A counted text is a key with a
-// variant per plural category of the language (`Intl.PluralRules`): `figures.peers.one` and `.other` in English, more in
-// Russian and Arabic, only `.other` in Japanese. `t("figures.peers", { count: 3 })` picks the variant for 3 and writes
+// variant per plural category of the language (`Intl.PluralRules`): `note.maturity.one` and `.other` in English, more in
+// Russian and Arabic, only `.other` in Japanese. `t("note.maturity", { count: 3 })` picks the variant for 3 and writes
 // {count} as the language writes numbers. The same convention as the kit's createTranslator and the wallet's t.ts.
 import { type BaseKey, formatCountL, isLocale, isolateLtrValue, isolateNumbers, type Locale, localeDir, pluralCategory } from "@ltr/ui-kit";
 import { en, type MessageKey } from "./en";

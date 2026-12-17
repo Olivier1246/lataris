@@ -191,7 +191,8 @@ export function MainView({ snapshot: s, noPeers = false, busy, problem, onStart,
             { label: t("figures.network_hashrate"), value: s.network_hashrate_hs === null ? t("figures.unknown") : formatHashrate(s.network_hashrate_hs) },
             { label: t("figures.expected"), value: expected === null ? t("figures.unknown") : timeText(expected), sub: t("figures.expected_note") },
             { label: t("figures.height"), value: s.height === null ? t("figures.unknown") : formatNumber(s.height) },
-            { label: t("figures.peers", { count: s.peers }), value: formatNumber(s.peers) },
+            // Not a count of the person's devices: the nodes this phone talks to (a number shown once, with what it is).
+            { label: t("figures.nodes"), value: formatNumber(s.peers), sub: t("figures.nodes_note") },
           ]}
         />
       </Panel>
@@ -227,10 +228,12 @@ export interface SettingsProps {
   problem: string | null;
   saved: boolean;
   onSave: (settings: Settings) => void;
+  /** Open Android's own question about background use. */
+  onBackground: () => void;
 }
 
-/** The settings: the payout address, the network, the threads, charging only, fast mode, the language. */
-export function SettingsView({ snapshot: s, problem, saved, onSave }: SettingsProps) {
+/** The settings: the payout address, the network, the threads, charging only, fast mode, background use, the language. */
+export function SettingsView({ snapshot: s, problem, saved, onSave, onBackground }: SettingsProps) {
   const [draft, setDraft] = useState<Settings>(s.settings);
   const threads = Array.from({ length: Math.max(1, s.limits.max_threads) }, (_, i) => i + 1);
   const submit = (e: FormEvent) => {
@@ -321,6 +324,21 @@ export function SettingsView({ snapshot: s, problem, saved, onSave }: SettingsPr
           <p className="hint" id="fast-hint">
             {s.limits.fast_allowed ? t("settings.fast_hint") : t("settings.fast_unavailable")}
           </p>
+        </div>
+
+        <div className="field" role="group" aria-labelledby="background-label">
+          <span className="field-label" id="background-label">
+            {t("settings.background")}
+          </span>
+          <p className="hint" role="status">
+            {s.background_allowed ? t("settings.background_on") : t("settings.background_off")}
+          </p>
+          {!s.background_allowed && (
+            <button type="button" className="button button-quiet miner-background" onClick={onBackground}>
+              {t("settings.background_ask")}
+            </button>
+          )}
+          <p className="hint">{t("settings.background_hint")}</p>
         </div>
 
         <div className="field">
@@ -462,6 +480,7 @@ export function App({ backend }: { backend: Backend }) {
             setSaving(draft.network);
             void run(() => backend.save(draft)).then((a) => setSaved(a.problem === null));
           }}
+          onBackground={() => void backend.askBackground().catch(() => {})}
         />
       ) : (
         <MainView

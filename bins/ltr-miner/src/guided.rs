@@ -260,6 +260,9 @@ fn guide(input: &mut impl BufRead, out: &mut impl Write) -> bool {
         spot.what,
         network_name(network)
     );
+    // An Enter pressed while the window waited is no answer to the question below.
+    #[cfg(windows)]
+    ltr_windows::console::discard_typed();
     let kept = appdata.map(|a| a.join(MEMORY_FOLDER));
     let last = kept.as_deref().and_then(|d| remembered(d, network));
     let Some(address) = ask_address(input, out, network, last) else {

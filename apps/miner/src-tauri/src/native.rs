@@ -1,20 +1,49 @@
-//! What the foreground service (Kotlin, `MiningService`) calls: JNI functions of `NativeMiner`, all with plain
-//! numbers, so no JNI environment is touched. The service runs them on its own thread, never the UI thread: starting
-//! the core takes a while.
+//! What the miner's process calls (Kotlin, `NativeMiner`): the foreground service `MiningService`, the private
+//! connection `MinerLink` and the boot receiver `BootReceiver`, all in the process `:miner`. The service runs its calls
+//! on its own thread, never the UI thread: starting the core takes a while.
+//!
+//! [`init`] creates the process's one controller over the app's data folder, without Tauri: loading the library starts
+//! nothing (it has no `JNI_OnLoad` and no constructor that starts Tauri or a web view; Tauri starts only when the
+//! window's activity calls it). The folder is the one Tauri's `app_data_dir()` gives the window on Android, Android's
+//! `Context.getDataDir()` (tauri 2.13, `src/path/android.rs` and `PathPlugin.kt`'s `getDataDir`, with no
+//! `appDirectoriesOverride` in tauri.conf.json), so the settings of an earlier version are the ones read.
+//! [`call`] carries the window's requests ([`crate::link`]); the others are plain numbers.
 //!
 //! Codes: the pause reasons are [`crate::controller::Pause::from_code`]; a start answers 0 (running), 1 (no usable
 //! address), 2 (the core refused), 3 (the app is not ready); a state is 0 stopped, 1 starting, 2 reading headers,
 //! 3 mining, 4 held, 5 failed, 6 the phone's clock is wrong.
 
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use crate::controller::{Controller, Pause};
 
 static CONTROLLER: OnceLock<Arc<Controller>> = OnceLock::new();
 
-/// The app's controller, for the service's calls. Set once, when the app starts.
+/// The process's controller. Set once.
 pub fn install(controller: Arc<Controller>) {
     let _ = CONTROLLER.set(controller);
+}
+
+/// Create the miner process's controller over `data_dir` (the app's data folder), once: a second call changes nothing.
+pub fn init(data_dir: &Path) {
+    if CONTROLLER.get().is_none() {
+        install(crate::controller_over(data_dir));
+    }
+}
+
+/// Carry out a request of the window ([`crate::link`]); an error answer before [`init`].
+pub fn call(op: &str, body: &str) -> String {
+    CONTROLLER.get().map_or_else(
+        || crate::link::error("the miner is not ready"),
+        |c| {
+            // A panic is an answer, never an abort of the miner's process.
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::link::dispatch(c, op, body)
+            }))
+            .unwrap_or_else(|_| crate::link::error("the request failed"))
+        },
+    )
 }
 
 fn with<T>(default: T, f: impl FnOnce(&Controller) -> T) -> T {
@@ -69,10 +98,52 @@ pub fn wanted() -> bool {
 }
 
 /// The JNI names of `org.lataris.miner.NativeMiner`: `JNIEnv*` and `jclass` in, plain values (`jint` is `i32`,
-/// `jboolean` is `u8`, `jdouble` is `f64`).
+/// `jboolean` is `u8`, `jdouble` is `f64`); the two that take text use the `jni` crate.
 #[cfg(target_os = "android")]
-mod jni {
+mod exports {
     use std::ffi::c_void;
+
+    use ::jni::JNIEnv;
+    use ::jni::objects::{JClass, JString};
+    use ::jni::sys::jstring;
+
+    fn text(env: &mut JNIEnv<'_>, s: &JString<'_>) -> Option<String> {
+        env.get_string(s).ok().map(Into::into)
+    }
+
+    /// Create the controller over the data folder `dir` (logging first, so its lines reach logcat).
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeInit(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        dir: JString<'_>,
+    ) -> u8 {
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Info)
+                .with_tag("lataris-miner"),
+        );
+        let Some(dir) = text(&mut env, &dir) else {
+            return 0;
+        };
+        super::init(std::path::Path::new(&dir));
+        1
+    }
+
+    /// A request of the window, answered as JSON (null only if the answer cannot be made into a Java string).
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeCall(
+        mut env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        op: JString<'_>,
+        body: JString<'_>,
+    ) -> jstring {
+        let op = text(&mut env, &op).unwrap_or_default();
+        let body = text(&mut env, &body).unwrap_or_default();
+        let answer = super::call(&op, &body);
+        env.new_string(answer)
+            .map_or(std::ptr::null_mut(), JString::into_raw)
+    }
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_org_lataris_miner_NativeMiner_nativeStart(
@@ -142,7 +213,9 @@ mod tests {
 
     #[test]
     fn before_the_app_has_started_the_service_gets_safe_answers() {
-        // (The controller is installed once per process; this test module never installs one.)
+        // (The controller is installed once per process; this test module never installs one: tests/native_init.rs
+        // does, in a process of its own.)
+        assert!(call("status", "").contains("not ready"));
         assert_eq!(start(1), 3);
         assert_eq!(state(), 0);
         assert!(charging_only());

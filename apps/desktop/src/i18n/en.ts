@@ -273,7 +273,7 @@ export const en = {
   "model.payment_confirmed_once": "Confirmed",
   "model.mining_running": "Mining",
   "model.mining_paused": "Paused on battery power",
-  "model.mining_waiting": "Starting again soon",
+  "model.mining_waiting": "Waiting to start again",
   "model.mining_off": "Off",
   "model.mining_miner_missing": "The miner is not installed with the app, because antivirus programs may flag any CPU miner. Download ltr-miner.exe from the Lataris release, then choose it here. The app uses it only if it is exactly the file this version expects.",
   "model.mining_miner_unavailable": "This build of the app has no way to check a separate miner, so mining is not available in it. Install the current version of Lataris from the download page.",

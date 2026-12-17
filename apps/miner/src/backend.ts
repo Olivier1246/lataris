@@ -9,6 +9,8 @@ export interface Backend {
   stop(): Promise<Answer>;
   save(settings: Settings): Promise<Answer>;
   openBlock(hash: string): Promise<void>;
+  /** Open Android's own question about background use (battery optimisation). */
+  askBackground(): Promise<void>;
 }
 
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -22,6 +24,9 @@ export function tauriBackend(invoke: Invoke): Backend {
     save: (settings) => invoke("miner_save_settings", { settings }) as Promise<Answer>,
     openBlock: async (hash) => {
       await invoke("miner_open_block", { hash });
+    },
+    askBackground: async () => {
+      await invoke("miner_background");
     },
   };
 }

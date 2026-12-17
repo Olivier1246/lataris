@@ -2,12 +2,21 @@ package org.lataris.miner
 
 import android.Manifest
 import android.app.Activity
-import android.app.ActivityManager
-import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.PowerManager
+import android.os.RemoteException
+import android.provider.Settings
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -17,14 +26,25 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
-import java.io.File
 
-// The phone's side of the app: the foreground service, what the phone is, and the browser. The native library calls
-// these commands (src/device.rs); the page never does.
+// The window's side of the app: the private connection to the miner's process, the start and stop of the foreground
+// service, Android's question about background use, and the browser. The native library calls these commands
+// (src/device.rs); the page never does.
 
 @InvokeArg
 class UrlArgs {
   var url: String = ""
+}
+
+@InvokeArg
+class CallArgs {
+  var op: String = ""
+  var body: String = ""
+}
+
+@InvokeArg
+class StartArgs {
+  var resume: Boolean = false
 }
 
 /** The only addresses the app opens in the browser: a block's page at the project's explorers. */
@@ -38,25 +58,103 @@ object ExplorerLinks {
 class MinerPlugin(private val activity: Activity) : Plugin(activity) {
   private val prefs get() = activity.getSharedPreferences("miner", Context.MODE_PRIVATE)
 
-  /** What the phone is: its big cores, its memory, and whether its notification may be shown. */
-  @Command
-  fun facts(invoke: Invoke) {
-    val freqs = (File("/sys/devices/system/cpu").listFiles() ?: emptyArray())
-      .filter { it.name.matches(Regex("cpu\\d+")) }
-      .mapNotNull { runCatching { File(it, "cpufreq/cpuinfo_max_freq").readText().trim().toLong() }.getOrNull() }
-    val cores = maxOf(Runtime.getRuntime().availableProcessors(), freqs.size)
-    val memory = ActivityManager.MemoryInfo()
-    (activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
-    val reply = JSObject()
-    reply.put("bigCores", MiningRules.maxThreads(MiningRules.bigCores(freqs), cores))
-    reply.put("ramMb", memory.totalMem / (1024 * 1024))
-    reply.put("notifications", activity.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
-    invoke.resolve(reply)
+  // ------------------------------------------------------------------------------- the connection to the miner
+
+  /** Where the miner's answers arrive (the main thread: every field of the connection is touched there only). */
+  private val main = Handler(Looper.getMainLooper()) { msg -> answered(msg); true }
+  private val replyTo = Messenger(main)
+  private var miner: Messenger? = null
+  private var bound = false
+  private var nextId = 1
+  /** Requests waiting for the connection, then for their answer. */
+  private val queued = ArrayDeque<Pair<Int, Bundle>>()
+  private val pending = HashMap<Int, Invoke>()
+
+  private val connection = object : ServiceConnection {
+    override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+      miner = binder?.let { Messenger(it) }
+      flush()
+    }
+
+    /** The miner's process ended: what waits is told; Android connects again once it is back. */
+    override fun onServiceDisconnected(name: ComponentName?) {
+      miner = null
+      failAll("the miner's process ended")
+    }
+
+    override fun onBindingDied(name: ComponentName?) {
+      miner = null
+      runCatching { activity.unbindService(this) }
+      bound = false
+      failAll("the connection to the miner ended")
+    }
   }
 
+  private fun bind() {
+    if (bound) return
+    bound = try {
+      activity.bindService(Intent(activity, MinerLink::class.java), this.connection, Context.BIND_AUTO_CREATE)
+    } catch (e: Exception) {
+      false
+    }
+    if (!bound) failAll("the miner's process could not be reached")
+  }
+
+  private fun flush() {
+    val to = miner ?: return
+    while (queued.isNotEmpty()) {
+      val (id, data) = queued.removeFirst()
+      try {
+        to.send(Message.obtain(null, MinerLink.CALL, id, 0).also { it.data = data; it.replyTo = replyTo })
+      } catch (e: RemoteException) {
+        pending.remove(id)?.reject("the miner's process did not take the request: ${e.message}")
+      }
+    }
+  }
+
+  private fun answered(msg: Message) {
+    if (msg.what != MinerLink.REPLY) return
+    val invoke = pending.remove(msg.arg1) ?: return
+    invoke.resolve(JSObject().put("body", msg.data.getString(MinerLink.BODY) ?: ""))
+  }
+
+  private fun failAll(why: String) {
+    queued.clear()
+    val waiting = pending.values.toList()
+    pending.clear()
+    waiting.forEach { it.reject(why) }
+  }
+
+  /** A request to the miner's process (src/link.rs): its JSON answer as `body`. */
+  @Command
+  fun call(invoke: Invoke) {
+    val args = invoke.parseArgs(CallArgs::class.java)
+    main.post {
+      val id = nextId++
+      pending[id] = invoke
+      queued.addLast(id to Bundle().apply { putString(MinerLink.OP, args.op); putString(MinerLink.BODY, args.body) })
+      bind()
+      flush()
+      // A change of the settings may start the miner again, which takes a while; nothing waits for ever.
+      main.postDelayed({ pending.remove(id)?.reject("no answer from the miner") }, 120_000L)
+    }
+  }
+
+  override fun onDestroy() {
+    main.post {
+      failAll("the window closed")
+      if (bound) runCatching { activity.unbindService(connection) }
+      bound = false
+    }
+    super.onDestroy()
+  }
+
+  // ------------------------------------------------------------------------------- the service
+
   /**
-   * Start the service. Android 13 and newer ask the person once to allow the notification (the Stop control and
-   * the state live there); the answer does not stop the miner, which runs either way.
+   * Start the service: the person's Start, or with `resume` the app opened while mining was on. Android 13 and newer
+   * ask the person once to allow the notification (the Stop control and the state live there); the answer does not stop
+   * the miner, which runs either way.
    */
   @Command
   fun startService(invoke: Invoke) {
@@ -77,15 +175,43 @@ class MinerPlugin(private val activity: Activity) : Plugin(activity) {
   }
 
   private fun begin(invoke: Invoke) {
+    val resume = runCatching { invoke.parseArgs(StartArgs::class.java).resume }.getOrDefault(false)
     try {
-      activity.startForegroundService(Intent(activity, MiningService::class.java).setAction(MiningService.ACTION_START))
+      val action = if (resume) ResumeRules.ACTION_RESUME else ResumeRules.ACTION_START
+      activity.startForegroundService(Intent(activity, MiningService::class.java).setAction(action))
+      Notices.clearResumeBlocked(activity)
       invoke.resolve()
     } catch (e: Exception) {
       invoke.reject("the foreground service did not start: ${e.message}")
     }
   }
 
-  /** End the service (its onDestroy ends the miner). */
+  /**
+   * Android's own question whether the app may run without battery optimisation ("Allow background use" in Settings).
+   * Offered, never required. Where a phone has no such question, its list of apps under battery optimisation opens.
+   */
+  @Command
+  fun askBackgroundUse(invoke: Invoke) {
+    val power = activity.getSystemService(Context.POWER_SERVICE) as PowerManager
+    if (power.isIgnoringBatteryOptimizations(activity.packageName)) {
+      invoke.resolve()
+      return
+    }
+    val ask = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${activity.packageName}"))
+    val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+    for (intent in listOf(ask, list)) {
+      try {
+        activity.startActivity(intent)
+        invoke.resolve()
+        return
+      } catch (e: Exception) {
+        // The next one.
+      }
+    }
+    invoke.reject("this phone has no setting for background use")
+  }
+
+  /** End the service, in the miner's process (its onDestroy ends the miner). */
   @Command
   fun stopService(invoke: Invoke) {
     activity.stopService(Intent(activity, MiningService::class.java))

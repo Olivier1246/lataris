@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">En attente : l’économiseur de batterie est activé</string>
     <string name="notification_clock_wrong">En attente : l’horloge du téléphone est incorrecte</string>
     <string name="notification_error">Arrêté : le mineur n’a pas pu fonctionner</string>
+    <string name="notification_restarting">Redémarrage après une interruption</string>
+    <string name="notification_crashed">Arrêté : le mineur s’est arrêté de façon inattendue plusieurs fois. Ouvrez l’application pour le redémarrer.</string>
+    <string name="notification_resume_blocked">Le minage est activé, mais Android ne l’a pas laissé continuer en arrière-plan. Ouvrez l’application pour continuer.</string>
     <string name="notification_stop">Arrêter</string>
 </resources>

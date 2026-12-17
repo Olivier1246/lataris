@@ -175,6 +175,55 @@ pub fn missing_note(why: &str) -> String {
     format!("no tray icon ({why}): closing the window quits the app")
 }
 
+/// Linux: whether the desktop shows tray icons now. The icon can be made where nothing shows it (GNOME
+/// without its `AppIndicator` extension): the app must not hide there, least of all while it mines. A
+/// desktop that shows them says so on the session bus.
+#[cfg(target_os = "linux")]
+fn shown() -> bool {
+    let ask = || -> zbus::Result<bool> {
+        const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+        let bus = zbus::blocking::Connection::session()?;
+        let watcher = zbus::blocking::Proxy::new(&bus, WATCHER, "/StatusNotifierWatcher", WATCHER)?;
+        watcher.get_property("IsStatusNotifierHostRegistered")
+    };
+    ask().unwrap_or(false)
+}
+
+/// Windows and macOS always show them.
+#[cfg(not(target_os = "linux"))]
+const fn shown() -> bool {
+    true
+}
+
+/// Whether the tray icon can be seen. At login (`wait`) the desktop may still be starting: it gets ten
+/// seconds.
+pub fn shown_by_now(wait: bool) -> bool {
+    let tries = if wait { 20 } else { 1 };
+    (0..tries).any(|n| {
+        if n > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        shown()
+    })
+}
+
+/// Linux: keep the app's word on the tray current, as the desktop's extensions come and go: closing the
+/// window hides it only while the icon can be seen.
+pub fn watch(app: &AppHandle) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("tray-watch".to_owned())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                crate::set_tray_seen(&app, shown());
+            }
+        });
+}
+
 /// Make the tray icon. `Err` with the reason where the system gives no tray (the app then quits when
 /// its window closes, as it always did); the reason is also printed to the standard error, where the
 /// app's own log does not exist yet.

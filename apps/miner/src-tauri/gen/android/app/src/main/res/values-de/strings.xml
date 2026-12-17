@@ -8,5 +8,8 @@
     <string name="notification_paused_battery_saver">Wartet: Der Energiesparmodus ist an</string>
     <string name="notification_clock_wrong">Wartet: Die Uhr des Telefons geht falsch</string>
     <string name="notification_error">Beendet: Der Miner konnte nicht laufen</string>
+    <string name="notification_restarting">Wird nach einer Unterbrechung erneut gestartet</string>
+    <string name="notification_crashed">Beendet: Der Miner wurde mehrmals unerwartet beendet. Öffnen Sie die App, um ihn erneut zu starten.</string>
+    <string name="notification_resume_blocked">Das Mining ist eingeschaltet, aber Android hat es im Hintergrund nicht weiterlaufen lassen. Öffnen Sie die App, um fortzufahren.</string>
     <string name="notification_stop">Beenden</string>
 </resources>

@@ -279,7 +279,7 @@ export const ar: Readonly<Record<string, string>> = {
   "model.payment_confirmed_once": "مؤكَّدة",
   "model.mining_running": "يعمل التعدين",
   "model.mining_paused": "متوقف مؤقتًا أثناء العمل على البطارية",
-  "model.mining_waiting": "سيُستأنف قريبًا",
+  "model.mining_waiting": "في انتظار الاستئناف",
   "model.mining_off": "متوقف",
   "model.mining_miner_missing": "لا يُثبَّت المُعدِّن مع التطبيق، لأن برامج مكافحة الفيروسات قد تبلّغ عن أي مُعدِّن يعمل على المعالج. نزّل ltr-miner.exe من إصدار Lataris ثم اخترْه هنا. لا يستخدمه التطبيق إلا إذا كان هو الملف الذي يتوقعه هذا الإصدار تمامًا.",
   "model.mining_miner_unavailable": "لا يمكن لهذا الإصدار من التطبيق فحص مُعدِّن منفصل، لذلك التعدين غير متاح فيه. ثبّت الإصدار الحالي من Lataris من صفحة التنزيل.",

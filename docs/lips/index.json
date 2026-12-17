@@ -49,7 +49,7 @@
       "created": "2026-12-11",
       "created_note": null,
       "activation": null,
-      "deployment": "Wallet software only. It runs where the policy tree is active: every network, main included, from genesis."
+      "deployment": "Wallet software only. It runs where the policy tree is active, from genesis; on the main network new swaps are refused until what \"Before swaps open on main\" lists holds."
     },
     {
       "path": "docs/lips/lip-0002-policy-tree.md",

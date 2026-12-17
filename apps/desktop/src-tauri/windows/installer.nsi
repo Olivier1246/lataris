@@ -526,7 +526,7 @@ Function SecureInstallDir
   FileWrite $R4 "# 2: an error. Nothing is changed before 4, 5 and 6 are ruled out.$\r$\n"
   FileWrite $R4 "$$ErrorActionPreference = 'Stop'$\r$\n"
   FileWrite $R4 "try {$\r$\n"
-  FileWrite $R4 "  $$S = [Security.Principal.SecurityIdentifier]$\r$\n"
+  FileWrite $R4 "  $$SidType = [Security.Principal.SecurityIdentifier]$\r$\n"
   FileWrite $R4 "  $$me = New-Object Security.Principal.SecurityIdentifier($$sid)$\r$\n"
   FileWrite $R4 "  $$ok = @($$me.Value, 'S-1-5-18', 'S-1-5-32-544')$\r$\n"
   FileWrite $R4 "  # Owners accepted inside: these three, and TrustedInstaller, which owns what Windows itself puts in place.$\r$\n"
@@ -534,20 +534,20 @@ Function SecureInstallDir
   FileWrite $R4 "  $$link = [IO.FileAttributes]::ReparsePoint$\r$\n"
   FileWrite $R4 "  $$root = Get-Item -LiteralPath $$d -Force$\r$\n"
   FileWrite $R4 "  if ($$root.Attributes -band $$link) { exit 5 }$\r$\n"
-  FileWrite $R4 "  if ($$ok -notcontains $$root.GetAccessControl('Owner').GetOwner($$S).Value) {$\r$\n"
+  FileWrite $R4 "  if ($$ok -notcontains $$root.GetAccessControl('Owner').GetOwner($$SidType).Value) {$\r$\n"
   FileWrite $R4 "    if ($$mode -eq 'fresh') { exit 4 } else { exit 6 }$\r$\n"
   FileWrite $R4 "  }$\r$\n"
   FileWrite $R4 "  if ($$mode -ne 'fresh') {$\r$\n"
   FileWrite $R4 "    # An earlier installation: nothing in it may be a link or another account's.$\r$\n"
   FileWrite $R4 "    foreach ($$i in @(Get-ChildItem -LiteralPath $$d -Recurse -Force)) {$\r$\n"
   FileWrite $R4 "      if ($$i.Attributes -band $$link) { exit 5 }$\r$\n"
-  FileWrite $R4 "      if ($$owners -notcontains $$i.GetAccessControl('Owner').GetOwner($$S).Value) { exit 6 }$\r$\n"
+  FileWrite $R4 "      if ($$owners -notcontains $$i.GetAccessControl('Owner').GetOwner($$SidType).Value) { exit 6 }$\r$\n"
   FileWrite $R4 "    }$\r$\n"
   FileWrite $R4 "  }$\r$\n"
   FileWrite $R4 "  # The folder, before anything is written into it: protected, these three with full control, nothing else.$\r$\n"
   FileWrite $R4 "  $$a = $$root.GetAccessControl('Access')$\r$\n"
   FileWrite $R4 "  $$a.SetAccessRuleProtection($$true, $$false)$\r$\n"
-  FileWrite $R4 "  foreach ($$r in @($$a.GetAccessRules($$true, $$false, $$S))) { [void]$$a.RemoveAccessRuleSpecific($$r) }$\r$\n"
+  FileWrite $R4 "  foreach ($$r in @($$a.GetAccessRules($$true, $$false, $$SidType))) { [void]$$a.RemoveAccessRuleSpecific($$r) }$\r$\n"
   FileWrite $R4 "  foreach ($$s in $$ok) {$\r$\n"
   FileWrite $R4 "    $$who = New-Object Security.Principal.SecurityIdentifier($$s)$\r$\n"
   FileWrite $R4 "    $$a.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($$who, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))$\r$\n"
@@ -559,7 +559,7 @@ Function SecureInstallDir
   FileWrite $R4 "  foreach ($$i in @(Get-ChildItem -LiteralPath $$d -Recurse -Force)) {$\r$\n"
   FileWrite $R4 "    $$b = $$i.GetAccessControl('Access')$\r$\n"
   FileWrite $R4 "    $$changed = $$false$\r$\n"
-  FileWrite $R4 "    foreach ($$r in @($$b.GetAccessRules($$true, $$false, $$S))) {$\r$\n"
+  FileWrite $R4 "    foreach ($$r in @($$b.GetAccessRules($$true, $$false, $$SidType))) {$\r$\n"
   FileWrite $R4 "      if ($$ok -notcontains $$r.IdentityReference.Value) { [void]$$b.RemoveAccessRuleSpecific($$r); $$changed = $$true }$\r$\n"
   FileWrite $R4 "    }$\r$\n"
   FileWrite $R4 "    if ($$changed) { $$i.SetAccessControl($$b) }$\r$\n"
@@ -568,8 +568,8 @@ Function SecureInstallDir
   FileWrite $R4 "  if (-not (Get-Item -LiteralPath $$d -Force).GetAccessControl('Access').AreAccessRulesProtected) { exit 3 }$\r$\n"
   FileWrite $R4 "  foreach ($$i in @(Get-Item -LiteralPath $$d -Force) + @(Get-ChildItem -LiteralPath $$d -Recurse -Force)) {$\r$\n"
   FileWrite $R4 "    $$x = $$i.GetAccessControl('Owner,Access')$\r$\n"
-  FileWrite $R4 "    if ($$owners -notcontains $$x.GetOwner($$S).Value) { exit 3 }$\r$\n"
-  FileWrite $R4 "    foreach ($$r in @($$x.GetAccessRules($$true, $$true, $$S))) {$\r$\n"
+  FileWrite $R4 "    if ($$owners -notcontains $$x.GetOwner($$SidType).Value) { exit 3 }$\r$\n"
+  FileWrite $R4 "    foreach ($$r in @($$x.GetAccessRules($$true, $$true, $$SidType))) {$\r$\n"
   FileWrite $R4 "      if ($$r.AccessControlType -eq 'Allow' -and $$ok -notcontains $$r.IdentityReference.Value) { exit 3 }$\r$\n"
   FileWrite $R4 "    }$\r$\n"
   FileWrite $R4 "  }$\r$\n"
@@ -606,107 +606,6 @@ Function SecureInstallDir
   secure_done:
   Pop $R6
   Pop $R5
-  Pop $R4
-  Pop $R3
-  Pop $R2
-  Pop $R1
-  Pop $R0
-FunctionEnd
-
-Section Install`
-!include "webview2.nsh"
-
-; Size of the installation in KB and the amount of files and directories
-; it contains, only the size is used but `${GetSize}` needs all three
-Var InstalledSize
-Var InstalledFileCount
-Var InstalledDirCount
-
-; Lataris: an install folder chosen outside the user's own folders (C:\Lataris, D:\Apps\Lataris) inherits the
-; access of the folder above it, which on a drive's root lets every signed-in user change the programs the app
-; runs. Such a folder becomes this user's and gets a protected ACL: full control for this user, SYSTEM (S-1-5-18)
-; and the Administrators (S-1-5-32-544), nobody else, named by SID so that Windows in any language reads them the
-; same, with the system's own icacls.exe and whoami.exe. What is already in it (an update) takes the folder's
-; access again. The default folder, under %LOCALAPPDATA%, keeps what it inherits from the user's profile. If any
-; step fails, the installation stops with a message before a file is copied.
-Function SecureInstallDir
-  Push $R0
-  Push $R1
-  Push $R2
-  Push $R3
-  Push $R4
-  ; Inside the user's own folders: as it is. (StrCmp ignores case, as Windows paths do.)
-  StrCpy $R0 "$INSTDIR\"
-  StrCpy $R1 "$LOCALAPPDATA\"
-  StrLen $R2 $R1
-  StrCpy $R3 $R0 $R2
-  StrCmp $R3 $R1 secure_done
-  StrCpy $R1 "$PROFILE\"
-  StrLen $R2 $R1
-  StrCpy $R3 $R0 $R2
-  StrCmp $R3 $R1 secure_done
-  ; This user's SID: `whoami /user /fo csv /nh` prints "name","S-1-5-21-…".
-  nsExec::ExecToStack '"$SYSDIR\whoami.exe" /user /fo csv /nh'
-  Pop $R1
-  Pop $R2
-  StrCmp $R1 "0" 0 secure_failed
-  StrCpy $R3 0
-  secure_find_sid:
-    StrCpy $R4 $R2 5 $R3
-    StrCmp $R4 '"S-1-' secure_sid_start
-    StrCmp $R4 "" secure_failed
-    IntOp $R3 $R3 + 1
-    Goto secure_find_sid
-  secure_sid_start:
-    IntOp $R3 $R3 + 1
-    StrCpy $R2 $R2 "" $R3
-    StrCpy $R3 0
-  secure_find_end:
-    StrCpy $R4 $R2 1 $R3
-    StrCmp $R4 '"' secure_sid_end
-    StrCmp $R4 "" secure_failed
-    IntOp $R3 $R3 + 1
-    Goto secure_find_end
-  secure_sid_end:
-    StrCpy $R2 $R2 $R3
-  DetailPrint "The install folder is outside your user folder: only your account ($R2), SYSTEM and the Administrators may change it"
-  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /setowner *$R2 /Q'
-  Pop $R1
-  StrCmp $R1 "0" 0 secure_failed
-  nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /inheritance:r /grant:r *$R2:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F /Q'
-  Pop $R1
-  StrCmp $R1 "0" 0 secure_failed
-  ; An update: what is in the folder already gets the folder's access, and none of its own.
-  FindFirst $R3 $R4 "$INSTDIR\*"
-  secure_next_entry:
-    StrCmp $R4 "" secure_empty
-    StrCmp $R4 "." secure_skip_entry
-    StrCmp $R4 ".." secure_skip_entry
-    FindClose $R3
-    nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR\*" /reset /T /C /Q'
-    Pop $R1
-    StrCmp $R1 "0" secure_done secure_failed
-  secure_skip_entry:
-    FindNext $R3 $R4
-    Goto secure_next_entry
-  secure_empty:
-    FindClose $R3
-    Goto secure_done
-  secure_failed:
-    StrCpy $R0 "The install folder $INSTDIR is outside your user folder, and the installer could not limit who may change it to your account, SYSTEM and the Administrators. Other users of this computer could change the app's programs there. Choose another folder, such as the default one, or one that only your account can change."
-    ${If} ${Silent}
-      !insertmacro WriteErrorToConsole "$R0"
-    ${Else}
-      MessageBox MB_ICONSTOP "$R0"
-    ${EndIf}
-    SetErrorLevel 2
-    Pop $R4
-    Pop $R3
-    Pop $R2
-    Pop $R1
-    Pop $R0
-    Abort
-  secure_done:
   Pop $R4
   Pop $R3
   Pop $R2

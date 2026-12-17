@@ -2841,7 +2841,8 @@ mod windows_tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .subsec_nanos();
-            let password = format!("Lt-{nanos:08x}-x9Q");
+            // At most 14 characters: `net` asks about a longer one, and nobody answers.
+            let password = format!("Lt-{nanos:08x}x9");
             let out = std::process::Command::new("net")
                 .args(["user", &name, &password, "/add"])
                 .output()
@@ -2981,15 +2982,16 @@ mod windows_tests {
         let dir = TempDir::new("win-unknown-owner");
         let s = settings(&dir);
         claim_datadir(&s.datadir).unwrap();
-        // As a drive from an earlier Windows installation: the owner is a SID nobody here has.
-        run(
-            "icacls",
-            &[
-                s.datadir.to_str().unwrap(),
-                "/setowner",
-                "*S-1-5-21-1111111111-2222222222-3333333333-4242",
-            ],
-        );
+        // As a drive from an earlier Windows installation: the owner is a SID nobody here has. (icacls takes no SID
+        // without an account, so the account is there first and then deleted.)
+        let orphan = |tag: &str| {
+            let gone = OtherAccount::new(tag)?;
+            gone.plant(&s.datadir);
+            Some(())
+        };
+        if orphan("old").is_none() {
+            return;
+        }
         let changed = check_private(&s).unwrap();
         assert!(
             changed
@@ -2999,14 +3001,7 @@ mod windows_tests {
         );
         assert_eq!(access(&s.datadir, true).unwrap(), Access::Private);
         // With a live account that may change it, it is refused.
-        run(
-            "icacls",
-            &[
-                s.datadir.to_str().unwrap(),
-                "/setowner",
-                "*S-1-5-21-1111111111-2222222222-3333333333-4242",
-            ],
-        );
+        orphan("old2").unwrap();
         run(
             "icacls",
             &[s.datadir.to_str().unwrap(), "/grant", "*S-1-5-11:(M)"],

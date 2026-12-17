@@ -884,7 +884,8 @@ mod tests {
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .subsec_nanos();
-            let password = format!("Lt-{nanos:08x}-x9Q");
+            // At most 14 characters: `net` asks about a longer one, and nobody answers.
+            let password = format!("Lt-{nanos:08x}x9");
             let out = std::process::Command::new("net")
                 .args(["user", &name, &password, "/add"])
                 .output()
@@ -982,25 +983,26 @@ mod tests {
         assert_eq!(access(&d, false).unwrap(), Access::Private);
     }
 
-    /// A SID that no account has (a made-up domain).
-    const NOBODY: &str = "*S-1-5-21-1111111111-2222222222-3333333333-4242";
-
     #[test]
     fn an_owner_no_account_here_has_counts_only_with_no_live_writer() {
+        let Some(gone) = OtherAccount::new("old") else {
+            return;
+        };
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path().join("restored");
         fs::create_dir(&d).unwrap();
         restrict(&d).unwrap();
         let p = d.to_str().unwrap();
-        // A folder from an earlier Windows installation: its owner is nobody here.
-        run("icacls", &[p, "/setowner", NOBODY]);
-        assert_eq!(
-            access(&d, true).unwrap(),
-            Access::UnknownOwner(NOBODY.trim_start_matches('*').to_owned())
-        );
-        // An entry of a dead account goes with it; one of a live account that may write does not.
-        run("icacls", &[p, "/grant", &format!("{NOBODY}:M")]);
-        assert!(matches!(access(&d, true).unwrap(), Access::UnknownOwner(_)));
+        // A folder from an earlier Windows installation: its owner, with an entry of its own, is nobody here any
+        // more. (icacls takes no SID without an account, so the account is there first and then deleted.)
+        gone.plant(&d);
+        assert!(matches!(access(&d, true).unwrap(), Access::OtherOwner(_)));
+        drop(gone);
+        match access(&d, true).unwrap() {
+            Access::UnknownOwner(sid) => assert!(sid.starts_with("S-1-5-21-"), "{sid}"),
+            a => panic!("{a:?}"),
+        }
+        // The dead account's entry goes with it; one of a live account that may write does not.
         run("icacls", &[p, "/grant", "*S-1-5-11:M"]);
         match access(&d, false).unwrap() {
             Access::OtherOwner(why) => assert!(why.contains("does not know"), "{why}"),

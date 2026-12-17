@@ -819,7 +819,7 @@ jobs:
           Set-Content -LiteralPath "$own\notes.txt" -Value "a person's own file"
           # Another local account, for what it owns.
           $other = "ltrsmoke$(Get-Random -Maximum 99999)"
-          net user $other "Lt-$(Get-Random)-x9Q" /add | Out-Null
+          net user $other "Lt-$(Get-Random -Maximum 99999999)x9" /add | Out-Null  # at most 14 characters, or it asks
           try {
             # An empty folder that account made.
             $empty = "C:\LatarisOtherEmpty"

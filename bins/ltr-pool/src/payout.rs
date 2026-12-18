@@ -24,6 +24,13 @@
 //!   and counts against the daily limit until the wallet sees it confirmed.
 //! - Only blocks in the active chain whose coinbase is mature count, and the pool's own address
 //!   (the fee) is never paid: those coins stay in the wallet.
+//! - **Who pays the transaction fee.** The wallet, on top of what the batch pays, unless
+//!   `miners_pay_fees` is set (a change made for `XtraPool`, off by default): then the fee of a batch's
+//!   transaction is taken from what the batch sends, split between its addresses in proportion
+//!   to what each is paid. The wallet tells the fee of a transaction when it builds it, before
+//!   anything is signed or sent ([`PayWallet::quote`]), so the amounts sent are worked out from
+//!   the real fee; the journal records, for each address, what was sent and its share of the
+//!   fee, and both count as paid.
 
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
@@ -84,6 +91,65 @@ pub struct PayoutConfig {
     pub maturity: u32,
     /// While this file exists, nothing is paid.
     pub kill_file: PathBuf,
+    /// The miners pay the fee of each payout transaction, in proportion to what each is paid;
+    /// otherwise the pool's wallet pays it on top.
+    pub miners_pay_fees: bool,
+}
+
+/// The largest fee the wallet builds by default (`ltr-wallet`'s `DEFAULT_MAX_FEE`, 0.01 LTR):
+/// what the first quote of a batch leaves room for.
+pub const FEE_ROOM: u64 = 1_000_000;
+
+/// How many times a batch is built again when its fee changes with the amounts.
+const FEE_TRIES: usize = 4;
+
+/// Splits `fee` between `amounts` in proportion to each (rounded down; the units left over go one
+/// by one to the largest amounts, the first address of equals). The shares add up to `fee`.
+#[must_use]
+pub fn split_fee(fee: u64, amounts: &BTreeMap<String, u64>) -> BTreeMap<String, u64> {
+    let total: u128 = amounts.values().map(|u| u128::from(*u)).sum();
+    if total == 0 {
+        return amounts.keys().map(|a| (a.clone(), 0)).collect();
+    }
+    let mut shares: BTreeMap<String, u64> = amounts
+        .iter()
+        .map(|(a, u)| {
+            let share = u128::from(fee) * u128::from(*u) / total;
+            (a.clone(), u64::try_from(share).unwrap_or(u64::MAX))
+        })
+        .collect();
+    let mut left = fee.saturating_sub(shares.values().sum());
+    let mut order: Vec<(&String, u64)> = amounts.iter().map(|(a, u)| (a, *u)).collect();
+    order.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    for (address, _) in order {
+        if left == 0 {
+            break;
+        }
+        if let Some(s) = shares.get_mut(address) {
+            *s += 1;
+            left -= 1;
+        }
+    }
+    shares
+}
+
+/// `amounts` less each address's share of `fee`: what a batch sends when the miners pay the fee,
+/// and the shares. `None` when a share reaches half of an amount: such a payment is not worth
+/// its fee yet.
+fn net_of(
+    amounts: &BTreeMap<String, u64>,
+    fee: u64,
+) -> Option<(BTreeMap<String, u64>, BTreeMap<String, u64>)> {
+    let shares = split_fee(fee, amounts);
+    let mut net = BTreeMap::new();
+    for (address, units) in amounts {
+        let share = shares.get(address).copied().unwrap_or(0);
+        if share > units / 2 {
+            return None;
+        }
+        net.insert(address.clone(), units - share);
+    }
+    Some((net, shares))
 }
 
 /// The node's chain, for telling which recorded blocks count.
@@ -121,6 +187,8 @@ pub struct Signed {
     pub txid: String,
     /// The signed PSLT (base64), which the wallet broadcasts.
     pub pslt: String,
+    /// The fee it pays (units).
+    pub fee: u64,
 }
 
 /// Why a broadcast did not succeed.
@@ -149,6 +217,9 @@ pub enum TxState {
 pub trait PayWallet {
     /// Unlock the wallet for one batch.
     fn prepare(&self) -> Result<(), String>;
+    /// The fee (units) of a transaction paying `outputs`, as the wallet would build it now;
+    /// nothing is signed.
+    fn quote(&self, outputs: &BTreeMap<String, u64>) -> Result<u64, String>;
     /// A signed transaction paying `outputs` (address to units); nothing is broadcast.
     fn create_signed(&self, outputs: &BTreeMap<String, u64>) -> Result<Signed, String>;
     /// Broadcast a signed PSLT: its txid (also when the node held it already).
@@ -160,6 +231,9 @@ pub trait PayWallet {
 impl<T: PayWallet + ?Sized> PayWallet for Box<T> {
     fn prepare(&self) -> Result<(), String> {
         (**self).prepare()
+    }
+    fn quote(&self, outputs: &BTreeMap<String, u64>) -> Result<u64, String> {
+        (**self).quote(outputs)
     }
     fn create_signed(&self, outputs: &BTreeMap<String, u64>) -> Result<Signed, String> {
         (**self).create_signed(outputs)
@@ -178,6 +252,9 @@ pub struct NoWallet;
 impl PayWallet for NoWallet {
     fn prepare(&self) -> Result<(), String> {
         Err("a dry run has no wallet".into())
+    }
+    fn quote(&self, _: &BTreeMap<String, u64>) -> Result<u64, String> {
+        Err("no payout wallet is configured".into())
     }
     fn create_signed(&self, _: &BTreeMap<String, u64>) -> Result<Signed, String> {
         Err("a dry run has no wallet".into())
@@ -238,8 +315,11 @@ pub struct Batch {
     pub txid: String,
     /// The signed transaction (base64 PSLT).
     pub pslt: String,
-    /// Address to units.
+    /// Address to units: what the transaction sends.
     pub outputs: BTreeMap<String, u64>,
+    /// Address to units: each address's share of the transaction's fee, when the miners pay it
+    /// (empty otherwise). It counts as paid, with what was sent.
+    pub fees: BTreeMap<String, u64>,
     /// Where it stands.
     pub state: BatchState,
 }
@@ -314,6 +394,11 @@ impl Journal {
                         .ok_or_else(bad)?
                         .to_owned(),
                     outputs: outputs_of(v.get("outputs").ok_or_else(bad)?).ok_or_else(bad)?,
+                    // Absent in a batch whose fee the pool paid.
+                    fees: match v.get("fees") {
+                        None | Some(Value::Null) => BTreeMap::new(),
+                        Some(f) => outputs_of(f).ok_or_else(bad)?,
+                    },
                     state: BatchState::Prepared,
                 }),
                 s @ ("sent" | "confirmed" | "abandoned" | "unresolved") => {
@@ -353,7 +438,8 @@ impl Journal {
         &self.batches
     }
 
-    /// What has been paid to each address: every batch the node did not refuse.
+    /// What has been paid to each address: every batch the node did not refuse, what it sent
+    /// and, when the miners pay the fees, each address's share of its fee.
     pub fn paid(&self) -> BTreeMap<&str, u64> {
         let mut out: BTreeMap<&str, u64> = BTreeMap::new();
         for b in self
@@ -361,7 +447,7 @@ impl Journal {
             .iter()
             .filter(|b| b.state != BatchState::Abandoned)
         {
-            for (a, u) in &b.outputs {
+            for (a, u) in b.outputs.iter().chain(&b.fees) {
                 let e = out.entry(a.as_str()).or_insert(0);
                 *e = e.saturating_add(*u);
             }
@@ -412,6 +498,9 @@ impl Journal {
         Ok(())
     }
 }
+
+/// A batch ready to journal: what it sends, the fee shares, the signed transaction.
+type Built = (BTreeMap<String, u64>, BTreeMap<String, u64>, Signed);
 
 /// What one round did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -557,13 +646,27 @@ impl<C: Chain, W: PayWallet> Payer<C, W> {
             return Ok(Round::DryRun(plan));
         }
         self.wallet.prepare()?;
-        let signed = self.wallet.create_signed(&plan)?;
+        let (plan, fees, signed) = if self.cfg.miners_pay_fees {
+            match self.sign_net(plan)? {
+                Some(built) => built,
+                None => return Ok(Round::Nothing),
+            }
+        } else {
+            let signed = self.wallet.create_signed(&plan)?;
+            (plan, BTreeMap::new(), signed)
+        };
         let id = self.journal.batches.last().map_or(1, |b| b.id + 1);
         // Journaled and flushed before anything is sent: from here on it counts as paid.
-        self.journal.append(&json!({
+        let mut record = json!({
             "batch": id, "state": "prepared", "time": now, "txid": signed.txid,
             "pslt": signed.pslt, "outputs": outputs_json(&plan),
-        }))?;
+        });
+        if !fees.is_empty()
+            && let Some(map) = record.as_object_mut()
+        {
+            map.insert("fees".into(), outputs_json(&fees));
+        }
+        self.journal.append(&record)?;
         self.journal.batches.push(Batch {
             id,
             time: now,
@@ -571,11 +674,54 @@ impl<C: Chain, W: PayWallet> Payer<C, W> {
             txid: signed.txid,
             pslt: signed.pslt,
             outputs: plan.clone(),
+            fees,
             state: BatchState::Prepared,
         });
         let at = self.journal.batches.len() - 1;
         self.broadcast(at, now, true)?;
         Ok(Round::Paid(id, plan))
+    }
+
+    /// The batch that settles `plan` with the miners paying its fee: what it sends, each address's
+    /// share of the fee, and the signed transaction. The first quote is for amounts that leave
+    /// room for the largest fee the wallet builds, so that a wallet holding exactly what it owes
+    /// can build it; the batch is then built for the fee quoted, and again if the wallet's fee for
+    /// those amounts differs. An address whose share would reach half of what it is owed is left
+    /// for a later round. `None` when nothing is left to pay.
+    fn sign_net(&self, mut plan: BTreeMap<String, u64>) -> Result<Option<Built>, String> {
+        let mut fee = loop {
+            let total = plan.values().fold(0u64, |a, v| a.saturating_add(*v));
+            if plan.is_empty() {
+                return Ok(None);
+            }
+            let room = FEE_ROOM.min(total / 2);
+            let Some((roomy, _)) = net_of(&plan, room) else {
+                return Err("payout: the fee room does not fit the amounts to pay".into());
+            };
+            let fee = self.wallet.quote(&roomy)?;
+            // What is not worth its share of the fee waits until it is owed more.
+            let shares = split_fee(fee, &plan);
+            let before = plan.len();
+            plan.retain(|a, u| shares.get(a).copied().unwrap_or(0) <= *u / 2);
+            if plan.len() == before {
+                break fee;
+            }
+        };
+        for _ in 0..FEE_TRIES {
+            let Some((net, shares)) = net_of(&plan, fee) else {
+                return Err(format!(
+                    "payout: a fee of {fee} units reaches half of an amount to pay; nothing is sent"
+                ));
+            };
+            let signed = self.wallet.create_signed(&net)?;
+            if signed.fee == fee {
+                return Ok(Some((net, shares, signed)));
+            }
+            fee = signed.fee;
+        }
+        Err(format!(
+            "payout: the fee of the transaction did not settle after {FEE_TRIES} tries; nothing is sent"
+        ))
     }
 
     /// Ask the wallet about each unresolved batch: one it sees confirmed is settled.
@@ -750,12 +896,32 @@ mod tests {
         }
     }
 
+    /// The fee a stand-in wallet gives the transaction paying these outputs.
+    type FeeRule = Box<dyn Fn(&BTreeMap<String, u64>) -> u64>;
+
     #[derive(Default)]
     struct FakeWallet {
         calls: RefCell<Vec<String>>,
         broadcasts: RefCell<VecDeque<Result<String, BroadcastError>>>,
         states: RefCell<VecDeque<TxState>>,
         signed: RefCell<u32>,
+        /// The fee the wallet gives a transaction, by number of outputs (0 when unset).
+        fee: RefCell<Option<FeeRule>>,
+        /// What the wallet holds, when it is to refuse what it cannot cover with the fee.
+        funds: RefCell<Option<u64>>,
+        /// The outputs of every transaction signed.
+        signed_outputs: RefCell<Vec<BTreeMap<String, u64>>>,
+    }
+
+    impl FakeWallet {
+        fn fee_for(&self, outputs: &BTreeMap<String, u64>) -> Result<u64, String> {
+            let fee = self.fee.borrow().as_ref().map_or(0, |f| f(outputs));
+            let needed = outputs.values().sum::<u64>() + fee;
+            match *self.funds.borrow() {
+                Some(funds) if needed > funds => Err("createpslt: insufficient funds".into()),
+                _ => Ok(fee),
+            }
+        }
     }
 
     impl PayWallet for &FakeWallet {
@@ -763,7 +929,15 @@ mod tests {
             self.calls.borrow_mut().push("prepare".into());
             Ok(())
         }
+        fn quote(&self, outputs: &BTreeMap<String, u64>) -> Result<u64, String> {
+            self.calls
+                .borrow_mut()
+                .push(format!("quote {}", outputs.len()));
+            self.fee_for(outputs)
+        }
         fn create_signed(&self, outputs: &BTreeMap<String, u64>) -> Result<Signed, String> {
+            let fee = self.fee_for(outputs)?;
+            self.signed_outputs.borrow_mut().push(outputs.clone());
             *self.signed.borrow_mut() += 1;
             self.calls
                 .borrow_mut()
@@ -772,6 +946,7 @@ mod tests {
             Ok(Signed {
                 txid: format!("tx{n}"),
                 pslt: format!("pslt{n}"),
+                fee,
             })
         }
         fn broadcast(&self, pslt: &str) -> Result<String, BroadcastError> {
@@ -813,7 +988,16 @@ mod tests {
                 daily_limit: 10_000 * COIN,
                 maturity: 100,
                 kill_file: self.dir.path().join("payouts.stop"),
+                miners_pay_fees: false,
             }
+        }
+
+        fn journal_lines(&self) -> Vec<Value> {
+            std::fs::read_to_string(self.dir.path().join("payouts.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect()
         }
 
         fn payer(&self, cfg: PayoutConfig, tip: u32) -> Payer<FakeChain, &FakeWallet> {
@@ -888,6 +1072,199 @@ mod tests {
         assert_eq!(p.round(&blocks(), 1_001).unwrap(), Round::InFlight(1));
         assert_eq!(p.owed(&blocks()).unwrap().get("a"), None);
         assert_eq!(p.owed(&blocks()).unwrap().get("b"), Some(&(5 * COIN)));
+    }
+
+    fn amounts(pairs: &[(&str, u64)]) -> BTreeMap<String, u64> {
+        pairs.iter().map(|(a, u)| ((*a).to_owned(), *u)).collect()
+    }
+
+    #[test]
+    fn a_fee_is_split_in_proportion_and_adds_up_exactly() {
+        assert_eq!(
+            split_fee(3_000, &amounts(&[("a", 60 * COIN), ("c", 30 * COIN)])),
+            amounts(&[("a", 2_000), ("c", 1_000)])
+        );
+        // 10 between three equal amounts: the unit left goes to the first address.
+        assert_eq!(
+            split_fee(10, &amounts(&[("a", 7), ("b", 7), ("c", 7)])),
+            amounts(&[("a", 4), ("b", 3), ("c", 3)])
+        );
+        // The units left go to the largest amounts.
+        assert_eq!(
+            split_fee(10, &amounts(&[("a", 10), ("b", 30), ("c", 55)])),
+            amounts(&[("a", 1), ("b", 3), ("c", 6)])
+        );
+        assert_eq!(split_fee(0, &amounts(&[("a", 5)])), amounts(&[("a", 0)]));
+        // A deterministic sweep: the shares always add up to the fee, each within one unit of
+        // its exact proportion.
+        let mut x: u64 = 0x2026_1218;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..500 {
+            let n = 1 + next() % 50;
+            let list: BTreeMap<String, u64> = (0..n)
+                .map(|i| (format!("m{i:02}"), 1 + next() % (5_000 * COIN)))
+                .collect();
+            let fee = next() % 2_000_000;
+            let shares = split_fee(fee, &list);
+            assert_eq!(shares.values().sum::<u64>(), fee);
+            let total: u128 = list.values().map(|u| u128::from(*u)).sum();
+            for (a, u) in &list {
+                let floor = u64::try_from(u128::from(fee) * u128::from(*u) / total).unwrap();
+                assert!(shares[a] == floor || shares[a] == floor + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_pool_pays_the_fee_unless_told_otherwise() {
+        let env = Env::new();
+        *env.wallet.fee.borrow_mut() = Some(Box::new(|_| 3_000));
+        let mut p = env.payer(env.cfg(Mode::On), 500);
+        let plan = amounts(&[("a", 60 * COIN), ("c", 30 * COIN)]);
+        assert_eq!(
+            p.round(&blocks(), 1_000).unwrap(),
+            Round::Paid(1, plan.clone())
+        );
+        assert_eq!(*env.wallet.signed_outputs.borrow(), vec![plan]);
+        assert!(
+            !env.wallet
+                .calls
+                .borrow()
+                .iter()
+                .any(|c| c.starts_with("quote"))
+        );
+        assert!(env.journal_lines()[0].get("fees").is_none());
+        assert!(p.journal().batches()[0].fees.is_empty());
+    }
+
+    #[test]
+    fn miners_pay_the_fee_of_their_batch_in_proportion() {
+        let env = Env::new();
+        *env.wallet.fee.borrow_mut() = Some(Box::new(|_| 3_000));
+        // Exactly what the two miners are owed: nothing over to pay a fee with.
+        *env.wallet.funds.borrow_mut() = Some(90 * COIN);
+        let mut cfg = env.cfg(Mode::On);
+        cfg.miners_pay_fees = true;
+        let mut p = env.payer(cfg.clone(), 500);
+        let sent = amounts(&[("a", 60 * COIN - 2_000), ("c", 30 * COIN - 1_000)]);
+        assert_eq!(
+            p.round(&blocks(), 1_000).unwrap(),
+            Round::Paid(1, sent.clone())
+        );
+        assert_eq!(
+            *env.wallet.calls.borrow(),
+            vec!["prepare", "quote 2", "sign 2", "broadcast pslt1"]
+        );
+        assert_eq!(*env.wallet.signed_outputs.borrow(), vec![sent.clone()]);
+        // What was sent and the fee shares are in the journal, and both count as paid.
+        let line = &env.journal_lines()[0];
+        assert_eq!(line["outputs"]["a"], 60 * COIN - 2_000);
+        assert_eq!(line["fees"]["a"], 2_000);
+        assert_eq!(line["fees"]["c"], 1_000);
+        assert_eq!(p.journal().paid()["a"], 60 * COIN);
+        assert_eq!(p.journal().paid()["c"], 30 * COIN);
+        // Only b is still owed, under the threshold: read again from the file too.
+        assert_eq!(p.owed(&blocks()).unwrap(), amounts(&[("b", 5 * COIN)]));
+        let again = env.payer(cfg, 500);
+        assert_eq!(again.owed(&blocks()).unwrap(), amounts(&[("b", 5 * COIN)]));
+        assert_eq!(again.journal().batches()[0].outputs, sent);
+        assert_eq!(
+            again.journal().batches()[0].fees,
+            amounts(&[("a", 2_000), ("c", 1_000)])
+        );
+    }
+
+    #[test]
+    fn a_fee_that_changes_with_the_amounts_is_followed() {
+        let env = Env::new();
+        // The quote says 3,000; the transaction for those amounts costs 4,500, and so does the
+        // one built for 4,500.
+        let asked = std::rc::Rc::new(RefCell::new(0u32));
+        let count = asked.clone();
+        *env.wallet.fee.borrow_mut() = Some(Box::new(move |_| {
+            *count.borrow_mut() += 1;
+            if *count.borrow() == 1 { 3_000 } else { 4_500 }
+        }));
+        let mut cfg = env.cfg(Mode::On);
+        cfg.miners_pay_fees = true;
+        let mut p = env.payer(cfg, 500);
+        let sent = amounts(&[("a", 60 * COIN - 3_000), ("c", 30 * COIN - 1_500)]);
+        assert_eq!(
+            p.round(&blocks(), 1_000).unwrap(),
+            Round::Paid(1, sent.clone())
+        );
+        // Two transactions were signed; only the second is journaled and sent.
+        assert_eq!(env.wallet.signed_outputs.borrow().len(), 2);
+        assert_eq!(env.wallet.signed_outputs.borrow()[1], sent);
+        assert_eq!(broadcasts(&env.wallet), 1);
+        assert_eq!(env.journal_lines()[0]["txid"], "tx2");
+        assert_eq!(p.journal().paid()["a"], 60 * COIN);
+    }
+
+    #[test]
+    fn a_fee_that_never_settles_sends_nothing() {
+        let env = Env::new();
+        let asked = std::rc::Rc::new(RefCell::new(0u64));
+        let count = asked.clone();
+        *env.wallet.fee.borrow_mut() = Some(Box::new(move |_| {
+            *count.borrow_mut() += 1;
+            3_000 + *count.borrow()
+        }));
+        let mut cfg = env.cfg(Mode::On);
+        cfg.miners_pay_fees = true;
+        let mut p = env.payer(cfg, 500);
+        assert!(
+            p.round(&blocks(), 1_000)
+                .unwrap_err()
+                .contains("did not settle")
+        );
+        assert_eq!(broadcasts(&env.wallet), 0);
+        assert_eq!(env.journal_lines(), Vec::<Value>::new());
+        assert_eq!(p.owed(&blocks()).unwrap()["a"], 60 * COIN);
+    }
+
+    #[test]
+    fn an_amount_not_worth_its_share_of_the_fee_waits() {
+        let env = Env::new();
+        *env.wallet.fee.borrow_mut() = Some(Box::new(|_| 2_000));
+        let mut cfg = env.cfg(Mode::On);
+        cfg.miners_pay_fees = true;
+        cfg.threshold = 1_000;
+        let mut p = env.payer(cfg, 500);
+        // 3,000 units owed, 2,000 of fee: more than half of it.
+        let small = vec![block(1, &[("d", 3_000)])];
+        assert_eq!(p.round(&small, 1_000).unwrap(), Round::Nothing);
+        assert!(env.wallet.signed_outputs.borrow().is_empty());
+        assert_eq!(env.journal_lines(), Vec::<Value>::new());
+        // Once it is owed enough it is paid.
+        let more = vec![block(1, &[("d", 3_000)]), block(2, &[("d", 7_000)])];
+        assert_eq!(
+            p.round(&more, 1_100).unwrap(),
+            Round::Paid(1, amounts(&[("d", 8_000)]))
+        );
+    }
+
+    #[test]
+    fn a_batch_the_node_refuses_charges_no_fee() {
+        let env = Env::new();
+        *env.wallet.fee.borrow_mut() = Some(Box::new(|_| 3_000));
+        env.wallet
+            .broadcasts
+            .borrow_mut()
+            .push_back(Err(BroadcastError::Rejected("-26: refused".into())));
+        let mut cfg = env.cfg(Mode::On);
+        cfg.miners_pay_fees = true;
+        let mut p = env.payer(cfg, 500);
+        let _ = p.round(&blocks(), 1_000);
+        assert_eq!(p.journal().batches()[0].state, BatchState::Abandoned);
+        // Owed again in full: neither what was to be sent nor the fee share counts.
+        assert_eq!(p.owed(&blocks()).unwrap()["a"], 60 * COIN);
+        assert_eq!(p.owed(&blocks()).unwrap()["c"], 30 * COIN);
     }
 
     #[test]

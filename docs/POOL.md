@@ -396,13 +396,28 @@ Amounts are base units (1 LTR = 100,000,000).
   it is written `"unresolved"`: its amounts stay paid, it counts against the daily limit for as long as it is
   unresolved (not only for 24 hours), and every round asks the wallet about it again; confirmed, it is
   settled. It does not hold up the next batch.
+- **Who pays the transaction fee** (a change made for XtraPool, not in the upstream program). By
+  default the pool's wallet pays the fee of a payout transaction on top of what it sends, out of the pool
+  fee it keeps; with a pool fee of 0 the wallet holds exactly what it owes and the round fails with
+  `insufficient funds`. With `--payout-miners-pay-fees` (`LTR_POOL_MINERS_PAY_FEES`) the fee is taken from
+  what the batch sends, split between its addresses in proportion to what each is paid (rounded down, the
+  units left going to the largest amounts). The wallet tells a transaction's fee when it builds it
+  (`createpslt`), before anything is signed: the payer first asks the fee of the batch with room left for
+  the largest fee the wallet builds, builds the batch for that fee, and builds it again (four times at
+  most) if the wallet's fee for those amounts differs; nothing is journaled or sent until the two agree.
+  The journal's `prepared` line then carries `fees` (address to units) beside `outputs`: what was sent
+  and the fee share both count as paid, and an `abandoned` batch charges neither. An address whose share
+  would reach half of what it is owed is left for a later round. A program without this change reads
+  such a journal without its `fees` and would pay the shares a second time: do not go back to it on a
+  journal that has them.
 - **Not a guess.** The pool never abandons a batch by itself because it is slow or because a resend was
   refused: if a batch never confirms and the node does not refuse its first broadcast, payouts wait, and the
   log says so every round. To release the amounts of a batch in flight or unresolved by hand, once you have
   checked in the wallet that the transaction is gone for good (its coins spent by another transaction that
   confirmed), append `{"batch": N, "state": "abandoned", "time": <now>}` to the journal.
 - **Funds.** The wallet needs spendable coins for the batch and its fee; if it has fewer, the round fails
-  with the wallet's message and nothing is journaled. Keep the pool wallet's password in the file named by
+  with the wallet's message and nothing is journaled. With `--payout-miners-pay-fees` (below) the fee is
+  taken from the batch itself: the wallet then needs no more than what the ledger says it owes. Keep the pool wallet's password in the file named by
   `--payout-wallet-password-file` (mode 0600). The deploy kit does not enable any of this: putting the
   pool's wallet on the pool's server is the operator's decision.
 

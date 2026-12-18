@@ -40,6 +40,23 @@ impl RpcWallet {
             .request(method, params)
             .map_err(|e| format!("{method}: {e}"))
     }
+
+    /// An unsigned transaction paying `outputs`, with the fee the wallet gives it.
+    fn create(&self, outputs: &BTreeMap<String, u64>) -> Result<Value, String> {
+        let outs: serde_json::Map<String, Value> = outputs
+            .iter()
+            .map(|(a, u)| (a.clone(), Value::String(Amount::from_units(*u).to_string())))
+            .collect();
+        self.call("createpslt", &json!([outs, Value::Null, [], true]))
+    }
+
+    /// The fee of a `createpslt` answer, in units.
+    fn fee_of(created: &Value) -> Result<u64, String> {
+        created
+            .get("fee_units")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "createpslt: no fee in the answer".to_owned())
+    }
 }
 
 impl PayWallet for RpcWallet {
@@ -48,12 +65,13 @@ impl PayWallet for RpcWallet {
             .map(|_| ())
     }
 
+    fn quote(&self, outputs: &BTreeMap<String, u64>) -> Result<u64, String> {
+        Self::fee_of(&self.create(outputs)?)
+    }
+
     fn create_signed(&self, outputs: &BTreeMap<String, u64>) -> Result<Signed, String> {
-        let outs: serde_json::Map<String, Value> = outputs
-            .iter()
-            .map(|(a, u)| (a.clone(), Value::String(Amount::from_units(*u).to_string())))
-            .collect();
-        let created = self.call("createpslt", &json!([outs, Value::Null, [], true]))?;
+        let created = self.create(outputs)?;
+        let fee = Self::fee_of(&created)?;
         let pslt = created
             .get("pslt")
             .and_then(Value::as_str)
@@ -73,7 +91,7 @@ impl PayWallet for RpcWallet {
             .and_then(Value::as_str)
             .ok_or("finalizepslt: no txid in the answer")?
             .to_owned();
-        Ok(Signed { txid, pslt })
+        Ok(Signed { txid, pslt, fee })
     }
 
     fn broadcast(&self, pslt: &str) -> Result<String, BroadcastError> {

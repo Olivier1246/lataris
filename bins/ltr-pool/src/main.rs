@@ -128,6 +128,10 @@ struct Args {
     /// Payouts add up to at most this much in any 24 hours (base units).
     #[arg(long, default_value_t = 1_000_000_000_000)]
     payout_daily_limit: u64,
+    /// The miners pay the fee of each payout transaction, in proportion to what each is paid
+    /// (a change made for `XtraPool`; off: the pool's wallet pays it on top of what it sends).
+    #[arg(long, env = "LTR_POOL_MINERS_PAY_FEES")]
+    payout_miners_pay_fees: bool,
     /// Seconds between payout rounds.
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(10..))]
     payout_interval_secs: u64,
@@ -230,6 +234,7 @@ fn payer(
             .payout_kill_file
             .clone()
             .unwrap_or_else(|| beside("payouts.stop")),
+        miners_pay_fees: args.payout_miners_pay_fees,
     };
     let wallet: Box<dyn PayWallet + Send> = if args.auto_payout == Mode::On {
         let cookie = args
